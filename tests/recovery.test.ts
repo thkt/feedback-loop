@@ -13,13 +13,7 @@ import {
 } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { assertObject } from '../src/values.ts';
-import {
-  commitFixture,
-  commitPaths,
-  failedLine,
-  git,
-  passedLine,
-} from './support/runner-affected.ts';
+import { commitFixture, failedLine, git, passedLine } from './support/runner-affected.ts';
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
   await fixture(
@@ -40,7 +34,7 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
       await seed(f);
       const updated = run(f, ['run', 'check:affected'], { MODULE: 'second' });
       expect(updated.code, updated.output).toBe(0);
-      commitPaths(f.repo, '記録した時の変更', 'src/input.ts');
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(join(f.repo, 'src/first.ts'), 'export const value = 2;\n');
       const replaced = run(f, ['run', 'check:affected'], { MODULE: 'second' });
       expect(replaced.code, replaced.output).toBe(0);
@@ -53,8 +47,8 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
       const selected = run(f, ['run', 'check:affected'], { MODULE: 'second' });
       expect(selected.code, selected.output).toBe(0);
       expect(selected.output).toContain(passedLine('a'));
-      expect(selected.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
-      expect(selected.output).toContain('quality選択: 2');
+      expect(selected.output).not.toContain(passedLine('b'));
+      expect(selected.output).toContain('quality選択: 1');
       expect(selected.output).not.toContain('quality全件の理由:');
     },
   );
@@ -78,8 +72,9 @@ test('quality削除を比較元へ取り込んだ後も、現行全件の成功�
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const refreshed = run(f, ['run', 'check:affected']);
       expect(refreshed.code, refreshed.output).toBe(0);
-      expect(refreshed.output).toContain('quality選択: 2');
-      expect(refreshed.output).toContain('UNRELATED_C');
+      expect(refreshed.output).toContain('quality選択: 1');
+      expect(refreshed.output).not.toContain('UNRELATED_C');
+      expect(refreshed.output).not.toContain('quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       expect(git(f.repo, 'diff', '--name-only', 'main')).toBe('src/input.ts');
@@ -111,16 +106,16 @@ const fallbackFiles = {
 test('明示依存だけで選んだqualityが成功したら、そのqualityと実行しなかったqualityの記録を保つ', async () => {
   await fixture(fallbackFiles, async (f) => {
     installed(f);
-    await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     await seed(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+    await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = run(f, ['run', 'check:affected']);
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain(passedLine('a'));
     expect(result.output).toContain(passedLine('b'));
     expect(result.output).not.toContain('quality全件の理由:');
     // bとcの記録が欠けていれば、記録のないqualityとして次の実行で選ばれる。
-    commitPaths(f.repo, '記録した時の変更', 'data/input.json');
+    await writeFile(join(f.repo, 'data/input.json'), '{}\n');
     const retried = run(f, ['run', 'check:affected']);
     expect(retried.code, retried.output).toBe(0);
     expect(retried.output).toContain(passedLine('a'));
@@ -134,16 +129,16 @@ test('明示依存だけで選んだqualityが成功したら、そのqualityと
 test('明示依存だけで選んだqualityが失敗したら、そのqualityは前の記録に読んだモジュールを足して残し、先に成功したqualityと実行しなかったqualityの記録を保つ', async () => {
   await fixture(fallbackFiles, async (f) => {
     installed(f);
-    await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     await seed(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+    await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
     expect(result.code, result.output).toBe(1);
     expect(result.output).toContain(passedLine('a'));
     expect(result.output).toContain(failedLine('b'));
     expect(result.output).not.toContain('quality全件の理由:');
     expect(await recordedTests(f)).toEqual(['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts']);
-    commitPaths(f.repo, '記録した時の変更', 'data/input.json');
+    await writeFile(join(f.repo, 'data/input.json'), '{}\n');
     const retried = run(f, ['run', 'check:affected']);
     expect(retried.code, retried.output).toBe(0);
     expect(retried.output).toContain(passedLine('a'));
@@ -245,9 +240,8 @@ test('選んだqualityがすべてskipなら失敗にし、skipだったquality�
     expect(result.code, result.output).toBe(1);
     expect(result.output).toContain('quality選択: 1');
     expect(result.output).toContain('未実行: 選択したテストがすべてskipされています');
-    // aの記録が外れていれば、src/input.tsを記録した時の中身でcommitしても、aは記録のないqualityとして選ばれる。
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    commitPaths(f.repo, '記録した時の変更', 'src/input.ts');
+    // aの記録が外れていれば、src/input.tsを戻してもaは記録のないqualityとして選ばれる。
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
     const retried = run(f, ['run', 'check:affected']);
     expect(retried.code, retried.output).toBe(0);
@@ -267,8 +261,8 @@ test('他のqualityが成功しても、skipだったqualityの記録を外す',
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain('quality選択: 2');
     expect(result.output).toContain(passedLine('b'));
-    // aの記録が外れていれば、src/input.tsを記録した時の中身でcommitしても、aは記録のないqualityとして選ばれる。
-    commitPaths(f.repo, '記録した時の変更', 'src/input.ts');
+    // aの記録が外れていれば、src/input.tsを戻してもaは記録のないqualityとして選ばれる。
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     const retried = run(f, ['run', 'check:affected']);
     expect(retried.code, retried.output).toBe(0);
     expect(retried.output).toContain(passedLine('a'));
@@ -345,11 +339,11 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
     { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
     async (f) => {
       installed(f);
-      // 影響先のない一時ファイルで全件の記録を作り、記録した時の中身でcommitして変更のない状態にする。
+      // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const seeded = run(f, ['run', 'check:affected']);
       expect(seeded.code, seeded.output).toBe(0);
-      commitPaths(f.repo, '記録した時の変更', 'seed.txt');
+      await rm(join(f.repo, 'seed.txt'));
       await mkdir(join(f.repo, 'docs'));
       await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
       const ignored = run(f, ['run', 'check:affected']);
@@ -366,11 +360,11 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
 test('壊し方の記録ファイルだけの変更は、ignoredChangesに書かなくても全件の理由にせず、依存記録を残して終了0で終える', async () => {
   await fixture(files, async (f) => {
     installed(f);
-    // 影響先のない一時ファイルで全件の記録を作り、記録した時の中身でcommitして変更のない状態にする。
+    // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
     await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
     const seeded = run(f, ['run', 'check:affected']);
     expect(seeded.code, seeded.output).toBe(0);
-    commitPaths(f.repo, '記録した時の変更', 'seed.txt');
+    await rm(join(f.repo, 'seed.txt'));
     const records = await readFile(recordFile(f.repo), 'utf8');
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
@@ -394,10 +388,10 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
     expect(reused.output).not.toContain('quality全件の理由:');
 
     // 記録ファイルと一緒に届かない変更があれば、その変更だけを全件の理由にする。
-    await writeFile(join(f.repo, 'other.txt'), 'other\n');
+    await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
     const mixed = run(f, ['run', 'check:affected']);
     expect(mixed.code, mixed.output).toBe(0);
-    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: other.txt');
+    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: seed.txt');
   });
 });
 
@@ -417,7 +411,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const seeded = run(f, ['run', 'check:affected']);
       expect(seeded.code, seeded.output).toBe(0);
-      commitPaths(f.repo, '記録した時の変更', 'seed.txt');
+      await rm(join(f.repo, 'seed.txt'));
 
       await writeFile(external, 'export const value = 2;\n');
       await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
@@ -465,7 +459,7 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const seeded = run(f, ['run', 'check:affected']);
       expect(seeded.code, seeded.output).toBe(0);
-      commitPaths(f.repo, '記録した時の変更', 'seed.txt');
+      await rm(join(f.repo, 'seed.txt'));
       await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
       const result = run(f, ['run', 'check:affected']);
       expect(result.code, result.output).toBe(0);

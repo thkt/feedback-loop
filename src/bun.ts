@@ -9,7 +9,8 @@ import { repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
 import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
-import { openRecords } from './records.ts';
+import { changesSince, untrackedOutsideRoot } from './git.ts';
+import { openRecords, type RecordedReads } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -95,6 +96,8 @@ async function runBunBatch(
     recorderFile: string;
     recorder: typeof Recorder;
     previous: Map<string, Set<string>>;
+    top: string;
+    inputsOf: (recorded: RecordedReads) => Set<string>;
   },
 ): Promise<BatchResult> {
   const candidates = new Set(batch.files);
@@ -106,16 +109,16 @@ async function runBunBatch(
     ...(batch.comparison === undefined ? [] : [`--changed=${batch.comparison}`]),
   ];
   const { stderr, code, signal } = await run(argv, {
-    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile),
+    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile, batch.top),
     allowFailure: true,
   });
   if (signal !== null) {
     return { kind: 'failed', exit: signal, states: undefined };
   }
   const recorded = new Map(
-    [...(await batch.recorder.readRecords(recordDir))].map(([owner, modules]) => [
+    [...(await batch.recorder.readRecords(recordDir))].map(([owner, inputs]) => [
       repoPath(root, owner),
-      new Set([...modules].map((path) => repoPath(root, path))),
+      batch.inputsOf(inputs),
     ]),
   );
   if (code !== 0) {
@@ -233,10 +236,35 @@ async function statesAfterFailure(
   return states;
 }
 
+async function changedAfterRun(root: string, comparison: string) {
+  try {
+    const [{ changed, outside }, untracked] = await Promise.all([
+      changesSince(root, comparison),
+      untrackedOutsideRoot(root),
+    ]);
+    return [...changed, ...outside, ...untracked];
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
-  const { records, save: saveRecords } = openRecords(root, ctx.changes, quality);
+  const {
+    records,
+    top,
+    inputsOf,
+    save: saveRecords,
+  } = openRecords(
+    root,
+    {
+      changed,
+      outside: [...ctx.changes.outside, ...(await untrackedOutsideRoot(root))],
+      ancestorLockfiles: ctx.changes.ancestorLockfiles,
+    },
+    quality,
+  );
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === 'unusable' ? records.reason : undefined,
     async reach(changes) {
@@ -289,6 +317,8 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
         recorderFile,
         recorder,
         previous: records.kind === 'usable' ? records.records : new Map<string, Set<string>>(),
+        top,
+        inputsOf,
       });
       if (batch.kind === 'failed') {
         if (batch.states !== undefined) {
@@ -330,7 +360,10 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     outcome = 'settled';
   } finally {
     try {
-      saveRecords(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states));
+      saveRecords({
+        ...(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states)),
+        changedAfterRun: await changedAfterRun(root, comparison),
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

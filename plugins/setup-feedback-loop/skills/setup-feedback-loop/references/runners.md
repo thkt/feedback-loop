@@ -20,6 +20,13 @@ assuranceへ置くファイルが対照や他のqualityファイルと重なる�
 
 通常のファイル読込み、変数import、子プロセス、生成入力等で関連選択から漏れる範囲は、内容を確認して`dependencies`へ対応を指定する。全qualityに影響する共通入力は`globalChanges`へ指定する。Vitestの関連選択はimport graphだけを追うため、ファイル読込みと子プロセスの依存を`dependencies`で補う。Vitestの`experimental.recordDependencies`を有効にしたrepoでの選び方は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。
 
+Bunの記録器は、テストが読み込んだモジュールに加えて、`node:fs`と`node:fs/promises`と`Bun.file`による読み込みを記録する。ファイルの読み込み、ディレクトリの一覧、パスの有無の確認がこれに当たり、テストが起動した子のBunの読み込みも含む。対象の関数と記録する範囲は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。記録器が拾えない次の読み込みは、`dependencies`か`globalChanges`で補う。
+
+- Bunでない子プロセスの読み込み
+- `Bun.Glob`による走査
+- 記録する関数のほかの`node:fs`の関数による読み込み。`glob`・`cp`・`copyFile`がこれに当たる
+- テストが自分で`node:fs`をmockしたときに、そのmockを通る読み込み
+
 関連選択の漏れは、次の2つの形で起きやすい。導入時に対象repoの該当箇所を探し、対応を確認する。
 
 - `dependencies`の`inputs`へ`src/**`等の広いglobを書くと、記録にない入力まで既知の入力と扱われる。その入力を読む別のテストは選ばれず、全qualityへも広がらない。`inputs`は、対応先のテストが実際に読む範囲に限る。対応が分からない入力は`dependencies`へ入れず、全qualityへ広がるままにする。
