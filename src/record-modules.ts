@@ -338,7 +338,11 @@ function register(recordDir: string) {
           throw new Error(`No loader for recorded module: ${path}`);
         }
         const source = readModule(path, 'utf8');
-        if (importsFs(source, loader) !== true) {
+        const scanned = importsFs(source, loader);
+        if (scanned === undefined) {
+          record(path, 'incomplete');
+        }
+        if (scanned !== true) {
           return { contents: source, loader };
         }
         const rewritten = rewriteFsImports(source);

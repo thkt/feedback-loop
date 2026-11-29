@@ -273,7 +273,7 @@ Vitestで、assuranceのテストにしか届かない変更があれば、`assu
 
 Bunでは、qualityのテストファイルが別のテストファイルをimportすると、importされたファイルの`test()`もimportした側のテストとして実行され、読み込んだモジュールもimportした側の依存記録に入ります。assuranceのテストファイルをimportするqualityを選ぶと、そのassuranceのテストも`check:affected`で実行され、skipもimportした側の件数に入ります。記録の持ち主を決められなければ、`依存記録の持ち主を決められません`に続けて`Bun.main`の値とBunのバージョンを表示して失敗します。
 
-Bunの依存記録は、テストが読み込んだモジュールに加えて、テストとテストが起動した子のBunが読んだファイルとディレクトリの一覧を持ちます。記録する読み込みは、`node:fs`と`node:fs/promises`の`readFile`・`readFileSync`・`createReadStream`・`open`・`openSync`・`readdir`・`readdirSync`・`stat`・`statSync`・`lstat`・`lstatSync`・`exists`・`existsSync`・`access`・`accessSync`と、`Bun.file`です。記録器は、`node_modules`の外のモジュールが`node:fs`と`node:fs/promises`をimportする箇所を、読み込みを記録するモジュールへ書き換えます。ファイルは中身のhashで、無いファイルは無いこととして、ディレクトリは名前の一覧のhashで記録します。ディレクトリの一覧からは、Gitが無視する名前と`.git`を外します。そのため、読んだファイルを変えるか、確かめた無いファイルを足すか、一覧を読んだディレクトリのファイルを足すか消すと、そのテストを選びます。Gitが無視するファイルを足すか消しても、そのテストは選びません。記録を保存する時に権限が無いなどで読めないパスは、読めないこととして記録し、そのテストの記録に読み込みを記録しきれない印を付けます。読めないパスがあっても、保存は失敗せず、`check:affected`の終了コードは変わりません。`node_modules`の下、Gitのルートの外、Gitが無視するパス、submoduleの中のパス、symlinkを越えた先のパスの読み込みは記録しません。
+Bunの依存記録は、テストが読み込んだモジュールに加えて、テストとテストが起動した子のBunが読んだファイルとディレクトリの一覧を持ちます。記録する読み込みは、`node:fs`と`node:fs/promises`の`readFile`・`readFileSync`・`createReadStream`・`open`・`openSync`・`readdir`・`readdirSync`・`stat`・`statSync`・`lstat`・`lstatSync`・`exists`・`existsSync`・`access`・`accessSync`と、`Bun.file`です。記録器は、`node_modules`の外のモジュールが`node:fs`と`node:fs/promises`をimportする箇所を、読み込みを記録するモジュールへ書き換えます。ファイルは中身のhashで、無いファイルは無いこととして、ディレクトリは名前の一覧のhashで記録します。ディレクトリの一覧からは、Gitが無視する名前と`.git`と`.feedback-loop-records`を外します。そのため、読んだファイルを変えるか、確かめた無いファイルを足すか、一覧を読んだディレクトリのファイルを足すか消すと、そのテストを選びます。Gitが無視するファイルを足すか消しても、そのテストは選びません。記録を保存する時に権限が無いなどで読めないパスは、読めないこととして記録し、そのテストの記録に読み込みを記録しきれない印を付けます。読めないパスがあっても、保存は失敗せず、`check:affected`の終了コードは変わりません。`node_modules`の下、Gitのルートの外、Gitが無視するパス、submoduleの中のパス、symlinkを越えた先のパスの読み込みは記録しません。
 
 次の読み込みは記録できません。これらで読む入力は、[関連選択の補い方](runners.md#関連選択を補う)のとおり、`dependencies`と`globalChanges`で補います。
 
@@ -281,6 +281,7 @@ Bunの依存記録は、テストが読み込んだモジュールに加えて�
 - Bunでない子プロセスが読むファイル
 - `Bun.Glob`による走査
 - 字句解析できないモジュールが`node:fs`のimportで得た関数で読むファイル。JSXを含む`.tsx`がこれに当たる。そのモジュールを読み込んだテストの記録には、読み込みを記録しきれない印が付く
+- `Bun.Transpiler`の`scanImports`が読めないモジュールが読むファイル。先頭に`#!`の行があるモジュールがこれに当たる。`node:fs`をimportするか分からないため、そのモジュールを読み込んだテストの記録には、読み込みを記録しきれない印が付く
 
 Bunの依存記録は対象repoの`.feedback-loop-records/`に置き、Gitの変更に現れません。記録は、記録した時の比較元のcommitと、その時に比較元から変わっていたファイルの中身のhashを持ちます。比較元を動かさないcommit、つまりbranchの上のcommitと`git commit --amend`の後も、記録を使い続けます。比較元を動かすcommit、たとえば比較元のbranchそのものへのcommitや、比較元を取り込むrebaseの後は、記録が古くなります。ただし、比較元へ入った変更が、記録した時に変わっていたファイルを記録した時の中身にするものだけなら、古くなりません。次のどれかに当たる記録は古いとして捨て、そのqualityを記録のないqualityとして選びます。
 

@@ -130,3 +130,31 @@ test('e', () => { console.log('E_RAN'); expect(text).toBe('1'); });\n`,
     },
   );
 }, 60000);
+
+test('repoのルートを一覧するテストの記録は、保存の後にほかのソースだけを変えた実行で古くならず、2つ目のworktreeの最初の実行でも使う', async () => {
+  await fixture(
+    {
+      ...files306,
+      'test/root.test.ts': `${header}import { readdirSync } from 'node:fs';
+test('root', () => { console.log('ROOT_RAN'); expect(readdirSync('.').length).toBeGreaterThan(0); });\n`,
+    },
+    async (f) => {
+      installed(f);
+      await recordEveryQuality(f);
+      const second = secondWorktree(f);
+
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      const own = affected(f);
+      expectSelectedFromRecords(own);
+      expect(own.output).not.toContain('依存記録が古い');
+      expect(own.output).toContain('C_RAN');
+      expect(own.output).not.toContain('ROOT_RAN');
+
+      await writeFile(join(second.repo, 'src/other.ts'), 'export const other = 2;\n');
+      const result = affected(second);
+      expectSelectedFromRecords(result);
+      expect(result.output).toContain('C_RAN');
+      expect(result.output).not.toContain('ROOT_RAN');
+    },
+  );
+}, 60000);

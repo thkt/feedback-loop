@@ -281,3 +281,23 @@ test('listing', () => { console.log('LISTING_RAN'); expect(readdirSync('data').l
     },
   );
 }, 60000);
+
+test('Bun.TranspilerのscanImportsが読めないモジュールを読み込むテストは、記録に読み込みを記録しきれない印を付ける', async () => {
+  await fixture(
+    {
+      ...base,
+      'data/value.txt': '1\n',
+      'src/cli.ts': `#!/usr/bin/env bun
+import { readFileSync } from 'node:fs';
+export const value = readFileSync('data/value.txt', 'utf8').trim();\n`,
+      'test/cli.test.ts': `${header}import { value } from '../src/cli.ts';
+test('cli', () => expect(value).toBe('1'));\n`,
+    },
+    async (f) => {
+      installed(f);
+      await recordEveryQuality(f);
+      expect((await recordedEntry(f, 'test/cli.test.ts')).incomplete).toBe(true);
+      expect((await recordedEntry(f, 'test/control.test.ts')).incomplete).toBe(false);
+    },
+  );
+}, 60000);

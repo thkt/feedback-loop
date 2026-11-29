@@ -849,7 +849,7 @@ function trackedReads(root, ran) {
   return new Set(candidates.filter((path) => ignoredAmong(root, [path])?.size === 0));
 }
 function listedNames(root, directory, names) {
-  const candidates = names.filter((name) => name !== ".git");
+  const candidates = names.filter((name) => name !== ".git" && name !== recordsDirectoryName);
   const paths = candidates.map((name) => directory === "" ? name : join6(directory, name));
   const ignored = ignoredAmong(root, paths);
   return candidates.filter((_, index) => {

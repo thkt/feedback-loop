@@ -259,7 +259,7 @@ function trackedReads(root: string, ran: Map<string, RecordedInputs>): Set<strin
 }
 
 function listedNames(root: string, directory: string, names: string[]): string[] {
-  const candidates = names.filter((name) => name !== '.git');
+  const candidates = names.filter((name) => name !== '.git' && name !== recordsDirectoryName);
   const paths = candidates.map((name) => (directory === '' ? name : join(directory, name)));
   const ignored = ignoredAmong(root, paths);
   return candidates
