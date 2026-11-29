@@ -203,7 +203,7 @@ test('生成入口は新規qualityを収集し、未知入力を既知依存と�
     await writeFile(join(f.repo, 'unknown.txt'), 'unmapped input');
     const mixed = run(f, ['run', 'check:affected']);
     expect(mixed.code, mixed.output).toBe(0);
-    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: unknown.txt');
+    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: 未追跡: unknown.txt');
     expect(mixed.output).toContain('QUALITY_A');
     expect(mixed.output).toContain('QUALITY_B');
     expect(mixed.output).toContain('NEW_QUALITY');

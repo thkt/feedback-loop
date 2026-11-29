@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
-import { commitFixture, git } from './support/runner-affected.ts';
+import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   applyFeedback,
   config,
@@ -271,15 +272,15 @@ for (const { input, packageJson, initialInput, testSource } of [
         await writeFile(target, `${await readFile(target, 'utf8')}\n`);
         const affected = run(f, ['run', 'check:affected']);
         expect(affected.code, affected.output).toBe(0);
-        expect(affected.output).toContain(`quality全件の理由: ${input}`);
+        expect(affected.output).toContain(`quality全件の理由: 全件の入力: ${input}`);
         expect(affected.output).toContain('quality選択: 2');
       },
     );
   });
 }
 
-test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ示す', async () => {
-  await fixture(files, async (f) => {
+test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ、全件の入力、依存先不明、依存記録の理由の順に示す', async () => {
+  await fixture({ ...files, 'src/other.ts': 'export const other = 0;\n' }, async (f) => {
     installed(f);
     const pkg = join(f.repo, 'package.json');
     await writeFile(pkg, `${await readFile(pkg, 'utf8')}\n`);
@@ -287,10 +288,57 @@ test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ
     const affected = run(f, ['run', 'check:affected']);
     expect(affected.code, affected.output).toBe(0);
     expect(affected.stdout.split('\n'), affected.output).toContain(
-      'quality全件の理由: package.json, src/other.ts, 依存記録がありません',
+      'quality全件の理由: 全件の入力: package.json; 依存先不明: src/other.ts; 依存記録がありません',
     );
+    expect(affected.output).not.toContain('未追跡のファイルがどのテストにも届きません');
   });
 });
+
+test('Bunはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
+  await fixture(files, async (f) => {
+    installed(f);
+    await seed(f);
+    await writeFile(join(f.repo, 'debug.har'), '{}\n');
+    const affected = run(f, ['run', 'check:affected']);
+    expect(affected.code, affected.output).toBe(0);
+    const lines = affected.stdout.split('\n');
+    const reason = 'quality全件の理由: 未追跡: debug.har';
+    expect(lines, affected.output).toContain(reason);
+    expect(lines[lines.indexOf(reason) + 1]).toBe(
+      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: debug.har',
+    );
+    expect(affected.output).not.toContain('依存先不明: ');
+  });
+});
+
+test('Bunは未追跡のファイルのパスを合わせた長さが引数の上限を超えても、全qualityを実行して未追跡の理由を示す', async () => {
+  await fixture(files, async (f) => {
+    installed(f);
+    await seed(f);
+    const dir = join(f.repo, 'generated');
+    await mkdir(dir);
+    const untrackedNames = Array.from(
+      { length: 30000 },
+      (_, i) => `artifact-${String(i).padStart(5, '0')}-${'x'.repeat(24)}.txt`,
+    );
+    await Promise.all(untrackedNames.map((name) => writeFile(join(dir, name), '')));
+    const affected = spawnSync(process.execPath, ['run', 'check:affected'], {
+      cwd: f.repo,
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 64 * 1024 * 1024,
+      env: baseEnv(f),
+    });
+    expect(affected.status, affected.stderr.slice(-2000)).toBe(0);
+    const reason = affected.stdout
+      .split('\n')
+      .find((line) => line.startsWith('quality全件の理由: '));
+    expect(reason?.startsWith(`quality全件の理由: 未追跡: generated/${untrackedNames[0]}, `)).toBe(
+      true,
+    );
+    expect(reason?.endsWith(`generated/${untrackedNames.at(-1)}`)).toBe(true);
+  });
+}, 300000);
 
 const onlyAssurance = {
   ...files,
@@ -417,10 +465,15 @@ test('変更されたquality自身と、そのファイルを入力とする明�
   );
 });
 
-for (const { condition, extra } of [
-  { condition: 'globalChangesに当たる', extra: { globalChanges: ['test/assurance.test.ts'] } },
+for (const { condition, kind, extra } of [
+  {
+    condition: 'globalChangesに当たる',
+    kind: '全件の入力',
+    extra: { globalChanges: ['test/assurance.test.ts'] },
+  },
   {
     condition: '明示依存の先がassuranceだけの入力である',
+    kind: '依存先不明',
     extra: {
       dependencies: [{ inputs: ['test/assurance.test.ts'], tests: ['test/guard.test.ts'] }],
     },
@@ -448,7 +501,9 @@ for (const { condition, extra } of [
         await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assuranceFile}\n`);
         const result = run(f, ['run', 'check:affected']);
         expect(result.code, result.output).toBe(0);
-        expect(result.stdout.split('\n')).toContain('quality全件の理由: test/assurance.test.ts');
+        expect(result.stdout.split('\n')).toContain(
+          `quality全件の理由: ${kind}: test/assurance.test.ts`,
+        );
         expect(result.output).toContain('quality選択: 2');
         expect(result.output).not.toContain('ASSURANCE_RAN');
       },

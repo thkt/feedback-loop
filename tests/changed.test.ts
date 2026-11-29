@@ -39,7 +39,7 @@ async function seeded(f: Fixture, env: NodeJS.ProcessEnv) {
   await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
   const first = run(f, ['run', 'check:affected'], env);
   expect(first.code, first.output).toBe(0);
-  expect(first.output).toContain('quality全件の理由: seed.txt');
+  expect(first.output).toContain('quality全件の理由: 未追跡: seed.txt');
   await rm(join(f.repo, 'seed.txt'));
 }
 
@@ -247,7 +247,7 @@ test('導入したブランチでも、--baseで比較元を指定すれば、�
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     const introduced = run(f, ['run', 'check:affected']);
     expect(introduced.code, introduced.output).toBe(0);
-    expect(introduced.output).toContain('quality全件の理由: package.json');
+    expect(introduced.output).toContain('quality全件の理由: 全件の入力: package.json');
     expect(introduced.output).not.toContain('比較元:');
 
     const overridden = run(f, ['run', 'check:affected', '--base', 'HEAD']);
@@ -441,7 +441,7 @@ test('作業用ディレクトリの変更も未知入力として全qualityを�
     const result = run(f, ['run', 'check:affected']);
     expect(result.code, result.output).toBe(0);
     expect(result.stdout.split('\n')).toContain(
-      'quality全件の理由: .claude/workspace/plan/state.json, .issue-drafts/451.md, docs/issues/draft.md',
+      'quality全件の理由: 未追跡: .claude/workspace/plan/state.json, .issue-drafts/451.md, docs/issues/draft.md',
     );
     expect(result.output).toContain('quality選択: 2');
     expect(result.output).toContain(passedLine('a'));

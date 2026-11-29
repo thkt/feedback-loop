@@ -147,11 +147,11 @@ async function changesSince(root, base, existingOnly = false) {
   const prefix = shown.trim();
   const up = "../".repeat(prefix.split("/").filter(Boolean).length);
   const inside = tracked.filter((path) => path.startsWith(prefix));
+  const untrackedInside = nulSeparated(untracked);
   return {
     comparison,
-    changed: [
-      ...new Set([...inside.map((path) => path.slice(prefix.length)), ...nulSeparated(untracked)])
-    ],
+    changed: [...new Set([...inside.map((path) => path.slice(prefix.length)), ...untrackedInside])],
+    untracked: untrackedInside,
     outside: tracked.filter((path) => !path.startsWith(prefix)).map((path) => posix.relative(prefix, path)),
     top: resolve(root, up)
   };
@@ -298,13 +298,14 @@ async function ancestorLockfile(root, top, outside, manager) {
   return { path, changed, exists: existsSync2(join2(root, path)) };
 }
 async function affectedChanges(root, base, manager) {
-  const { comparison, changed, outside, top } = await changesFrom(root, base);
+  const { comparison, changed, outside, untracked, top } = await changesFrom(root, base);
   const lockfile = await ancestorLockfile(root, top, outside, manager);
   const lockfileChanges = lockfile?.changed ? [lockfile.path] : [];
   return {
     comparison,
     changed: [...changed, ...lockfileChanges],
     outside: outside.filter((path) => !lockfileChanges.includes(path)),
+    untracked,
     lockfileChanges,
     ancestorLockfiles: lockfile?.exists ? [lockfile.path] : []
   };
@@ -642,7 +643,9 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
       assuranceReach: []
     };
   }
-  const fullRun = changes.filter(({ path }) => forcesFullRun(path) || config.runner === "vitest" && !declared.has(path) && !existsSync4(join5(root, path))).map(({ path }) => path);
+  const inputs = changed.filter(forcesFullRun);
+  const deleted = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
+  const fullRun = [...inputs, ...deleted];
   const reachability = await source.reach(changes, fullRun.length > 0);
   const selected = new Set(reachability?.always);
   const unreached = [];
@@ -660,12 +663,8 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     }
     reached.forEach((file) => selected.add(file));
   }
-  const reasons = [
-    ...fullRun,
-    ...unreached,
-    ...source.fullRunReason === undefined ? [] : [source.fullRunReason]
-  ];
-  if (reasons.length > 0) {
+  const reasons = fullRunReasons({ inputs, deleted }, unreached, new Set(affected.untracked), source.fullRunReason);
+  if (reasons !== undefined) {
     return { kind: "all", reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -673,6 +672,35 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     return { kind: "some", files, assuranceReach: exempt.assuranceReach };
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
+}
+function fullRunReasons(changed, unreached, untracked, record) {
+  const paths = [...changed.inputs, ...changed.deleted, ...unreached];
+  if (paths.length === 0 && record === undefined) {
+    return;
+  }
+  return {
+    ...changed,
+    unreached: unreached.filter((path) => !untracked.has(path)),
+    untracked: unreached.filter((path) => untracked.has(path)),
+    ...record === undefined ? {} : { record }
+  };
+}
+function fullRunReport({ inputs, deleted, unreached, untracked, record }) {
+  const kinds = [
+    ["全件の入力", inputs],
+    ["削除", deleted],
+    ["依存先不明", unreached],
+    ["未追跡", untracked]
+  ];
+  const parts = [
+    ...kinds.filter(([, paths]) => paths.length > 0).map(([kind, paths]) => `${kind}: ${paths.join(", ")}`),
+    ...record === undefined ? [] : [record]
+  ];
+  const lines = [`quality全件の理由: ${parts.join("; ")}`];
+  if (untracked.length > 0) {
+    lines.push(`未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: ${untracked.join(", ")}`);
+  }
+  return lines;
 }
 
 // src/records.ts
@@ -1326,7 +1354,7 @@ async function runBunTests(ctx) {
     return selected;
   }
   if (selected.kind === "all") {
-    console.log(`quality全件の理由: ${selected.reasons.join(", ")}`);
+    fullRunReport(selected.reasons).forEach((line) => console.log(line));
   }
   if (selected.kind === "some" && records.kind === "usable" && records.stale > 0) {
     console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);
@@ -1513,7 +1541,7 @@ async function runVitestTests(ctx) {
   }
   const selection = selected.kind === "all" ? ["run", ...quality] : ["related", ...selected.files, "--run"];
   if (selected.kind === "all") {
-    console.log(`quality全件の理由: 設定変更、削除、または依存先不明: ${selected.reasons.join(", ")}`);
+    fullRunReport(selected.reasons).forEach((line) => console.log(line));
   }
   const dir = await mkdtemp2(join8(tmpdir2(), "feedback-vitest-"));
   try {
