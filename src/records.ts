@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  type Stats,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -37,8 +38,16 @@ type DependencyRecords =
 
 export type RecordChanges = {
   changed: string[];
-  addedOrRemoved: string[];
+  outside: string[];
   ancestorLockfiles: string[];
+};
+
+type ListingKind = 'list' | 'tree';
+export type RecordedReads = {
+  modules: Iterable<string>;
+  reads: Iterable<string>;
+  lists: Iterable<string>;
+  trees: Iterable<string>;
 };
 
 const recordsDirectoryName = '.feedback-loop-records';
@@ -69,8 +78,13 @@ function inputKey(root: string, path: string): string {
   }
 }
 
-export function parentKey(path: string): string {
-  return posix.dirname(path);
+function listingKey(path: string, kind: ListingKind): string {
+  return `${path}\0${kind}`;
+}
+
+function parsedKey(key: string): { path: string; kind: ListingKind | undefined } {
+  const [path = key, kind] = key.split('\0');
+  return { path, kind: kind === 'list' || kind === 'tree' ? kind : undefined };
 }
 
 function stringRecord(value: unknown): Record<string, string> | undefined {
@@ -162,32 +176,62 @@ function topRelative(top: string, absolute: string): string | undefined {
 
 type Workspace = { root: string; top: string; ignored: (fromTop: string) => boolean };
 
-function listingHash(workspace: Workspace, absolute: string): string {
-  const names = readdirSync(absolute)
-    .filter((name) => !unlistedNames.has(name))
-    .filter((name) => {
-      const fromTop = topRelative(workspace.top, join(absolute, name));
-      return fromTop === undefined || !workspace.ignored(fromTop);
-    })
-    .sort();
-  return `directory:${sha256(JSON.stringify(names))}`;
+function listedNames(workspace: Workspace, absolute: string) {
+  return readdirSync(absolute, { withFileTypes: true }).filter((entry) => {
+    const fromTop = topRelative(workspace.top, join(absolute, entry.name));
+    return !unlistedNames.has(entry.name) && (fromTop === undefined || !workspace.ignored(fromTop));
+  });
 }
 
-function inputHash(workspace: Workspace, path: string): string {
-  const absolute = resolve(workspace.root, path);
-  let stats;
+function treePaths(workspace: Workspace, absolute: string, prefix = '', found: string[] = []) {
+  for (const entry of listedNames(workspace, absolute)) {
+    found.push(`${prefix}${entry.name}`);
+    if (entry.isDirectory()) {
+      treePaths(workspace, join(absolute, entry.name), `${prefix}${entry.name}/`, found);
+    }
+  }
+  return found;
+}
+
+function typeHash(stats: Stats): string {
+  if (stats.isDirectory()) {
+    return 'type:directory';
+  }
+  if (stats.isFIFO()) {
+    return 'type:fifo';
+  }
+  if (stats.isSocket()) {
+    return 'type:socket';
+  }
+  return stats.isCharacterDevice() || stats.isBlockDevice() ? 'type:device' : 'type:other';
+}
+
+function statOf(absolute: string): Stats | undefined {
   try {
-    stats = statSync(absolute, { throwIfNoEntry: false });
+    return statSync(absolute, { throwIfNoEntry: false });
   } catch (error) {
     if (hasErrorCode(error, 'ENOTDIR')) {
-      return 'missing';
+      return undefined;
     }
     throw error;
   }
+}
+
+function inputHash(workspace: Workspace, key: string): string {
+  const { path, kind } = parsedKey(key);
+  const absolute = resolve(workspace.root, path);
+  const stats = statOf(absolute);
   if (stats === undefined) {
     return 'missing';
   }
-  return stats.isDirectory() ? listingHash(workspace, absolute) : sha256(readFileSync(absolute));
+  if (kind !== undefined && stats.isDirectory()) {
+    const listed =
+      kind === 'tree'
+        ? treePaths(workspace, absolute)
+        : listedNames(workspace, absolute).map((entry) => entry.name);
+    return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
+  }
+  return stats.isFile() ? sha256(readFileSync(absolute)) : typeHash(stats);
 }
 
 function sourceBasis(hash: (file: string) => string, ancestorLockfiles: string[]): string {
@@ -231,9 +275,11 @@ function otherWorktrees(root: string, top: string): string[] {
 }
 
 function translatedEntry(entry: Entry, from: string, to: string): Entry {
-  const translate = (path: string) => {
+  const translate = (key: string) => {
+    const { path, kind } = parsedKey(key);
     const fromTop = isAbsolute(path) ? topRelative(from, path) : undefined;
-    return fromTop === undefined ? path : join(to, fromTop);
+    const translated = fromTop === undefined ? path : join(to, fromTop);
+    return kind === undefined ? translated : listingKey(translated, kind);
   };
   return {
     basis: entry.basis,
@@ -297,39 +343,29 @@ function usable({ basis, inDiff, hash }: Validation, entry: Entry): boolean {
   }
 }
 
-function chooseEntries(
-  own: Map<string, Entry>,
-  others: () => Map<string, Entry>[],
-  testFiles: string[],
-  validation: Validation,
-) {
-  const chosen = new Map<string, { entry: Entry; adopted: boolean }>();
+function chooseEntries(sources: Map<string, Entry>[], testFiles: string[], validation: Validation) {
+  const chosen = new Map<string, Entry>();
   let stale = 0;
   for (const file of new Set(testFiles)) {
-    const ownEntry = own.get(file);
-    if (ownEntry !== undefined && usable(validation, ownEntry)) {
-      chosen.set(file, { entry: ownEntry, adopted: false });
-      continue;
-    }
-    const found = others().flatMap((entries) => entries.get(file) ?? []);
+    const found = sources.flatMap((entries) => entries.get(file) ?? []);
     const first = found.find((entry) => usable(validation, entry));
     if (first !== undefined) {
-      chosen.set(file, { entry: first, adopted: true });
-    } else if (ownEntry !== undefined || found.length > 0) {
+      chosen.set(file, first);
+    } else if (found.length > 0) {
       stale += 1;
     }
   }
   return { chosen, stale };
 }
 
-function loadedRecords(chosen: Map<string, { entry: Entry }>, stale: number): LoadedRecords {
+function loadedRecords(chosen: Map<string, Entry>, stale: number): LoadedRecords {
   if (chosen.size === 0) {
     return { kind: 'unusable', reason: stale > 0 ? staleRecords : noRecords };
   }
   return {
     kind: 'usable',
     records: new Map(
-      [...chosen].map(([file, { entry }]) => [file, new Set(Object.keys(entry.inputs))]),
+      [...chosen].map(([file, entry]) => [file, new Set(Object.keys(entry.inputs))]),
     ),
     stale,
   };
@@ -356,7 +392,7 @@ function hashedInputs(hash: (path: string) => string, inputs: Set<string>) {
   }
 }
 
-function readInputs(workspace: Workspace, reads: Iterable<string>): string[] {
+function readInputs(workspace: Workspace, reads: Iterable<string>, kind?: ListingKind): string[] {
   return [...reads].flatMap((path) => {
     const key = inputKey(workspace.root, path);
     const fromTop = topRelative(workspace.top, resolve(workspace.root, key));
@@ -364,7 +400,10 @@ function readInputs(workspace: Workspace, reads: Iterable<string>): string[] {
       fromTop !== undefined &&
       !fromTop.split('/').some((segment) => unrecordedSegments.has(segment)) &&
       !workspace.ignored(fromTop);
-    return recordable ? [key] : [];
+    if (!recordable) {
+      return [];
+    }
+    return [kind === undefined ? key : listingKey(key, kind)];
   });
 }
 
@@ -376,26 +415,50 @@ function workspaceOf(root: string): Workspace {
 function diffHashes(workspace: Workspace, paths: string[]): Map<string, string> {
   return new Map(
     paths.map((path) => {
+      const key = inputKey(workspace.root, path);
       try {
-        return [path, inputHash(workspace, path)];
+        return [key, inputHash(workspace, key)];
       } catch {
-        return [path, 'unreadable'];
+        return [key, 'unreadable'];
       }
     }),
   );
 }
 
-function changedDuringRun(before: Map<string, string>, after: Map<string, string>): Set<string> {
-  const changed = new Set<string>();
+function ancestors(path: string): string[] {
+  const parent = posix.dirname(path);
+  return parent === path ? [] : [parent, ...ancestors(parent)];
+}
+
+function exists(hash: string | undefined): boolean {
+  return hash !== undefined && hash !== 'missing';
+}
+
+type DuringRun = { paths: Set<string>; parents: Set<string>; ancestors: Set<string> };
+
+function changedDuringRun(before: Map<string, string>, after: Map<string, string>): DuringRun {
+  const during: DuringRun = { paths: new Set(), parents: new Set(), ancestors: new Set() };
   for (const path of new Set([...before.keys(), ...after.keys()])) {
-    if (before.get(path) !== after.get(path)) {
-      changed.add(path);
+    const [was, now] = [before.get(path), after.get(path)];
+    if (was !== now) {
+      during.paths.add(path);
     }
-    if (before.has(path) !== after.has(path)) {
-      changed.add(parentKey(path));
+    if (before.has(path) !== after.has(path) || exists(was) !== exists(now)) {
+      const above = ancestors(path);
+      during.parents.add(above[0] ?? path);
+      above.forEach((ancestor) => during.ancestors.add(ancestor));
     }
   }
-  return changed;
+  return during;
+}
+
+function changedInput(during: DuringRun, key: string): boolean {
+  const { path, kind } = parsedKey(key);
+  return (
+    during.paths.has(path) ||
+    (kind !== undefined && during.parents.has(path)) ||
+    (kind === 'tree' && during.ancestors.has(path))
+  );
 }
 
 export function openRecords(root: string, current: RecordChanges, testFiles: string[]) {
@@ -403,22 +466,21 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
   const loaded = readDependencyRecords(path);
   const workspace = workspaceOf(root);
   const hash = memoized((file) => inputHash(workspace, file));
-  const beforeRun = diffHashes(workspace, current.changed);
+  const beforeRun = diffHashes(workspace, [...current.changed, ...current.outside]);
   const validation: Validation = {
     basis: sourceBasis(hash, current.ancestorLockfiles),
-    inDiff: new Set([...current.changed, ...current.addedOrRemoved.map(parentKey)]),
+    inDiff: new Set(current.changed),
     hash,
   };
-  let others: Map<string, Entry>[] | undefined;
+  const adopting = loaded.kind === 'missing';
   const { chosen, stale } =
-    loaded.kind === 'valid' || loaded.kind === 'missing'
+    loaded.kind === 'valid' || adopting
       ? chooseEntries(
-          loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>(),
-          () => (others ??= worktreeEntries(root, workspace.top)),
+          adopting ? worktreeEntries(root, workspace.top) : [loaded.entries],
           testFiles,
           validation,
         )
-      : { chosen: new Map<string, { entry: Entry; adopted: boolean }>(), stale: 0 };
+      : { chosen: new Map<string, Entry>(), stale: 0 };
   const records: LoadedRecords =
     loaded.kind === 'valid' || loaded.kind === 'missing'
       ? loadedRecords(chosen, stale)
@@ -426,27 +488,25 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
   return {
     records,
     top: workspace.top,
-    inputsOf: (modules: Iterable<string>, reads: Iterable<string>) =>
+    inputsOf: ({ modules, reads, lists, trees }: RecordedReads) =>
       new Set([
         ...[...modules].map((module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
+        ...readInputs(workspace, lists, 'list'),
+        ...readInputs(workspace, trees, 'tree'),
       ]),
     save: ({ ran, failed, changedAfterRun }: RecordUpdates): void => {
       if (loaded.kind === 'unreadable') {
         throw loaded.error;
       }
-      const entries = new Map(loaded.kind === 'valid' ? loaded.entries : []);
-      for (const [file, { entry, adopted }] of chosen) {
-        if (adopted) {
-          entries.set(file, entry);
-        }
-      }
+      const entries = new Map(loaded.kind === 'valid' ? loaded.entries : adopting ? chosen : []);
       const during =
         changedAfterRun === undefined
           ? undefined
           : changedDuringRun(beforeRun, diffHashes(workspace, changedAfterRun));
       for (const [file, inputs] of ran) {
-        const unchanged = during !== undefined && ![...inputs].some((input) => during.has(input));
+        const unchanged =
+          during !== undefined && ![...inputs].some((input) => changedInput(during, input));
         const hashed = unchanged ? hashedInputs(hash, inputs) : undefined;
         if (hashed === undefined) {
           entries.delete(file);

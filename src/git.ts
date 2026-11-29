@@ -155,6 +155,17 @@ export async function untrackedAmong(root: string, paths: string[]): Promise<str
       );
 }
 
+export async function untrackedOutsideRoot(root: string): Promise<string[]> {
+  const [shown, untracked] = await Promise.all([
+    git(root, ['rev-parse', '--show-prefix']),
+    git(root, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']),
+  ]);
+  const prefix = shown.trim();
+  return nulSeparated(untracked)
+    .filter((path) => !path.startsWith(prefix))
+    .map((path) => posix.relative(prefix, path));
+}
+
 export async function changesWithStatus(
   root: string,
   base: string,

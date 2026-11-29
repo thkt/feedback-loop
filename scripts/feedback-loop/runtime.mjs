@@ -159,6 +159,14 @@ async function changesSince(root, base, existingOnly = false) {
 async function untrackedAmong(root, paths) {
   return paths.length === 0 ? [] : nulSeparated(await git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]));
 }
+async function untrackedOutsideRoot(root) {
+  const [shown, untracked] = await Promise.all([
+    git(root, ["rev-parse", "--show-prefix"]),
+    git(root, ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"])
+  ]);
+  const prefix = shown.trim();
+  return nulSeparated(untracked).filter((path) => !path.startsWith(prefix)).map((path) => posix.relative(prefix, path));
+}
 async function changesWithStatus(root, base) {
   const [merged, shown, untracked] = await Promise.all([
     git(root, ["merge-base", base, "HEAD"]).catch((error) => {
@@ -702,8 +710,12 @@ function inputKey(root, path) {
     return resolve4(root, path);
   }
 }
-function parentKey(path) {
-  return posix2.dirname(path);
+function listingKey(path, kind) {
+  return `${path}\x00${kind}`;
+}
+function parsedKey(key) {
+  const [path = key, kind] = key.split("\x00");
+  return { path, kind: kind === "list" || kind === "tree" ? kind : undefined };
 }
 function stringRecord2(value) {
   if (!isRecord(value)) {
@@ -778,28 +790,55 @@ function topRelative(top, absolute) {
   const fromTop = relative3(top, absolute);
   return fromTop === ".." || fromTop.startsWith(`..${sep3}`) || isAbsolute3(fromTop) ? undefined : fromTop.split(sep3).join("/");
 }
-function listingHash(workspace, absolute) {
-  const names = readdirSync2(absolute).filter((name) => !unlistedNames.has(name)).filter((name) => {
-    const fromTop = topRelative(workspace.top, join6(absolute, name));
-    return fromTop === undefined || !workspace.ignored(fromTop);
-  }).sort();
-  return `directory:${sha256(JSON.stringify(names))}`;
+function listedNames(workspace, absolute) {
+  return readdirSync2(absolute, { withFileTypes: true }).filter((entry) => {
+    const fromTop = topRelative(workspace.top, join6(absolute, entry.name));
+    return !unlistedNames.has(entry.name) && (fromTop === undefined || !workspace.ignored(fromTop));
+  });
 }
-function inputHash(workspace, path) {
-  const absolute = resolve4(workspace.root, path);
-  let stats;
+function treePaths(workspace, absolute, prefix = "", found = []) {
+  for (const entry of listedNames(workspace, absolute)) {
+    found.push(`${prefix}${entry.name}`);
+    if (entry.isDirectory()) {
+      treePaths(workspace, join6(absolute, entry.name), `${prefix}${entry.name}/`, found);
+    }
+  }
+  return found;
+}
+function typeHash(stats) {
+  if (stats.isDirectory()) {
+    return "type:directory";
+  }
+  if (stats.isFIFO()) {
+    return "type:fifo";
+  }
+  if (stats.isSocket()) {
+    return "type:socket";
+  }
+  return stats.isCharacterDevice() || stats.isBlockDevice() ? "type:device" : "type:other";
+}
+function statOf(absolute) {
   try {
-    stats = statSync3(absolute, { throwIfNoEntry: false });
+    return statSync3(absolute, { throwIfNoEntry: false });
   } catch (error) {
     if (hasErrorCode(error, "ENOTDIR")) {
-      return "missing";
+      return;
     }
     throw error;
   }
+}
+function inputHash(workspace, key) {
+  const { path, kind } = parsedKey(key);
+  const absolute = resolve4(workspace.root, path);
+  const stats = statOf(absolute);
   if (stats === undefined) {
     return "missing";
   }
-  return stats.isDirectory() ? listingHash(workspace, absolute) : sha256(readFileSync2(absolute));
+  if (kind !== undefined && stats.isDirectory()) {
+    const listed = kind === "tree" ? treePaths(workspace, absolute) : listedNames(workspace, absolute).map((entry) => entry.name);
+    return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
+  }
+  return stats.isFile() ? sha256(readFileSync2(absolute)) : typeHash(stats);
 }
 function sourceBasis(hash, ancestorLockfiles) {
   return sha256(JSON.stringify([
@@ -834,9 +873,11 @@ function otherWorktrees(root, top) {
   });
 }
 function translatedEntry(entry, from, to) {
-  const translate = (path) => {
+  const translate = (key) => {
+    const { path, kind } = parsedKey(key);
     const fromTop = isAbsolute3(path) ? topRelative(from, path) : undefined;
-    return fromTop === undefined ? path : join6(to, fromTop);
+    const translated = fromTop === undefined ? path : join6(to, fromTop);
+    return kind === undefined ? translated : listingKey(translated, kind);
   };
   return {
     basis: entry.basis,
@@ -876,20 +917,15 @@ function usable({ basis, inDiff, hash }, entry) {
     return false;
   }
 }
-function chooseEntries(own, others, testFiles, validation) {
+function chooseEntries(sources, testFiles, validation) {
   const chosen = new Map;
   let stale = 0;
   for (const file of new Set(testFiles)) {
-    const ownEntry = own.get(file);
-    if (ownEntry !== undefined && usable(validation, ownEntry)) {
-      chosen.set(file, { entry: ownEntry, adopted: false });
-      continue;
-    }
-    const found = others().flatMap((entries) => entries.get(file) ?? []);
+    const found = sources.flatMap((entries) => entries.get(file) ?? []);
     const first = found.find((entry) => usable(validation, entry));
     if (first !== undefined) {
-      chosen.set(file, { entry: first, adopted: true });
-    } else if (ownEntry !== undefined || found.length > 0) {
+      chosen.set(file, first);
+    } else if (found.length > 0) {
       stale += 1;
     }
   }
@@ -901,7 +937,7 @@ function loadedRecords(chosen, stale) {
   }
   return {
     kind: "usable",
-    records: new Map([...chosen].map(([file, { entry }]) => [file, new Set(Object.keys(entry.inputs))])),
+    records: new Map([...chosen].map(([file, entry]) => [file, new Set(Object.keys(entry.inputs))])),
     stale
   };
 }
@@ -924,12 +960,15 @@ function hashedInputs(hash, inputs) {
     return;
   }
 }
-function readInputs(workspace, reads) {
+function readInputs(workspace, reads, kind) {
   return [...reads].flatMap((path) => {
     const key = inputKey(workspace.root, path);
     const fromTop = topRelative(workspace.top, resolve4(workspace.root, key));
     const recordable = fromTop !== undefined && !fromTop.split("/").some((segment) => unrecordedSegments.has(segment)) && !workspace.ignored(fromTop);
-    return recordable ? [key] : [];
+    if (!recordable) {
+      return [];
+    }
+    return [kind === undefined ? key : listingKey(key, kind)];
   });
 }
 function workspaceOf(root) {
@@ -938,59 +977,71 @@ function workspaceOf(root) {
 }
 function diffHashes(workspace, paths) {
   return new Map(paths.map((path) => {
+    const key = inputKey(workspace.root, path);
     try {
-      return [path, inputHash(workspace, path)];
+      return [key, inputHash(workspace, key)];
     } catch {
-      return [path, "unreadable"];
+      return [key, "unreadable"];
     }
   }));
 }
+function ancestors2(path) {
+  const parent = posix2.dirname(path);
+  return parent === path ? [] : [parent, ...ancestors2(parent)];
+}
+function exists(hash) {
+  return hash !== undefined && hash !== "missing";
+}
 function changedDuringRun(before, after) {
-  const changed = new Set;
+  const during = { paths: new Set, parents: new Set, ancestors: new Set };
   for (const path of new Set([...before.keys(), ...after.keys()])) {
-    if (before.get(path) !== after.get(path)) {
-      changed.add(path);
+    const [was, now] = [before.get(path), after.get(path)];
+    if (was !== now) {
+      during.paths.add(path);
     }
-    if (before.has(path) !== after.has(path)) {
-      changed.add(parentKey(path));
+    if (before.has(path) !== after.has(path) || exists(was) !== exists(now)) {
+      const above = ancestors2(path);
+      during.parents.add(above[0] ?? path);
+      above.forEach((ancestor) => during.ancestors.add(ancestor));
     }
   }
-  return changed;
+  return during;
+}
+function changedInput(during, key) {
+  const { path, kind } = parsedKey(key);
+  return during.paths.has(path) || kind !== undefined && during.parents.has(path) || kind === "tree" && during.ancestors.has(path);
 }
 function openRecords(root, current, testFiles) {
   const path = recordsPath(root);
   const loaded = readDependencyRecords(path);
   const workspace = workspaceOf(root);
   const hash = memoized((file) => inputHash(workspace, file));
-  const beforeRun = diffHashes(workspace, current.changed);
+  const beforeRun = diffHashes(workspace, [...current.changed, ...current.outside]);
   const validation = {
     basis: sourceBasis(hash, current.ancestorLockfiles),
-    inDiff: new Set([...current.changed, ...current.addedOrRemoved.map(parentKey)]),
+    inDiff: new Set(current.changed),
     hash
   };
-  let others;
-  const { chosen, stale } = loaded.kind === "valid" || loaded.kind === "missing" ? chooseEntries(loaded.kind === "valid" ? loaded.entries : new Map, () => others ??= worktreeEntries(root, workspace.top), testFiles, validation) : { chosen: new Map, stale: 0 };
+  const adopting = loaded.kind === "missing";
+  const { chosen, stale } = loaded.kind === "valid" || adopting ? chooseEntries(adopting ? worktreeEntries(root, workspace.top) : [loaded.entries], testFiles, validation) : { chosen: new Map, stale: 0 };
   const records = loaded.kind === "valid" || loaded.kind === "missing" ? loadedRecords(chosen, stale) : { kind: "unusable", reason: unusableReason(path, loaded) };
   return {
     records,
     top: workspace.top,
-    inputsOf: (modules, reads) => new Set([
+    inputsOf: ({ modules, reads, lists, trees }) => new Set([
       ...[...modules].map((module) => inputKey(root, module)),
-      ...readInputs(workspace, reads)
+      ...readInputs(workspace, reads),
+      ...readInputs(workspace, lists, "list"),
+      ...readInputs(workspace, trees, "tree")
     ]),
     save: ({ ran, failed, changedAfterRun }) => {
       if (loaded.kind === "unreadable") {
         throw loaded.error;
       }
-      const entries = new Map(loaded.kind === "valid" ? loaded.entries : []);
-      for (const [file, { entry, adopted }] of chosen) {
-        if (adopted) {
-          entries.set(file, entry);
-        }
-      }
+      const entries = new Map(loaded.kind === "valid" ? loaded.entries : adopting ? chosen : []);
       const during = changedAfterRun === undefined ? undefined : changedDuringRun(beforeRun, diffHashes(workspace, changedAfterRun));
       for (const [file, inputs] of ran) {
-        const unchanged = during !== undefined && ![...inputs].some((input) => during.has(input));
+        const unchanged = during !== undefined && ![...inputs].some((input) => changedInput(during, input));
         const hashed = unchanged ? hashedInputs(hash, inputs) : undefined;
         if (hashed === undefined) {
           entries.delete(file);
@@ -1162,9 +1213,9 @@ async function runBunBatch({ root, config, run }, batch) {
   if (signal !== null) {
     return { kind: "failed", exit: signal, states: undefined };
   }
-  const recorded = new Map([...await batch.recorder.readRecords(recordDir)].map(([owner, { modules, reads }]) => [
+  const recorded = new Map([...await batch.recorder.readRecords(recordDir)].map(([owner, inputs]) => [
     repoPath(root, owner),
-    batch.inputsOf(modules, reads)
+    batch.inputsOf(inputs)
   ]));
   if (code !== 0) {
     return {
@@ -1229,32 +1280,30 @@ async function statesAfterFailure(root, batch, report, recorded) {
   }
   return states;
 }
-async function addedOrRemovedPaths(root, comparison, changed) {
-  const inside = new Set(changed);
-  return (await changesWithStatus(root, comparison)).filter(({ status, path }) => (status === "A" || status === "D") && inside.has(path)).map(({ path }) => path);
-}
-async function changedAfterRun(root, comparison, lockfileChanges) {
+async function changedAfterRun(root, comparison) {
   try {
-    return [...(await changesSince(root, comparison)).changed, ...lockfileChanges];
+    const [{ changed, outside }, untracked] = await Promise.all([
+      changesSince(root, comparison),
+      untrackedOutsideRoot(root)
+    ]);
+    return [...changed, ...outside, ...untracked];
   } catch {
     return;
   }
 }
-function reachesInput(inputs, path, parents) {
-  const parent = parents.get(path);
-  return inputs !== undefined && (inputs.has(path) || parent !== undefined && inputs.has(parent));
-}
 async function runBunTests(ctx) {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
-  const addedOrRemoved = await addedOrRemovedPaths(root, comparison, changed);
   const {
     records,
     top,
     inputsOf,
     save: saveRecords
-  } = openRecords(root, { changed, addedOrRemoved, ancestorLockfiles: ctx.changes.ancestorLockfiles }, quality);
-  const parents = new Map(addedOrRemoved.map((path) => [path, parentKey(path)]));
+  } = openRecords(root, {
+    changed,
+    outside: [...ctx.changes.outside, ...await untrackedOutsideRoot(root)],
+    ancestorLockfiles: ctx.changes.ancestorLockfiles
+  }, quality);
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === "unusable" ? records.reason : undefined,
     async reach(changes) {
@@ -1267,7 +1316,7 @@ async function runBunTests(ctx) {
       return {
         reached: new Map(changed.map((path) => [
           path,
-          quality.filter((file) => reachesInput(inputsByTest.get(file), path, parents))
+          quality.filter((file) => inputsByTest.get(file)?.has(path))
         ])),
         always: quality.filter((file) => !inputsByTest.has(file))
       };
@@ -1333,7 +1382,7 @@ async function runBunTests(ctx) {
     try {
       saveRecords({
         ...outcome === "settled" ? recordsFromStates(states) : recordsAfterFailure(states),
-        changedAfterRun: await changedAfterRun(root, comparison, ctx.changes.lockfileChanges)
+        changedAfterRun: await changedAfterRun(root, comparison)
       });
     } finally {
       await rm(dir, { recursive: true, force: true });

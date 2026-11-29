@@ -73,6 +73,35 @@ test('2つ目のworktreeがほかのworktreeから採った記録は自分の記
   });
 }, 60000);
 
+test('2つ目のworktreeでほかのworktreeから採った記録が、skipで消えた後は、ほかのworktreeの記録で埋めず、そのテストを選ぶ', async () => {
+  await fixture(
+    {
+      ...worktreeFiles,
+      'test/c.test.ts': `${header}import { other } from '../src/other.ts';
+test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expect(other).toBeGreaterThan(0); });\n`,
+    },
+    async (f) => {
+      await seedOriginal(f);
+      const second = addWorktree(f);
+      await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
+      expectOnlyA(affected(second));
+
+      await writeFile(join(second.repo, 'src/other.ts'), 'export const other = 2;\n');
+      const skipped = run(second, ['run', 'check:affected'], { SKIP_C: '1' });
+      expect(skipped.output).not.toContain('C_RAN');
+      await writeFile(join(second.repo, 'src/other.ts'), worktreeFiles['src/other.ts']);
+
+      const result = affected(second);
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).not.toContain('quality全件の理由:');
+      expect(result.output).toContain('A_RAN');
+      expect(result.output).toContain('C_RAN');
+      expect(result.output).not.toContain('B_RAN');
+      expect(result.output).toContain('quality選択: 2件');
+    },
+  );
+}, 60000);
+
 test('テストの読んだファイルの中身が2つのworktreeで違い、そのファイルが2つ目のworktreeの差分に無いとき、そのテストを選び、ほかのテストの記録は使う', async () => {
   await fixture(worktreeFiles, async (f) => {
     installed(f);

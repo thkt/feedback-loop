@@ -52,9 +52,13 @@ const fileReaders = [
 const unrecordedSegments = new Set(['node_modules', '.git', '.feedback-loop-records']);
 const originalKey = Symbol.for('feedback-loop.record-modules.original');
 
-type InputKind = 'module' | 'read';
-export type RecordedInputs = { modules: Set<string>; reads: Set<string> };
+type InputKind = 'module' | 'read' | 'list' | 'tree';
+const inputKinds = new Set<unknown>(['module', 'read', 'list', 'tree']);
+const inputSets = { module: 'modules', read: 'reads', list: 'lists', tree: 'trees' } as const;
+const listingReaders = new Set(['readdir', 'readdirSync', 'opendir', 'opendirSync']);
+export type RecordedInputs = Record<(typeof inputSets)[InputKind], Set<string>>;
 type Reader = (this: unknown, ...args: unknown[]) => unknown;
+type ReadListener = (name: string, args: unknown[]) => void;
 
 export function recorderEnv(
   env: NodeJS.ProcessEnv,
@@ -79,15 +83,15 @@ export function recorderEnv(
   return next;
 }
 
+function isInputKind(value: unknown): value is InputKind {
+  return inputKinds.has(value);
+}
+
 function recordLine(line: string, file: string): [string, string, InputKind] {
   const entry: unknown = JSON.parse(line);
   const fields: unknown[] = Array.isArray(entry) && entry.length === 3 ? entry : [];
   const [owner, path, kind] = fields;
-  if (
-    typeof owner !== 'string' ||
-    typeof path !== 'string' ||
-    (kind !== 'module' && kind !== 'read')
-  ) {
+  if (typeof owner !== 'string' || typeof path !== 'string' || !isInputKind(kind)) {
     throw new Error(`Invalid record line in ${file}: ${line}`);
   }
   return [owner, path, kind];
@@ -102,8 +106,13 @@ export async function readRecords(recordDir: string): Promise<Map<string, Record
     const file = join(recordDir, name);
     for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
       const [owner, path, kind] = recordLine(line, file);
-      const inputs = records.get(owner) ?? { modules: new Set<string>(), reads: new Set<string>() };
-      (kind === 'module' ? inputs.modules : inputs.reads).add(path);
+      const inputs = records.get(owner) ?? {
+        modules: new Set<string>(),
+        reads: new Set<string>(),
+        lists: new Set<string>(),
+        trees: new Set<string>(),
+      };
+      inputs[inputSets[kind]].add(path);
       records.set(owner, inputs);
     }
   }
@@ -130,6 +139,15 @@ function insideTop(top: string, path: string): boolean {
   );
 }
 
+function readKind(name: string, options: unknown): InputKind {
+  if (!listingReaders.has(name)) {
+    return 'read';
+  }
+  return typeof options === 'object' && options !== null && ownValue(options, 'recursive') === true
+    ? 'tree'
+    : 'list';
+}
+
 function isReader(value: unknown): value is Reader {
   return typeof value === 'function';
 }
@@ -138,11 +156,11 @@ function ownValue(target: unknown, key: PropertyKey): unknown {
   return Object.getOwnPropertyDescriptor(target, key)?.value;
 }
 
-function wrapReader(current: Reader, onRead: (target: unknown) => void): Reader {
+function wrapReader(current: Reader, name: string, onRead: ReadListener): Reader {
   const unwrapped = ownValue(current, originalKey);
   const original = isReader(unwrapped) ? unwrapped : current;
   const wrapper: Reader = function (this: unknown, ...args: unknown[]) {
-    onRead(args[0]);
+    onRead(name, args);
     return original.apply(this, args);
   };
   for (const key of Reflect.ownKeys(original)) {
@@ -155,18 +173,18 @@ function wrapReader(current: Reader, onRead: (target: unknown) => void): Reader 
   return wrapper;
 }
 
-function wrapReaders(target: unknown, onRead: (target: unknown) => void) {
+function wrapReaders(target: unknown, onRead: ReadListener) {
   const wrapped: Record<string, Reader> = {};
   for (const name of fileReaders) {
     const current = ownValue(target, name);
     if (isReader(current)) {
-      wrapped[name] = wrapReader(current, onRead);
+      wrapped[name] = wrapReader(current, name, onRead);
     }
   }
   return wrapped;
 }
 
-async function replaceFileSystem(onRead: (target: unknown) => void) {
+async function replaceFileSystem(onRead: ReadListener) {
   const syncReaders = wrapReaders(fs, onRead);
   const promiseReaders = wrapReaders(fsPromises, onRead);
   const promisesObject = fs.promises;
@@ -174,7 +192,7 @@ async function replaceFileSystem(onRead: (target: unknown) => void) {
   Object.assign(fsObject, syncReaders);
   const file = ownValue(Bun, 'file');
   if (isReader(file)) {
-    Object.defineProperty(Bun, 'file', { value: wrapReader(file, onRead) });
+    Object.defineProperty(Bun, 'file', { value: wrapReader(file, 'file', onRead) });
   }
   const syncModule = () => ({ ...fs, ...syncReaders, promises: promisesObject, default: fsObject });
   const promisesModule = () => ({ ...fsPromises, ...promiseReaders, default: promisesObject });
@@ -185,7 +203,7 @@ async function replaceFileSystem(onRead: (target: unknown) => void) {
   return syncReaders.readFileSync;
 }
 
-async function assertReplaced(onRead: (target: unknown) => void) {
+async function assertReplaced(onRead: ReadListener) {
   const unsupported = `node:fsの読み込みを記録できません。Bun ${Bun.version}のmock.moduleがnode:fsを差し替えませんでした`;
   let expected;
   try {
@@ -224,10 +242,10 @@ async function register(recordDir: string, top: string) {
       record(path, 'module');
     }
   };
-  const recordRead = (target: unknown) => {
-    const path = pathOf(target);
+  const recordRead = (name: string, args: unknown[]) => {
+    const path = pathOf(args[0]);
     if (path !== undefined && insideTop(top, path)) {
-      record(path, 'read');
+      record(path, readKind(name, args[1]));
     }
   };
 

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
@@ -173,42 +174,177 @@ test('excluded', () => {
   );
 }, 60000);
 
-test('一覧したディレクトリにファイルを足すと一覧したテストを選び、Gitが無視するファイルを足しても選ばない。有無を確かめた無いファイルを足すと、確かめたテストを選ぶ', async () => {
+const listingFiles = {
+  ...base,
+  'data/dir/a.txt': 'a\n',
+  'data/tree/sub/a.txt': 'a\n',
+  'data/checked/a.txt': 'a\n',
+  'test/listing.test.ts': `${header}import { readdirSync } from 'node:fs';
+test('listing', () => { console.log('RAN_LISTING'); expect(readdirSync('data/dir').length).toBeGreaterThan(0); });\n`,
+  'test/tree.test.ts': `${header}import { readdirSync } from 'node:fs';
+test('tree', () => { console.log('RAN_TREE'); expect(readdirSync('data/tree', { recursive: true }).length).toBeGreaterThan(0); });\n`,
+  'test/checked.test.ts': `${header}import { existsSync } from 'node:fs';
+test('checked', () => { console.log('RAN_CHECKED'); expect(existsSync('data/checked')).toBe(true); });\n`,
+  'test/flag.test.ts': `${header}import { existsSync } from 'node:fs';
+test('flag', () => { console.log('RAN_FLAG'); expect(typeof existsSync('data/flag.txt')).toBe('boolean'); });\n`,
+};
+const listingMarkers = ['RAN_LISTING', 'RAN_TREE', 'RAN_CHECKED', 'RAN_FLAG', 'RAN_OTHER'];
+
+function expectFullRunFor(result: ReturnType<typeof run>, path: string) {
+  expect(result.code, result.output).toBe(0);
+  expect(result.stdout.split('\n')).toContain(`quality全件の理由: ${path}`);
+}
+
+test('一覧したディレクトリに、どのテストも読まないファイルを足すと全件にし、Gitが無視するファイルを足しても一覧したテストを選ばない。有無を確かめた無いファイルを足すと、確かめたテストを選ぶ', async () => {
+  await fixture(listingFiles, async (f) => {
+    installed(f);
+    await recordEveryQuality(f, 'quality選択: 5件');
+
+    await writeFile(join(f.repo, 'data/dir/b.txt'), 'b\n');
+    expectFullRunFor(affected(f), 'data/dir/b.txt');
+    commitFixture(f.repo, '一覧するディレクトリにファイルを足す');
+
+    await writeFile(join(f.repo, 'data/dir/skipped.log'), 'log\n');
+    await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+    const ignored = affected(f);
+    expectOnly(
+      ignored,
+      ['RAN_OTHER'],
+      listingMarkers.filter((marker) => marker !== 'RAN_OTHER'),
+    );
+    expect(ignored.output).not.toContain('依存記録が古いため');
+    commitFixture(f.repo, 'ソースを変える');
+
+    await writeFile(join(f.repo, 'data/flag.txt'), 'flag\n');
+    expectOnly(
+      affected(f),
+      ['RAN_FLAG'],
+      listingMarkers.filter((marker) => marker !== 'RAN_FLAG'),
+    );
+  });
+}, 90000);
+
+test('有無だけを確かめたディレクトリに、どのテストも読まないファイルを足すと全件にする', async () => {
+  await fixture(listingFiles, async (f) => {
+    installed(f);
+    await recordEveryQuality(f, 'quality選択: 5件');
+
+    await writeFile(join(f.repo, 'data/checked/b.txt'), 'b\n');
+    expectFullRunFor(affected(f), 'data/checked/b.txt');
+  });
+}, 60000);
+
+for (const { label, path, marker } of [
+  { label: '直下', path: 'data/dir/c.txt', marker: 'RAN_LISTING' },
+  { label: 'recursiveの一覧の下の階層', path: 'data/tree/sub/deeper/c.txt', marker: 'RAN_TREE' },
+]) {
+  test(`記録の後に、一覧したディレクトリの${label}へファイルを足す変更を比較元へ取り込むと、ほかのソースを変えた実行は一覧したテストを選ぶ`, async () => {
+    await fixture(listingFiles, async (f) => {
+      installed(f);
+      await recordEveryQuality(f, 'quality選択: 5件');
+
+      await mkdir(join(f.repo, path, '..'), { recursive: true });
+      await writeFile(join(f.repo, path), 'c\n');
+      commitFixture(f.repo, '一覧するディレクトリにファイルを取り込む');
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      const result = affected(f);
+      expectOnly(
+        result,
+        [marker, 'RAN_OTHER'],
+        listingMarkers.filter((other) => other !== marker && other !== 'RAN_OTHER'),
+      );
+      expect(result.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
+    });
+  }, 60000);
+}
+
+test('テストが親のディレクトリを一覧した後に、差分にあったファイルを実行の途中で消すと、そのテストの記録を保存しない', async () => {
   await fixture(
     {
       ...base,
-      'data/dir/a.txt': 'a\n',
-      'test/listing.test.ts': `${header}import { readdirSync } from 'node:fs';
-test('listing', () => { console.log('RAN_LISTING'); expect(readdirSync('data/dir').length).toBeGreaterThan(0); });\n`,
-      'test/root.test.ts': `${header}import { readdirSync } from 'node:fs';
-test('root', () => { console.log('RAN_ROOT'); expect(readdirSync('.')).toContain('data'); });\n`,
-      'test/flag.test.ts': `${header}import { existsSync } from 'node:fs';
-test('flag', () => { console.log('RAN_FLAG'); expect(typeof existsSync('data/flag.txt')).toBe('boolean'); });\n`,
+      'data/gone/keep.txt': 'keep\n',
+      'data/gone/removed.txt': 'removed\n',
+      'test/gone.test.ts': `${header}import { readdirSync, rmSync } from 'node:fs';
+test('gone', () => {
+  console.log('RAN_GONE');
+  expect(readdirSync('data/gone')).toContain('keep.txt');
+  rmSync('data/gone/removed.txt', { force: true });
+});\n`,
     },
     async (f) => {
       installed(f);
-      await recordEveryQuality(f, 'quality選択: 4件');
+      await writeFile(join(f.repo, 'data/gone/removed.txt'), 'changed\n');
+      const seeded = affected(f);
+      expect(seeded.code, seeded.output).toBe(0);
+      expect(seeded.output).toContain('quality選択: 2件');
+      commitFixture(f.repo, '消したファイルを取り込む');
 
-      await writeFile(join(f.repo, 'data/dir/b.txt'), 'b\n');
-      expectOnly(affected(f), ['RAN_LISTING'], ['RAN_ROOT', 'RAN_FLAG', 'RAN_OTHER']);
-      commitFixture(f.repo, '一覧するディレクトリにファイルを足す');
-
-      await writeFile(join(f.repo, 'data/dir/skipped.log'), 'log\n');
       await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
-      const ignored = affected(f);
-      expectOnly(ignored, ['RAN_OTHER'], ['RAN_LISTING', 'RAN_ROOT', 'RAN_FLAG']);
-      expect(ignored.output).not.toContain('依存記録が古いため');
-      commitFixture(f.repo, 'ソースを変える');
-
-      await writeFile(join(f.repo, 'data/flag.txt'), 'flag\n');
-      expectOnly(affected(f), ['RAN_FLAG'], ['RAN_LISTING', 'RAN_ROOT', 'RAN_OTHER']);
-      commitFixture(f.repo, '有無を確かめるファイルを足す');
-
-      await writeFile(join(f.repo, 'added.txt'), 'added\n');
-      expectOnly(affected(f), ['RAN_ROOT'], ['RAN_LISTING', 'RAN_FLAG', 'RAN_OTHER']);
+      expectOnly(affected(f), ['RAN_GONE', 'RAN_OTHER'], []);
     },
   );
-}, 90000);
+}, 60000);
+
+for (const { label, tracked } of [
+  { label: 'Gitが追跡する', tracked: true },
+  { label: 'Gitが追跡しない', tracked: false },
+]) {
+  test(`--repoがGitのルートより下にあるとき、テストが読んだ--repoの外の${label}ファイルを実行の途中で書き換えると、そのテストの記録を保存しない`, async () => {
+    await fixture(
+      {
+        'package.json': '{"private":true}\n',
+        ...(tracked ? { 'shared/data.txt': 'shared\n' } : {}),
+        ...Object.fromEntries(
+          Object.entries({
+            ...base,
+            'test/shared.test.ts': `${header}import { readFileSync, writeFileSync } from 'node:fs';
+test('shared', () => {
+  console.log('RAN_SHARED');
+  expect(readFileSync('../shared/data.txt', 'utf8')).not.toBe('');
+  writeFileSync('../shared/data.txt', 'rewritten\\n');
+});\n`,
+          }).map(([path, body]) => [`workspace/${path}`, body]),
+        ),
+      },
+      async (top) => {
+        const f = { ...top, repo: join(top.repo, 'workspace') };
+        installed(f);
+        if (!tracked) {
+          await mkdir(join(top.repo, 'shared'));
+          await writeFile(join(top.repo, 'shared/data.txt'), 'shared\n');
+        }
+        await recordEveryQuality(f, 'quality選択: 2件');
+        expect(await readFile(join(top.repo, 'shared/data.txt'), 'utf8')).toBe('rewritten\n');
+        if (tracked) {
+          commitFixture(top.repo, '書き換えた中身を取り込む');
+        }
+
+        await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+        expectOnly(affected(f), ['RAN_SHARED', 'RAN_OTHER'], []);
+      },
+    );
+  }, 60000);
+}
+
+test('テストがrepoの中のFIFOの有無をexistsSyncで確かめても、check:affectedは止まらずに終了0で終わる', async () => {
+  await fixture(
+    {
+      ...base,
+      'test/pipe.test.ts': `${header}import { existsSync } from 'node:fs';
+test('pipe', () => { console.log('RAN_PIPE'); expect(existsSync('data/pipe')).toBe(true); });\n`,
+    },
+    async (f) => {
+      installed(f);
+      await mkdir(join(f.repo, 'data'));
+      const made = spawnSync('mkfifo', [join(f.repo, 'data/pipe')]);
+      expect(made.status).toBe(0);
+      await recordEveryQuality(f, 'quality選択: 2件');
+
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      expectOnly(affected(f), ['RAN_OTHER'], ['RAN_PIPE']);
+    },
+  );
+}, 60000);
 
 test('テストが読んだファイルを記録の保存より前に読めなくしても、check:affectedは終了0で終わり、次の実行はそのテストを選ぶ', async () => {
   await fixture(

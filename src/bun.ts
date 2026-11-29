@@ -9,8 +9,8 @@ import { repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
 import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
-import { changesSince, changesWithStatus } from './git.ts';
-import { openRecords, parentKey } from './records.ts';
+import { changesSince, untrackedOutsideRoot } from './git.ts';
+import { openRecords, type RecordedReads } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -97,7 +97,7 @@ async function runBunBatch(
     recorder: typeof Recorder;
     previous: Map<string, Set<string>>;
     top: string;
-    inputsOf: (modules: Iterable<string>, reads: Iterable<string>) => Set<string>;
+    inputsOf: (recorded: RecordedReads) => Set<string>;
   },
 ): Promise<BatchResult> {
   const candidates = new Set(batch.files);
@@ -116,9 +116,9 @@ async function runBunBatch(
     return { kind: 'failed', exit: signal, states: undefined };
   }
   const recorded = new Map(
-    [...(await batch.recorder.readRecords(recordDir))].map(([owner, { modules, reads }]) => [
+    [...(await batch.recorder.readRecords(recordDir))].map(([owner, inputs]) => [
       repoPath(root, owner),
-      batch.inputsOf(modules, reads),
+      batch.inputsOf(inputs),
     ]),
   );
   if (code !== 0) {
@@ -236,34 +236,21 @@ async function statesAfterFailure(
   return states;
 }
 
-async function addedOrRemovedPaths(root: string, comparison: string, changed: string[]) {
-  const inside = new Set(changed);
-  return (await changesWithStatus(root, comparison))
-    .filter(({ status, path }) => (status === 'A' || status === 'D') && inside.has(path))
-    .map(({ path }) => path);
-}
-
-async function changedAfterRun(root: string, comparison: string, lockfileChanges: string[]) {
+async function changedAfterRun(root: string, comparison: string) {
   try {
-    return [...(await changesSince(root, comparison)).changed, ...lockfileChanges];
+    const [{ changed, outside }, untracked] = await Promise.all([
+      changesSince(root, comparison),
+      untrackedOutsideRoot(root),
+    ]);
+    return [...changed, ...outside, ...untracked];
   } catch {
     return undefined;
   }
 }
 
-function reachesInput(
-  inputs: Set<string> | undefined,
-  path: string,
-  parents: Map<string, string>,
-): boolean {
-  const parent = parents.get(path);
-  return inputs !== undefined && (inputs.has(path) || (parent !== undefined && inputs.has(parent)));
-}
-
 export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
-  const addedOrRemoved = await addedOrRemovedPaths(root, comparison, changed);
   const {
     records,
     top,
@@ -271,10 +258,13 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     save: saveRecords,
   } = openRecords(
     root,
-    { changed, addedOrRemoved, ancestorLockfiles: ctx.changes.ancestorLockfiles },
+    {
+      changed,
+      outside: [...ctx.changes.outside, ...(await untrackedOutsideRoot(root))],
+      ancestorLockfiles: ctx.changes.ancestorLockfiles,
+    },
     quality,
   );
-  const parents = new Map(addedOrRemoved.map((path) => [path, parentKey(path)]));
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === 'unusable' ? records.reason : undefined,
     async reach(changes) {
@@ -289,7 +279,7 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
         reached: new Map(
           changed.map((path) => [
             path,
-            quality.filter((file) => reachesInput(inputsByTest.get(file), path, parents)),
+            quality.filter((file) => inputsByTest.get(file)?.has(path)),
           ]),
         ),
         // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
@@ -372,7 +362,7 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     try {
       saveRecords({
         ...(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states)),
-        changedAfterRun: await changedAfterRun(root, comparison, ctx.changes.lockfileChanges),
+        changedAfterRun: await changedAfterRun(root, comparison),
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
