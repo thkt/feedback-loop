@@ -698,7 +698,7 @@ function stringRecord2(value) {
   return strings;
 }
 function snapshotFrom(value) {
-  if (!isRecord(value) || typeof value.basis !== "string" || typeof value.comparison !== "string" || !isRecord(value.changed)) {
+  if (!isRecord(value) || typeof value.basis !== "string" || typeof value.comparison !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.comparison) || !isRecord(value.changed)) {
     return;
   }
   const changed = {};
@@ -1119,9 +1119,6 @@ async function runBunTests(ctx) {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
   const { records, save: saveRecords } = openRecords(root, ctx.changes, quality);
-  if (records.kind === "usable" && records.stale > 0) {
-    console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);
-  }
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === "unusable" ? records.reason : undefined,
     async reach(changes) {
@@ -1145,6 +1142,9 @@ async function runBunTests(ctx) {
   }
   if (selected.kind === "all") {
     console.log(`quality全件の理由: ${selected.reasons.join(", ")}`);
+  }
+  if (selected.kind === "some" && records.kind === "usable" && records.stale > 0) {
+    console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);
   }
   const recorderFile = join7(root, recorderPath);
   const recorder = await import(pathToFileURL(recorderFile).href);

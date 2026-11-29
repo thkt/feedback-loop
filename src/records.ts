@@ -68,6 +68,7 @@ function snapshotFrom(value: unknown): Snapshot | undefined {
     !isRecord(value) ||
     typeof value.basis !== 'string' ||
     typeof value.comparison !== 'string' ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.comparison) ||
     !isRecord(value.changed)
   ) {
     return undefined;

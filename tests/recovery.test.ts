@@ -366,11 +366,11 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
 test('壊し方の記録ファイルだけの変更は、ignoredChangesに書かなくても全件の理由にせず、依存記録を残して終了0で終える', async () => {
   await fixture(files, async (f) => {
     installed(f);
-    // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
+    // 影響先のない一時ファイルで全件の記録を作り、記録した時の中身でcommitして変更のない状態にする。
     await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
     const seeded = run(f, ['run', 'check:affected']);
     expect(seeded.code, seeded.output).toBe(0);
-    await rm(join(f.repo, 'seed.txt'));
+    commitPaths(f.repo, '記録した時の変更', 'seed.txt');
     const records = await readFile(recordFile(f.repo), 'utf8');
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
@@ -385,15 +385,56 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
     expect(result.output).not.toContain('(pass)');
     expect(await readFile(recordFile(f.repo), 'utf8')).toBe(records);
 
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const reused = run(f, ['run', 'check:affected']);
+    expect(reused.code, reused.output).toBe(0);
+    expect(reused.output).toContain(passedLine('a'));
+    expect(reused.output).not.toContain(passedLine('b'));
+    expect(reused.output).toContain('quality選択: 1');
+    expect(reused.output).not.toContain('quality全件の理由:');
+
     // 記録ファイルと一緒に届かない変更があれば、その変更だけを全件の理由にする。
-    await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
+    await writeFile(join(f.repo, 'other.txt'), 'other\n');
     const mixed = run(f, ['run', 'check:affected']);
     expect(mixed.code, mixed.output).toBe(0);
-    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: seed.txt');
+    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: other.txt');
   });
 });
 
 const mutantsRecord = JSON.stringify({ k1x2y3: { reason: '理由' } });
+
+test('一部の依存記録が古くても、壊し方の記録ファイルだけの変更でテストを実行しないなら、古い記録の件数を表示しない', async () => {
+  await fixture(
+    {
+      ...files,
+      'test/b.test.ts': `${header}import { value } from '../../external.ts';
+test('b', () => expect(value).toBeGreaterThan(0));\n`,
+    },
+    async (f) => {
+      const external = join(f.repo, '..', 'external.ts');
+      await writeFile(external, 'export const value = 1;\n');
+      installed(f);
+      await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
+      const seeded = run(f, ['run', 'check:affected']);
+      expect(seeded.code, seeded.output).toBe(0);
+      commitPaths(f.repo, '記録した時の変更', 'seed.txt');
+
+      await writeFile(external, 'export const value = 2;\n');
+      await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
+      const result = run(f, ['run', 'check:affected']);
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).toContain(
+        '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
+      );
+      expect(result.output).not.toContain('依存記録が古いため、');
+
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const selected = run(f, ['run', 'check:affected']);
+      expect(selected.code, selected.output).toBe(0);
+      expect(selected.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
+    },
+  );
+});
 
 test('Bunで依存記録がなくても、壊し方の記録ファイルだけの変更なら、テストを実行せず依存記録を作らずに終了0で終える', async () => {
   await fixture(files, async (f) => {

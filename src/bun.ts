@@ -237,9 +237,6 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
   const { records, save: saveRecords } = openRecords(root, ctx.changes, quality);
-  if (records.kind === 'usable' && records.stale > 0) {
-    console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);
-  }
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === 'unusable' ? records.reason : undefined,
     async reach(changes) {
@@ -268,6 +265,9 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   }
   if (selected.kind === 'all') {
     console.log(`quality全件の理由: ${selected.reasons.join(', ')}`);
+  }
+  if (selected.kind === 'some' && records.kind === 'usable' && records.stale > 0) {
+    console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);
   }
   // npm/Vitestの実行にはBunを要求しません。記録器はBunの分岐でだけ読み込みます。
   const recorderFile = join(root, recorderPath);
