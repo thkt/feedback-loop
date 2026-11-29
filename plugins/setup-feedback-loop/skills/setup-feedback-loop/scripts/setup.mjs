@@ -276,10 +276,16 @@ var fullRunGlobs = [
 function isTestFile(path, config) {
   return config.testGlobs.some((glob) => matches(path, glob));
 }
+function canonicalOr(absolute) {
+  try {
+    return existsSync2(absolute) ? realpathSync(absolute) : absolute;
+  } catch {
+    return absolute;
+  }
+}
 function repoPath(root, path) {
   const absolute = resolve2(root, path);
-  const canonical = existsSync2(absolute) ? realpathSync(absolute) : absolute;
-  const local = relative2(root, canonical);
+  const local = relative2(root, canonicalOr(absolute));
   return local !== ".." && !local.startsWith(`..${sep2}`) && !isAbsolute2(local) ? local.split(sep2).join("/") : absolute;
 }
 

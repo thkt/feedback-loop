@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertObject } from '../src/values.ts';
 import { commitFixture, commitPaths, git, recordFile } from './support/runner-affected.ts';
@@ -223,4 +223,61 @@ test('reads', () => {
     expect(recorded).not.toContain('vendor/lib/a.txt');
     expect(recorded).not.toContain('outlink/missing.txt');
   });
+}, 60000);
+
+async function recordedEntry(f: Fixture, file: string): Promise<Record<string, unknown>> {
+  const records: unknown = JSON.parse(await readFile(recordFile(f.repo), 'utf8'));
+  assertObject(records);
+  assertObject(records.tests);
+  const entry = records.tests[file];
+  assertObject(entry);
+  return entry;
+}
+
+test('テストが読んだファイルを記録の保存の前に読めなくしても、テストが通ればcheck:affectedは終了0で終わり、そのテストの記録に読み込みを記録しきれない印を付ける', async () => {
+  await fixture(
+    {
+      ...base,
+      'data/locked.txt': 'locked\n',
+      'test/locked.test.ts': `${header}import { chmodSync, readFileSync } from 'node:fs';
+test('locked', () => {
+  expect(readFileSync('data/locked.txt', 'utf8')).toBe('locked\\n');
+  chmodSync('data/locked.txt', 0o000);
+});\n`,
+    },
+    async (f) => {
+      installed(f);
+      await write(f, 'seed.txt', 'seed\n');
+      const result = affected(f);
+      await chmod(join(f.repo, 'data/locked.txt'), 0o644);
+      expect(result.code, result.output).toBe(0);
+      const entry = await recordedEntry(f, 'test/locked.test.ts');
+      expect(entry.incomplete).toBe(true);
+      expect(entry.files).toMatchObject({ 'data/locked.txt': 'unreadable' });
+    },
+  );
+}, 60000);
+
+test('readdirSyncで一覧を読むディレクトリにGitが無視するファイルを足しても、次の実行はそのテストを選ばない', async () => {
+  await fixture(
+    {
+      ...base,
+      '.gitignore': '*.log\n',
+      'data/a.txt': 'a\n',
+      'test/listing.test.ts': `${header}import { readdirSync } from 'node:fs';
+test('listing', () => { console.log('LISTING_RAN'); expect(readdirSync('data').length).toBeGreaterThan(0); });\n`,
+    },
+    async (f) => {
+      installed(f);
+      await recordEveryQuality(f);
+
+      await write(f, 'data/debug.log', 'log\n');
+      await write(
+        f,
+        'test/control.test.ts',
+        `${header}test('control', () => console.log('CONTROL_RAN', 2));\n`,
+      );
+      expectOnlySelected(affected(f), ['CONTROL_RAN'], ['LISTING_RAN', '依存記録が古い']);
+    },
+  );
 }, 60000);

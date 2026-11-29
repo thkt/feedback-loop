@@ -174,11 +174,16 @@ export function openRecords(root: string, current: CurrentChanges, testFiles: st
           records: { kind: 'unusable', reason: unusableReason(path, loaded) } as const,
           adopted: new Map<string, string[]>(),
         };
-  const entryOf = (files: Iterable<string>, incomplete: boolean): Entry => ({
-    snapshot: snapshotId,
-    files: Object.fromEntries([...new Set(files)].sort().map((file) => [file, hash(file)])),
-    incomplete,
-  });
+  const entryOf = (files: Iterable<string>, incomplete: boolean): Entry => {
+    const hashes = [...new Set(files)]
+      .sort()
+      .map((file) => [file, readableHash(hash, file) ?? unreadable] as const);
+    return {
+      snapshot: snapshotId,
+      files: Object.fromEntries(hashes),
+      incomplete: incomplete || hashes.some(([, recorded]) => recorded === unreadable),
+    };
+  };
   return {
     records,
     save: ({ ran, failed }: RecordUpdates): void => {
@@ -253,6 +258,20 @@ function trackedReads(root: string, ran: Map<string, RecordedInputs>): Set<strin
   return new Set(candidates.filter((path) => ignoredAmong(root, [path])?.size === 0));
 }
 
+function listedNames(root: string, directory: string, names: string[]): string[] {
+  const candidates = names.filter((name) => name !== '.git');
+  const paths = candidates.map((name) => (directory === '' ? name : join(directory, name)));
+  const ignored = ignoredAmong(root, paths);
+  return candidates
+    .filter((_, index) => {
+      const path = paths[index] ?? '';
+      return ignored === undefined
+        ? ignoredAmong(root, [path])?.size !== 1
+        : !ignored.has(ignoreQuery(path));
+    })
+    .sort();
+}
+
 function ignoredAmong(root: string, paths: string[]): Set<string> | undefined {
   const result = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
     cwd: root,
@@ -265,6 +284,7 @@ function ignoredAmong(root: string, paths: string[]): Set<string> | undefined {
     : undefined;
 }
 
+const unreadable = 'unreadable';
 const noRecords = '依存記録がありません';
 const staleRecords = '依存記録が古いため採用しません';
 
@@ -296,7 +316,7 @@ function digest(root: string, path: string, digests: Map<string, string>): strin
   const hash = !existsSync(absolute)
     ? 'missing'
     : statSync(absolute).isDirectory()
-      ? `directory:${sha256(JSON.stringify(readdirSync(absolute).sort()))}`
+      ? `directory:${sha256(JSON.stringify(listedNames(root, path, readdirSync(absolute))))}`
       : sha256(readFileSync(absolute));
   digests.set(path, hash);
   return hash;
@@ -408,7 +428,7 @@ function freshEntries(
         entries.get(file) === entry &&
         snapshotFresh(entry.snapshot) &&
         Object.entries(entry.files).every(
-          ([module, recorded]) => accounted.has(module) || recorded === hash(module),
+          ([module, recorded]) => accounted.has(module) || recorded === readableHash(hash, module),
         ),
     ),
   );

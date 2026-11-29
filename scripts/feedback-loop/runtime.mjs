@@ -466,10 +466,16 @@ function isFile(path) {
     throw error;
   }
 }
+function canonicalOr(absolute) {
+  try {
+    return existsSync3(absolute) ? realpathSync(absolute) : absolute;
+  } catch {
+    return absolute;
+  }
+}
 function repoPath(root, path) {
   const absolute = resolve3(root, path);
-  const canonical = existsSync3(absolute) ? realpathSync(absolute) : absolute;
-  const local = relative2(root, canonical);
+  const local = relative2(root, canonicalOr(absolute));
   return local !== ".." && !local.startsWith(`..${sep2}`) && !isAbsolute2(local) ? local.split(sep2).join("/") : absolute;
 }
 
@@ -776,11 +782,14 @@ function openRecords(root, current, testFiles) {
     records: { kind: "unusable", reason: unusableReason(path, loaded) },
     adopted: new Map
   };
-  const entryOf = (files, incomplete) => ({
-    snapshot: snapshotId,
-    files: Object.fromEntries([...new Set(files)].sort().map((file) => [file, hash(file)])),
-    incomplete
-  });
+  const entryOf = (files, incomplete) => {
+    const hashes = [...new Set(files)].sort().map((file) => [file, readableHash(hash, file) ?? unreadable]);
+    return {
+      snapshot: snapshotId,
+      files: Object.fromEntries(hashes),
+      incomplete: incomplete || hashes.some(([, recorded]) => recorded === unreadable)
+    };
+  };
   return {
     records,
     save: ({ ran, failed }) => {
@@ -839,6 +848,15 @@ function trackedReads(root, ran) {
   }
   return new Set(candidates.filter((path) => ignoredAmong(root, [path])?.size === 0));
 }
+function listedNames(root, directory, names) {
+  const candidates = names.filter((name) => name !== ".git");
+  const paths = candidates.map((name) => directory === "" ? name : join6(directory, name));
+  const ignored = ignoredAmong(root, paths);
+  return candidates.filter((_, index) => {
+    const path = paths[index] ?? "";
+    return ignored === undefined ? ignoredAmong(root, [path])?.size !== 1 : !ignored.has(ignoreQuery(path));
+  }).sort();
+}
 function ignoredAmong(root, paths) {
   const result = spawnSync2("git", ["check-ignore", "-z", "--stdin"], {
     cwd: root,
@@ -848,6 +866,7 @@ function ignoredAmong(root, paths) {
   });
   return result.status === 0 || result.status === 1 ? new Set(result.stdout.split("\x00").filter(Boolean)) : undefined;
 }
+var unreadable = "unreadable";
 var noRecords = "依存記録がありません";
 var staleRecords = "依存記録が古いため採用しません";
 function unusableReason(path, loaded) {
@@ -870,7 +889,7 @@ function digest(root, path, digests) {
     return cached;
   }
   const absolute = resolve4(root, path);
-  const hash = !existsSync5(absolute) ? "missing" : statSync3(absolute).isDirectory() ? `directory:${sha256(JSON.stringify(readdirSync2(absolute).sort()))}` : sha256(readFileSync2(absolute));
+  const hash = !existsSync5(absolute) ? "missing" : statSync3(absolute).isDirectory() ? `directory:${sha256(JSON.stringify(listedNames(root, path, readdirSync2(absolute))))}` : sha256(readFileSync2(absolute));
   digests.set(path, hash);
   return hash;
 }
@@ -934,7 +953,7 @@ function freshEntries(root, { snapshots, entries }, current, relevant, accounted
     }
     return fresh;
   };
-  return new Map(relevant.filter(([file, entry]) => entries.get(file) === entry && snapshotFresh(entry.snapshot) && Object.entries(entry.files).every(([module, recorded]) => accounted.has(module) || recorded === hash(module))));
+  return new Map(relevant.filter(([file, entry]) => entries.get(file) === entry && snapshotFresh(entry.snapshot) && Object.entries(entry.files).every(([module, recorded]) => accounted.has(module) || recorded === readableHash(hash, module))));
 }
 function otherWorktreeRecords(root) {
   const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]);

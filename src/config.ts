@@ -214,10 +214,17 @@ export function isFile(path: string) {
   }
 }
 
+function canonicalOr(absolute: string): string {
+  try {
+    return existsSync(absolute) ? realpathSync(absolute) : absolute;
+  } catch {
+    return absolute;
+  }
+}
+
 export function repoPath(root: string, path: string): string {
   const absolute = resolve(root, path);
-  const canonical = existsSync(absolute) ? realpathSync(absolute) : absolute;
-  const local = relative(root, canonical);
+  const local = relative(root, canonicalOr(absolute));
   return local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local)
     ? local.split(sep).join('/')
     : absolute;
