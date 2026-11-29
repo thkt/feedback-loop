@@ -16,7 +16,7 @@ assuranceへ置くファイルが対照や他のqualityファイルと重なる�
 
 ## 関連選択を補う
 
-通常のファイル読込み、変数import、子プロセス、生成入力等で関連選択から漏れる範囲は、内容を確認して`dependencies`へ対応を指定する。全qualityに影響する共通入力は`globalChanges`へ指定する。Vitestの関連選択はimport graphだけを追うため、ファイル読込みと子プロセスの依存を`dependencies`で補う。Vitestの`experimental.recordDependencies`を有効にしたrepoでの選び方は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。
+通常のファイル読込み、変数import、子プロセス、生成入力等で関連選択から漏れる範囲は、内容を確認して`dependencies`へ対応を指定する。全qualityに影響する共通入力は`globalChanges`へ指定する。Vitestの関連選択はimport graphだけを追うため、ファイル読込みと子プロセスの依存を`dependencies`で補う。Bunの依存記録は、`node:fs`と`Bun.file`によるファイルの読み込みとディレクトリの一覧も記録する。Bunで`dependencies`へ指定するのは、記録できない読み込みで読む入力である。`node_modules`の中のライブラリがESMのimportで得た関数で読むファイル、Bunでない子プロセスが読むファイル、`Bun.Glob`で走査するファイル、JSXを含む`.tsx`のような字句解析できないモジュールが読むファイルがこれに当たる。記録する読み込みと記録できない読み込みは、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。Vitestの`experimental.recordDependencies`を有効にしたrepoでの選び方は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。
 
 関連選択の漏れは、次の2つの形で起きやすい。導入時に対象repoの該当箇所を探し、対応を確認する。
 

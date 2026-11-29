@@ -669,11 +669,21 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
 
 // src/records.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync5, mkdirSync, readFileSync as readFileSync2, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join6, posix as posix2, resolve as resolve4 } from "node:path";
+import {
+  existsSync as existsSync5,
+  mkdirSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  realpathSync as realpathSync2,
+  renameSync,
+  rmSync,
+  statSync as statSync3,
+  writeFileSync
+} from "node:fs";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join6, posix as posix2, relative as relative3, resolve as resolve4, sep as sep3 } from "node:path";
 import { fileURLToPath } from "node:url";
 var recordsDirectoryName = ".feedback-loop-records";
-var recordsVersion = 3;
+var recordsVersion = 4;
 function recordsPath(root) {
   return join6(root, recordsDirectoryName, "records.json");
 }
@@ -711,14 +721,14 @@ function snapshotFrom(value) {
   return { basis: value.basis, comparison: value.comparison, changed };
 }
 function entryFrom(value, snapshots) {
-  if (!isRecord(value) || typeof value.snapshot !== "string" || !snapshots.has(value.snapshot)) {
+  if (!isRecord(value) || typeof value.snapshot !== "string" || !snapshots.has(value.snapshot) || typeof value.incomplete !== "boolean") {
     return;
   }
   const files = stringRecord2(value.files);
-  return files === undefined ? undefined : { snapshot: value.snapshot, files };
+  return files === undefined ? undefined : { snapshot: value.snapshot, files, incomplete: value.incomplete };
 }
 function recordsFrom(parsed) {
-  if (isRecord(parsed) && parsed.version === 2) {
+  if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
     return { kind: "outdated" };
   }
   if (!isRecord(parsed) || parsed.version !== recordsVersion || !isRecord(parsed.snapshots) || !isRecord(parsed.tests)) {
@@ -762,7 +772,15 @@ function openRecords(root, current, testFiles) {
   const hash = (file) => digest(root, file, digests);
   const snapshot = currentSnapshot(root, current, hash);
   const snapshotId = sha256(JSON.stringify(snapshot));
-  const records = loaded.kind === "valid" ? validatedRecords(root, loaded, current, testFiles, hash, snapshot.basis) : { kind: "unusable", reason: unusableReason(path, loaded) };
+  const { records, adopted } = loaded.kind === "valid" || loaded.kind === "missing" ? validatedRecords(root, loaded, current, testFiles, hash, snapshot.basis) : {
+    records: { kind: "unusable", reason: unusableReason(path, loaded) },
+    adopted: new Map
+  };
+  const entryOf = (files, incomplete) => ({
+    snapshot: snapshotId,
+    files: Object.fromEntries([...new Set(files)].sort().map((file) => [file, hash(file)])),
+    incomplete
+  });
   return {
     records,
     save: ({ ran, failed }) => {
@@ -770,11 +788,12 @@ function openRecords(root, current, testFiles) {
         throw loaded.error;
       }
       const entries = loaded.kind === "valid" ? loaded.entries : new Map;
-      for (const [file, modules] of ran) {
-        entries.set(file, {
-          snapshot: snapshotId,
-          files: Object.fromEntries([...modules].sort().map((module) => [module, hash(module)]))
-        });
+      for (const [file, files] of adopted) {
+        entries.set(file, entryOf(files, false));
+      }
+      const reads = trackedReads(root, ran);
+      for (const [file, inputs] of ran) {
+        entries.set(file, entryOf([...inputs.modules, ...[...inputs.reads].filter((read) => reads.has(read))], inputs.incomplete));
       }
       for (const file of failed) {
         entries.delete(file);
@@ -784,6 +803,50 @@ function openRecords(root, current, testFiles) {
       writeRecords(root, snapshots, entries);
     }
   };
+}
+function parentDirectory(path) {
+  const parent = posix2.dirname(path);
+  return parent === "." ? "" : parent;
+}
+function within(directory, path) {
+  const local = relative3(directory, path);
+  return local !== ".." && !local.startsWith(`..${sep3}`) && !isAbsolute3(local);
+}
+function ignoreQuery(path) {
+  return path === "" ? "." : path;
+}
+function canonicalPath(path) {
+  try {
+    return realpathSync2(path);
+  } catch {
+    return;
+  }
+}
+function trackedReads(root, ran) {
+  const reads = [...new Set([...ran.values()].flatMap((inputs) => Array.from(inputs.reads)))];
+  if (reads.length === 0) {
+    return new Set;
+  }
+  const shown = gitOutput(root, ["rev-parse", "--show-toplevel"]);
+  const top = shown === undefined ? undefined : canonicalPath(shown) ?? shown;
+  const candidates = reads.filter((path) => !path.split(/[\\/]/).includes("node_modules") && (!isAbsolute3(path) || top !== undefined && within(top, path)));
+  if (candidates.length === 0) {
+    return new Set;
+  }
+  const batch = ignoredAmong(root, candidates);
+  if (batch !== undefined) {
+    return new Set(candidates.filter((path) => !batch.has(ignoreQuery(path))));
+  }
+  return new Set(candidates.filter((path) => ignoredAmong(root, [path])?.size === 0));
+}
+function ignoredAmong(root, paths) {
+  const result = spawnSync2("git", ["check-ignore", "-z", "--stdin"], {
+    cwd: root,
+    input: paths.map(ignoreQuery).join("\x00"),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024
+  });
+  return result.status === 0 || result.status === 1 ? new Set(result.stdout.split("\x00").filter(Boolean)) : undefined;
 }
 var noRecords = "依存記録がありません";
 var staleRecords = "依存記録が古いため採用しません";
@@ -807,7 +870,7 @@ function digest(root, path, digests) {
     return cached;
   }
   const absolute = resolve4(root, path);
-  const hash = existsSync5(absolute) ? sha256(readFileSync2(absolute)) : "missing";
+  const hash = !existsSync5(absolute) ? "missing" : statSync3(absolute).isDirectory() ? `directory:${sha256(JSON.stringify(readdirSync2(absolute).sort()))}` : sha256(readFileSync2(absolute));
   digests.set(path, hash);
   return hash;
 }
@@ -860,29 +923,101 @@ function unchangedOutsideDiff(root, snapshot, current, hash) {
     return recorded !== undefined && recorded !== null && readableHash(hash, path) === recorded;
   });
 }
-function validatedRecords(root, { snapshots, entries }, current, testFiles, hash, basis) {
-  try {
-    const accounted = new Set(current.changed);
-    const currentTests = new Set(testFiles);
-    const relevant = [...entries].filter(([file]) => currentTests.has(file));
-    const verdicts = new Map;
-    const snapshotFresh = (id) => {
-      let fresh = verdicts.get(id);
-      if (fresh === undefined) {
-        const snapshot = snapshots.get(id);
-        fresh = snapshot !== undefined && snapshot.basis === basis && unchangedOutsideDiff(root, snapshot, current, hash);
-        verdicts.set(id, fresh);
-      }
-      return fresh;
-    };
-    const valid = new Map(relevant.filter(([, entry]) => snapshotFresh(entry.snapshot) && Object.entries(entry.files).every(([module, recorded]) => accounted.has(module) || recorded === hash(module))).map(([file, entry]) => [file, new Set(Object.keys(entry.files))]));
-    const stale = relevant.length - valid.size;
-    if (valid.size > 0) {
-      return { kind: "usable", records: valid, stale };
+function freshEntries(root, { snapshots, entries }, current, relevant, accounted, hash, basis) {
+  const verdicts = new Map;
+  const snapshotFresh = (id) => {
+    let fresh = verdicts.get(id);
+    if (fresh === undefined) {
+      const snapshot = snapshots.get(id);
+      fresh = snapshot !== undefined && snapshot.basis === basis && unchangedOutsideDiff(root, snapshot, current, hash);
+      verdicts.set(id, fresh);
     }
-    return { kind: "unusable", reason: stale > 0 ? staleRecords : noRecords };
+    return fresh;
+  };
+  return new Map(relevant.filter(([file, entry]) => entries.get(file) === entry && snapshotFresh(entry.snapshot) && Object.entries(entry.files).every(([module, recorded]) => accounted.has(module) || recorded === hash(module))));
+}
+function otherWorktreeRecords(root) {
+  const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]);
+  const shown = gitOutput(root, ["rev-parse", "--show-toplevel"]);
+  const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const listed = gitOutput(root, ["worktree", "list", "--porcelain"]);
+  const own = shown === undefined ? undefined : canonicalPath(shown);
+  if (prefix === undefined || own === undefined || common === undefined || listed === undefined) {
+    return;
+  }
+  const marker = "worktree ";
+  const tops = [
+    dirname2(common),
+    ...listed.split(`
+`).filter((line) => line.startsWith(marker)).map((line) => line.slice(marker.length))
+  ];
+  const seen = new Set([own]);
+  const others = [];
+  for (const top of tops) {
+    const real = canonicalPath(top);
+    if (real === undefined || seen.has(real)) {
+      continue;
+    }
+    seen.add(real);
+    const records = readDependencyRecords(join6(real, prefix, recordsDirectoryName, "records.json"));
+    if (records.kind === "valid") {
+      others.push({ top: real, records });
+    }
+  }
+  return { own, others };
+}
+function ownPath(path, from, to) {
+  return isAbsolute3(path) && within(from, path) ? join6(to, relative3(from, path)) : path;
+}
+function adoptedEntries(root, tests, accounted, hash, basis) {
+  const adopted = new Map;
+  const worktrees = tests.length === 0 ? undefined : otherWorktreeRecords(root);
+  if (worktrees === undefined) {
+    return adopted;
+  }
+  for (const test of tests) {
+    for (const { top, records } of worktrees.others) {
+      const entry = records.entries.get(test);
+      if (entry === undefined || entry.incomplete || records.snapshots.get(entry.snapshot)?.basis !== basis) {
+        continue;
+      }
+      const files = Object.entries(entry.files).map(([file, recorded]) => [ownPath(file, top, worktrees.own), recorded]);
+      if (files.every(([file, recorded]) => accounted.has(file) || readableHash(hash, file) === recorded)) {
+        adopted.set(test, files.map(([file]) => file));
+        break;
+      }
+    }
+  }
+  return adopted;
+}
+function inputsOf(files, incomplete) {
+  return { modules: new Set(files), reads: new Set, incomplete };
+}
+function validatedRecords(root, loaded, current, testFiles, hash, basis) {
+  try {
+    const accounted = new Set([...current.changed, ...current.changed.map(parentDirectory)]);
+    const currentTests = new Set(testFiles);
+    const entries = loaded.kind === "valid" ? loaded.entries : new Map;
+    const relevant = [...entries].filter(([file]) => currentTests.has(file));
+    const fresh = loaded.kind === "valid" ? freshEntries(root, loaded, current, relevant, accounted, hash, basis) : new Map;
+    const adopted = adoptedEntries(root, testFiles.filter((file) => !entries.has(file)), accounted, hash, basis);
+    const valid = new Map([
+      ...[...fresh].map(([file, entry]) => [file, inputsOf(Object.keys(entry.files), entry.incomplete)]),
+      ...[...adopted].map(([file, files]) => [file, inputsOf(files, false)])
+    ]);
+    const stale = relevant.length - fresh.size;
+    if (valid.size > 0) {
+      return { records: { kind: "usable", records: valid, stale }, adopted };
+    }
+    return {
+      records: { kind: "unusable", reason: stale > 0 ? staleRecords : noRecords },
+      adopted
+    };
   } catch (error) {
-    return { kind: "unusable", reason: `依存記録の入力を確認できません: ${String(error)}` };
+    return {
+      records: { kind: "unusable", reason: `依存記録の入力を確認できません: ${String(error)}` },
+      adopted: new Map
+    };
   }
 }
 function writeAtomically(path, content) {
@@ -1000,8 +1135,8 @@ function recordsFromStates(states) {
   const ran = new Map;
   const failed = [];
   for (const [file, state] of states) {
-    if ((state.status === "passed" || state.status === "failed") && state.modules !== undefined) {
-      ran.set(file, state.modules);
+    if ((state.status === "passed" || state.status === "failed") && state.inputs !== undefined) {
+      ran.set(file, state.inputs);
     } else if (state.status !== "excluded") {
       failed.push(file);
     }
@@ -1048,9 +1183,14 @@ async function runBunBatch({ root, config, run }, batch) {
   if (signal !== null) {
     return { kind: "failed", exit: signal, states: undefined };
   }
-  const recorded = new Map([...await batch.recorder.readRecords(recordDir)].map(([owner, modules]) => [
+  const toRepo = (paths) => new Set([...paths].map((path) => repoPath(root, path)));
+  const recorded = new Map([...await batch.recorder.readRecords(recordDir)].map(([owner, inputs]) => [
     repoPath(root, owner),
-    new Set([...modules].map((path) => repoPath(root, path)))
+    {
+      modules: toRepo(inputs.modules),
+      reads: toRepo(inputs.reads),
+      incomplete: inputs.incomplete
+    }
   ]));
   if (code !== 0) {
     return {
@@ -1065,16 +1205,20 @@ async function runBunBatch({ root, config, run }, batch) {
   return {
     kind: "completed",
     results: new Map([...results].map(([owner, count]) => {
-      const modules = recorded.get(owner);
-      assert7(modules, `完了したテストの依存記録がありません: ${owner}`);
-      return [owner, { count, modules }];
+      const inputs = recorded.get(owner);
+      assert7(inputs, `完了したテストの依存記録がありません: ${owner}`);
+      return [owner, { count, inputs }];
     }))
   };
 }
-function failedState(modules, previous) {
+function failedState(inputs, previous) {
   return {
     status: "failed",
-    modules: previous === undefined ? undefined : new Set([...previous, ...modules ?? []])
+    inputs: previous === undefined ? undefined : {
+      modules: new Set([...previous.modules, ...inputs?.modules ?? []]),
+      reads: new Set([...previous.reads, ...inputs?.reads ?? []]),
+      incomplete: previous.incomplete || inputs?.incomplete === true
+    }
   };
 }
 async function trustedResults(root, batch, report, recorded) {
@@ -1088,17 +1232,17 @@ async function trustedResults(root, batch, report, recorded) {
   const allRecorded = [...results.keys()].every((file) => recorded.has(file));
   return failedAny && allRecorded ? results : undefined;
 }
-function stateAfterFailure(result, modules, previous, batch) {
+function stateAfterFailure(result, inputs, previous, batch) {
   if (result === undefined) {
     if (batch.comparison === undefined) {
       return;
     }
-    return modules === undefined ? { status: "excluded" } : failedState(modules, previous);
+    return inputs === undefined ? { status: "excluded" } : failedState(inputs, previous);
   }
   if (result.failed) {
-    return failedState(modules, previous);
+    return failedState(inputs, previous);
   }
-  return result.passed > 0 && modules !== undefined && (batch.allowSkipped || result.skipped === 0) ? { status: "passed", modules } : { status: "skipped" };
+  return result.passed > 0 && inputs !== undefined && (batch.allowSkipped || result.skipped === 0) ? { status: "passed", inputs } : { status: "skipped" };
 }
 async function statesAfterFailure(root, batch, report, recorded) {
   const results = await trustedResults(root, batch, report, recorded);
@@ -1115,6 +1259,9 @@ async function statesAfterFailure(root, batch, report, recorded) {
   }
   return states;
 }
+function reaches(inputs, path) {
+  return inputs !== undefined && (inputs.has(path) || inputs.has(parentDirectory(path)));
+}
 async function runBunTests(ctx) {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
@@ -1122,7 +1269,10 @@ async function runBunTests(ctx) {
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === "unusable" ? records.reason : undefined,
     async reach(changes) {
-      const inputsByTest = new Map(records.kind === "usable" ? records.records : []);
+      const inputsByTest = new Map([...records.kind === "usable" ? records.records : []].map(([file, inputs]) => [
+        file,
+        new Set([...inputs.modules, ...inputs.reads])
+      ]));
       for (const { path, targets } of changes) {
         for (const test of targets) {
           inputsByTest.set(test, new Set([...inputsByTest.get(test) ?? [], path]));
@@ -1131,7 +1281,7 @@ async function runBunTests(ctx) {
       return {
         reached: new Map(changed.map((path) => [
           path,
-          quality.filter((file) => inputsByTest.get(file)?.has(path))
+          quality.filter((file) => reaches(inputsByTest.get(file), path))
         ])),
         always: quality.filter((file) => !inputsByTest.has(file))
       };
@@ -1176,7 +1326,7 @@ async function runBunTests(ctx) {
       }
       for (const file of files) {
         const result = batch.results.get(file);
-        states.set(file, result === undefined ? { status: "excluded" } : result.count > 0 ? { status: "passed", modules: result.modules } : { status: "skipped" });
+        states.set(file, result === undefined ? { status: "excluded" } : result.count > 0 ? { status: "passed", inputs: result.inputs } : { status: "skipped" });
       }
     };
     await runBatch(quality, selected.kind === "some", 0);
@@ -1785,10 +1935,10 @@ async function changesOutsideImprovement(root, config) {
 import assert11 from "node:assert/strict";
 import {
   existsSync as existsSync8,
-  readdirSync as readdirSync2,
+  readdirSync as readdirSync3,
   mkdirSync as mkdirSync2,
   readFileSync as readFileSync4,
-  realpathSync as realpathSync2,
+  realpathSync as realpathSync3,
   rmSync as rmSync2,
   writeFileSync as writeFileSync3
 } from "node:fs";
@@ -1908,7 +2058,7 @@ function resolveMutator(root) {
   for (let directory = root;; directory = dirname4(directory)) {
     const manifest = join10(directory, "node_modules", "@mizchi", "mutator", "package.json");
     if (existsSync8(manifest)) {
-      return join10(dirname4(realpathSync2(manifest)), "dist", "index.js");
+      return join10(dirname4(realpathSync3(manifest)), "dist", "index.js");
     }
     if (dirname4(directory) === directory) {
       return assert11.fail(`@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`);
@@ -1916,7 +2066,7 @@ function resolveMutator(root) {
   }
 }
 function bunTestFiles(root, directory = "") {
-  return readdirSync2(join10(root, directory), { withFileTypes: true }).flatMap((entry) => {
+  return readdirSync3(join10(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = directory === "" ? entry.name : `${directory}/${entry.name}`;
     if (entry.isDirectory()) {
       return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : bunTestFiles(root, path);
@@ -2069,7 +2219,7 @@ function isCallable(value) {
   return typeof value === "function";
 }
 async function loadBunChecker(mutatorEntry) {
-  const typecheckEntry = realpathSync2(createRequire2(mutatorEntry).resolve("@mizchi/mutator-typecheck"));
+  const typecheckEntry = realpathSync3(createRequire2(mutatorEntry).resolve("@mizchi/mutator-typecheck"));
   const module = await import(pathToFileURL3(join10(dirname4(typecheckEntry), "bun.js")).href);
   assert11(isRecord(module) && isCallable(module.createBunChecker), "@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください");
   return module.createBunChecker;

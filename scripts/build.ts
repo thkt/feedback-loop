@@ -76,7 +76,10 @@ async function bundle(entry: string, target: 'bun' | 'node', define: Record<stri
   }
   assert(build.success, `生成に失敗しました: ${build.logs.map((log) => log.message).join('\n')}`);
   assert(build.outputs.length === 1 && build.outputs[0]);
-  return build.outputs[0].text();
+  return (await build.outputs[0].text()).replaceAll(
+    /^\/\/ .*node_modules\/(.+)$/gm,
+    '// node_modules/$1',
+  );
 }
 
 export async function generate() {
@@ -100,12 +103,14 @@ export async function generate() {
   });
   assert(runtime.includes(packageManagerToken), 'runtimeにpackage managerの置換箇所がありません');
   files.set('scripts/runtime.mjs', header + runtime);
-  for (const [generated, source] of [
-    ['scripts/record-modules.ts', 'src/record-modules.ts'],
-    ['scripts/mutation-preload.ts', 'src/mutation-preload.ts'],
-  ] as const) {
-    files.set(generated, header + readFileSync(join(repoRoot, source), 'utf8'));
-  }
+  files.set(
+    'scripts/record-modules.ts',
+    header + '// @ts-nocheck\n' + (await bundle('src/record-modules.ts', 'bun', {})),
+  );
+  files.set(
+    'scripts/mutation-preload.ts',
+    header + readFileSync(join(repoRoot, 'src/mutation-preload.ts'), 'utf8'),
+  );
   for (const name of references) {
     const source = `references/${name}`;
     files.set(

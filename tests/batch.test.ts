@@ -368,15 +368,15 @@ for (const { label, body } of [
   { label: '旧形式', body: '{"version":1,"tests":{}}' },
   {
     label: '不正な記録時の状態',
-    body: '{"version":3,"snapshots":{"s":{"basis":null,"comparison":"c","changed":{}}},"tests":{}}',
+    body: '{"version":4,"snapshots":{"s":{"basis":null,"comparison":"c","changed":{}}},"tests":{}}',
   },
   {
     label: '記録時の状態を指さない記録',
-    body: '{"version":3,"snapshots":{},"tests":{"a":{"snapshot":"s","files":{}}}}',
+    body: '{"version":4,"snapshots":{},"tests":{"a":{"snapshot":"s","files":{},"incomplete":false}}}',
   },
   {
     label: '不正なハッシュ',
-    body: '{"version":3,"snapshots":{"s":{"basis":"x","comparison":"c","changed":{}}},"tests":{"a":{"snapshot":"s","files":{"b":null}}}}',
+    body: '{"version":4,"snapshots":{"s":{"basis":"x","comparison":"c","changed":{}}},"tests":{"a":{"snapshot":"s","files":{"b":null},"incomplete":false}}}',
   },
 ]) {
   test(`依存記録が${label}なら、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る`, async () => {

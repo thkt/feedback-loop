@@ -1,30 +1,46 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, resolve } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorMessage, hasErrorCode, isRecord, sha256 } from './values.ts';
 import type { AffectedChanges } from './changes.ts';
 import { gitOutput } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
+import type { RecordedInputs } from './record-modules.ts';
 
 type LoadedRecords =
-  | { kind: 'usable'; records: Map<string, Set<string>>; stale: number }
+  | { kind: 'usable'; records: Map<string, RecordedInputs>; stale: number }
   // reasonは、全qualityを実行する理由として表示する文である。
   | { kind: 'unusable'; reason: string };
 
 type RecordUpdates = {
-  ran: Map<string, Set<string>>;
+  ran: Map<string, RecordedInputs>;
   failed: string[];
 };
 
 type Snapshot = { basis: string; comparison: string; changed: Record<string, string | null> };
-type Entry = { snapshot: string; files: Record<string, string> };
+type Entry = { snapshot: string; files: Record<string, string>; incomplete: boolean };
+type ValidRecords = {
+  kind: 'valid';
+  snapshots: Map<string, Snapshot>;
+  entries: Map<string, Entry>;
+};
 type DependencyRecords =
   | { kind: 'missing' }
   | { kind: 'unreadable'; error: unknown }
   | { kind: 'invalid' }
   | { kind: 'outdated' }
-  | { kind: 'valid'; snapshots: Map<string, Snapshot>; entries: Map<string, Entry> };
+  | ValidRecords;
 
 type CurrentChanges = Pick<
   AffectedChanges,
@@ -32,7 +48,7 @@ type CurrentChanges = Pick<
 >;
 
 const recordsDirectoryName = '.feedback-loop-records';
-const recordsVersion = 3;
+const recordsVersion = 4;
 
 function recordsPath(root: string): string {
   return join(root, recordsDirectoryName, 'records.json');
@@ -84,15 +100,22 @@ function snapshotFrom(value: unknown): Snapshot | undefined {
 }
 
 function entryFrom(value: unknown, snapshots: Map<string, Snapshot>): Entry | undefined {
-  if (!isRecord(value) || typeof value.snapshot !== 'string' || !snapshots.has(value.snapshot)) {
+  if (
+    !isRecord(value) ||
+    typeof value.snapshot !== 'string' ||
+    !snapshots.has(value.snapshot) ||
+    typeof value.incomplete !== 'boolean'
+  ) {
     return undefined;
   }
   const files = stringRecord(value.files);
-  return files === undefined ? undefined : { snapshot: value.snapshot, files };
+  return files === undefined
+    ? undefined
+    : { snapshot: value.snapshot, files, incomplete: value.incomplete };
 }
 
 function recordsFrom(parsed: unknown): DependencyRecords {
-  if (isRecord(parsed) && parsed.version === 2) {
+  if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
     return { kind: 'outdated' };
   }
   if (
@@ -144,10 +167,18 @@ export function openRecords(root: string, current: CurrentChanges, testFiles: st
   // 実行前に求めた状態とhashを保存にも使う。実行中に変わった入力は、次回に古い記録として選び直される。
   const snapshot = currentSnapshot(root, current, hash);
   const snapshotId = sha256(JSON.stringify(snapshot));
-  const records: LoadedRecords =
-    loaded.kind === 'valid'
+  const { records, adopted } =
+    loaded.kind === 'valid' || loaded.kind === 'missing'
       ? validatedRecords(root, loaded, current, testFiles, hash, snapshot.basis)
-      : { kind: 'unusable', reason: unusableReason(path, loaded) };
+      : {
+          records: { kind: 'unusable', reason: unusableReason(path, loaded) } as const,
+          adopted: new Map<string, string[]>(),
+        };
+  const entryOf = (files: Iterable<string>, incomplete: boolean): Entry => ({
+    snapshot: snapshotId,
+    files: Object.fromEntries([...new Set(files)].sort().map((file) => [file, hash(file)])),
+    incomplete,
+  });
   return {
     records,
     save: ({ ran, failed }: RecordUpdates): void => {
@@ -155,11 +186,18 @@ export function openRecords(root: string, current: CurrentChanges, testFiles: st
         throw loaded.error;
       }
       const entries = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
-      for (const [file, modules] of ran) {
-        entries.set(file, {
-          snapshot: snapshotId,
-          files: Object.fromEntries([...modules].sort().map((module) => [module, hash(module)])),
-        });
+      for (const [file, files] of adopted) {
+        entries.set(file, entryOf(files, false));
+      }
+      const reads = trackedReads(root, ran);
+      for (const [file, inputs] of ran) {
+        entries.set(
+          file,
+          entryOf(
+            [...inputs.modules, ...[...inputs.reads].filter((read) => reads.has(read))],
+            inputs.incomplete,
+          ),
+        );
       }
       for (const file of failed) {
         entries.delete(file);
@@ -169,6 +207,62 @@ export function openRecords(root: string, current: CurrentChanges, testFiles: st
       writeRecords(root, snapshots, entries);
     },
   };
+}
+
+export function parentDirectory(path: string): string {
+  const parent = posix.dirname(path);
+  return parent === '.' ? '' : parent;
+}
+
+function within(directory: string, path: string): boolean {
+  const local = relative(directory, path);
+  return local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local);
+}
+
+function ignoreQuery(path: string): string {
+  return path === '' ? '.' : path;
+}
+
+function canonicalPath(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function trackedReads(root: string, ran: Map<string, RecordedInputs>): Set<string> {
+  const reads = [...new Set([...ran.values()].flatMap((inputs) => Array.from(inputs.reads)))];
+  if (reads.length === 0) {
+    return new Set();
+  }
+  const shown = gitOutput(root, ['rev-parse', '--show-toplevel']);
+  const top = shown === undefined ? undefined : (canonicalPath(shown) ?? shown);
+  const candidates = reads.filter(
+    (path) =>
+      !path.split(/[\\/]/).includes('node_modules') &&
+      (!isAbsolute(path) || (top !== undefined && within(top, path))),
+  );
+  if (candidates.length === 0) {
+    return new Set();
+  }
+  const batch = ignoredAmong(root, candidates);
+  if (batch !== undefined) {
+    return new Set(candidates.filter((path) => !batch.has(ignoreQuery(path))));
+  }
+  return new Set(candidates.filter((path) => ignoredAmong(root, [path])?.size === 0));
+}
+
+function ignoredAmong(root: string, paths: string[]): Set<string> | undefined {
+  const result = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
+    cwd: root,
+    input: paths.map(ignoreQuery).join('\0'),
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return result.status === 0 || result.status === 1
+    ? new Set(result.stdout.split('\0').filter(Boolean))
+    : undefined;
 }
 
 const noRecords = '依存記録がありません';
@@ -199,7 +293,11 @@ function digest(root: string, path: string, digests: Map<string, string>): strin
     return cached;
   }
   const absolute = resolve(root, path);
-  const hash = existsSync(absolute) ? sha256(readFileSync(absolute)) : 'missing';
+  const hash = !existsSync(absolute)
+    ? 'missing'
+    : statSync(absolute).isDirectory()
+      ? `directory:${sha256(JSON.stringify(readdirSync(absolute).sort()))}`
+      : sha256(readFileSync(absolute));
   digests.set(path, hash);
   return hash;
 }
@@ -280,50 +378,172 @@ function unchangedOutsideDiff(
     });
 }
 
+type Hash = (file: string) => string;
+
+function freshEntries(
+  root: string,
+  { snapshots, entries }: ValidRecords,
+  current: CurrentChanges,
+  relevant: [string, Entry][],
+  accounted: Set<string>,
+  hash: Hash,
+  basis: string,
+): Map<string, Entry> {
+  const verdicts = new Map<string, boolean>();
+  const snapshotFresh = (id: string) => {
+    let fresh = verdicts.get(id);
+    if (fresh === undefined) {
+      const snapshot = snapshots.get(id);
+      fresh =
+        snapshot !== undefined &&
+        snapshot.basis === basis &&
+        unchangedOutsideDiff(root, snapshot, current, hash);
+      verdicts.set(id, fresh);
+    }
+    return fresh;
+  };
+  return new Map(
+    relevant.filter(
+      ([file, entry]) =>
+        entries.get(file) === entry &&
+        snapshotFresh(entry.snapshot) &&
+        Object.entries(entry.files).every(
+          ([module, recorded]) => accounted.has(module) || recorded === hash(module),
+        ),
+    ),
+  );
+}
+
+type WorktreeRecords = { top: string; records: ValidRecords };
+
+function otherWorktreeRecords(
+  root: string,
+): { own: string; others: WorktreeRecords[] } | undefined {
+  const prefix = gitOutput(root, ['rev-parse', '--show-prefix']);
+  const shown = gitOutput(root, ['rev-parse', '--show-toplevel']);
+  const common = gitOutput(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const listed = gitOutput(root, ['worktree', 'list', '--porcelain']);
+  const own = shown === undefined ? undefined : canonicalPath(shown);
+  if (prefix === undefined || own === undefined || common === undefined || listed === undefined) {
+    return undefined;
+  }
+  const marker = 'worktree ';
+  const tops = [
+    dirname(common),
+    ...listed
+      .split('\n')
+      .filter((line) => line.startsWith(marker))
+      .map((line) => line.slice(marker.length)),
+  ];
+  const seen = new Set([own]);
+  const others: WorktreeRecords[] = [];
+  for (const top of tops) {
+    const real = canonicalPath(top);
+    if (real === undefined || seen.has(real)) {
+      continue;
+    }
+    seen.add(real);
+    const records = readDependencyRecords(join(real, prefix, recordsDirectoryName, 'records.json'));
+    if (records.kind === 'valid') {
+      others.push({ top: real, records });
+    }
+  }
+  return { own, others };
+}
+
+function ownPath(path: string, from: string, to: string): string {
+  return isAbsolute(path) && within(from, path) ? join(to, relative(from, path)) : path;
+}
+
+function adoptedEntries(
+  root: string,
+  tests: string[],
+  accounted: Set<string>,
+  hash: Hash,
+  basis: string,
+): Map<string, string[]> {
+  const adopted = new Map<string, string[]>();
+  const worktrees = tests.length === 0 ? undefined : otherWorktreeRecords(root);
+  if (worktrees === undefined) {
+    return adopted;
+  }
+  for (const test of tests) {
+    for (const { top, records } of worktrees.others) {
+      const entry = records.entries.get(test);
+      if (
+        entry === undefined ||
+        entry.incomplete ||
+        records.snapshots.get(entry.snapshot)?.basis !== basis
+      ) {
+        continue;
+      }
+      const files = Object.entries(entry.files).map(
+        ([file, recorded]) => [ownPath(file, top, worktrees.own), recorded] as const,
+      );
+      if (
+        files.every(
+          ([file, recorded]) => accounted.has(file) || readableHash(hash, file) === recorded,
+        )
+      ) {
+        adopted.set(
+          test,
+          files.map(([file]) => file),
+        );
+        break;
+      }
+    }
+  }
+  return adopted;
+}
+
+function inputsOf(files: Iterable<string>, incomplete: boolean): RecordedInputs {
+  return { modules: new Set(files), reads: new Set(), incomplete };
+}
+
 function validatedRecords(
   root: string,
-  { snapshots, entries }: Extract<DependencyRecords, { kind: 'valid' }>,
+  loaded: ValidRecords | { kind: 'missing' },
   current: CurrentChanges,
   testFiles: string[],
-  hash: (file: string) => string,
+  hash: Hash,
   basis: string,
-): LoadedRecords {
+): { records: LoadedRecords; adopted: Map<string, string[]> } {
   try {
-    const accounted = new Set(current.changed);
+    const accounted = new Set([...current.changed, ...current.changed.map(parentDirectory)]);
     const currentTests = new Set(testFiles);
+    const entries = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
     // 対象外の記録の古い基点で、現行qualityの記録を捨てません。
     const relevant = [...entries].filter(([file]) => currentTests.has(file));
-    const verdicts = new Map<string, boolean>();
-    const snapshotFresh = (id: string) => {
-      let fresh = verdicts.get(id);
-      if (fresh === undefined) {
-        const snapshot = snapshots.get(id);
-        fresh =
-          snapshot !== undefined &&
-          snapshot.basis === basis &&
-          unchangedOutsideDiff(root, snapshot, current, hash);
-        verdicts.set(id, fresh);
-      }
-      return fresh;
-    };
-    const valid = new Map(
-      relevant
-        .filter(
-          ([, entry]) =>
-            snapshotFresh(entry.snapshot) &&
-            Object.entries(entry.files).every(
-              ([module, recorded]) => accounted.has(module) || recorded === hash(module),
-            ),
-        )
-        .map(([file, entry]) => [file, new Set(Object.keys(entry.files))]),
+    const fresh =
+      loaded.kind === 'valid'
+        ? freshEntries(root, loaded, current, relevant, accounted, hash, basis)
+        : new Map<string, Entry>();
+    const adopted = adoptedEntries(
+      root,
+      testFiles.filter((file) => !entries.has(file)),
+      accounted,
+      hash,
+      basis,
     );
-    const stale = relevant.length - valid.size;
+    const valid = new Map([
+      ...[...fresh].map(
+        ([file, entry]) => [file, inputsOf(Object.keys(entry.files), entry.incomplete)] as const,
+      ),
+      ...[...adopted].map(([file, files]) => [file, inputsOf(files, false)] as const),
+    ]);
+    const stale = relevant.length - fresh.size;
     if (valid.size > 0) {
-      return { kind: 'usable', records: valid, stale };
+      return { records: { kind: 'usable', records: valid, stale }, adopted };
     }
-    return { kind: 'unusable', reason: stale > 0 ? staleRecords : noRecords };
+    return {
+      records: { kind: 'unusable', reason: stale > 0 ? staleRecords : noRecords },
+      adopted,
+    };
   } catch (error) {
-    return { kind: 'unusable', reason: `依存記録の入力を確認できません: ${String(error)}` };
+    return {
+      records: { kind: 'unusable', reason: `依存記録の入力を確認できません: ${String(error)}` },
+      adopted: new Map(),
+    };
   }
 }
 

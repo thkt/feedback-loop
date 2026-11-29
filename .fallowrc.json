@@ -13,7 +13,7 @@
     "plugins/**",
     "scripts/feedback-loop/**"
   ],
-  "ignoreDependencies": ["vitest", "@mizchi/mutator"],
+  "ignoreDependencies": ["vitest", "@mizchi/mutator", "es-module-lexer"],
   "rules": {
     "unused-dev-dependencies": "error",
     "unused-optional-dependencies": "error",

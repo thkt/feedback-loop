@@ -158,7 +158,7 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
       }),
       'test/file.test.ts':
         header +
-        "import { observe } from './observe.ts'; import { readFileSync } from 'node:fs'; import { join } from 'node:path'; test('file', () => { observe('file'); expect(JSON.parse(readFileSync(join('data', 'value.json'), 'utf8')).value).toBeLessThan(3); });\n",
+        "import { observe } from './observe.ts'; import { spawnSync } from 'node:child_process'; import { join } from 'node:path'; test('file', () => { observe('file'); expect(JSON.parse(spawnSync('cat', [join('data', 'value.json')], { encoding: 'utf8' }).stdout).value).toBeLessThan(3); });\n",
     },
     async (f) => {
       await installed(f);

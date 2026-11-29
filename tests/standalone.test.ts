@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { cancellationSignals } from '../src/command.ts';
@@ -628,6 +628,7 @@ async function buildCheckout(body: (root: string) => Promise<void>) {
     git(root, 'init', '-b', 'main');
     // apply --updateは、gitが変更なしと見るファイルだけを置き換える。
     commitFixture(root, 'copy');
+    await symlink(join(repoRoot, 'node_modules'), join(root, 'node_modules'));
     await body(root);
   } finally {
     await rm(root, { recursive: true, force: true });

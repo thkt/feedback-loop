@@ -4,6 +4,7 @@
     "**/*",
     "!**/",
     "!**/*.ts",
-    "plugins/**"
+    "plugins/**",
+    "scripts/feedback-loop/**"
   ]
 }
