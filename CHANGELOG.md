@@ -4,6 +4,35 @@ setup-feedback-loop プラグインのバージョンごとに、導入済みの
 
 導入済みの repo を新しいバージョンへ上げる手順は、[README の「更新する」](README.md#更新する)にあります。各バージョンの PR の一覧は [GitHub の release](https://github.com/thkt/feedback-loop/releases) にあります。
 
+## [0.5.6] - 2026-11-30
+
+### 挙動の変更
+
+- Bun の依存記録が使えるかを、テストが読んだ入力の中身で判定するようにしました。記録は、テストファイルごとに、読んだ入力とその hash を持ちます。入力のどれもが、今の差分にあるか、記録した時と同じ中身なら、その記録を使います（[#307]、[#310]）
+  - commit、`git commit --amend`、比較元を取り込む rebase の後も、入力の中身が同じテストの記録を使い続けます。今までは、commit のたびに次の`check:affected`が全 quality を実行していました
+  - 変更を比較元の中身へ戻すか、未追跡のファイルを消すと、そのファイルを入力に持つテストの記録だけが古くなります。古くなったテストは、記録の無い quality として選びます。一部の記録が古いときは、`依存記録が古いため、<N>件のqualityを記録なしとして選びます`を表示します
+  - 実行の途中で中身の変わった入力を持つテストの記録は、保存しません。そのテストは、次の実行でも選びます
+- 記録器が、テストの import に加えて、ファイルの読み込みも記録するようにしました。`node:fs`と`node:fs/promises`の読み込み、`readdir`と`opendir`での一覧、`stat`や`exists`での有無の確かめ、`Bun.file`に渡したパスを記録します。テストが`readFileSync`などで読むファイルを変えると、`dependencies`に書いていなくても、そのテストを選びます（[#310]）
+  - 記録するのは、Git のルートの下にあり、Git が無視しないパスです。`node_modules`の下は記録しません
+  - 記録器は、`bun:test`の`mock.module`で`node:fs`を差し替えます。差し替えが効かない Bun では、`node:fsの読み込みを記録できません`に続けて Bun のバージョンを表示して止まります
+- 新しく作った worktree の最初の`check:affected`は、同じ repo のほかの worktree の依存記録を、同じ規則で確かめてから使います。使うのは、自分の worktree の記録のファイルがまだ無いときだけです。今までは、新しい worktree の最初の実行が全 quality を実行していました（[#310]）
+- Bun のテストが落ちた`check:affected`でも、通ったテストファイルと実行しなかったテストファイルの依存記録を残すようにしました。落ちたテストファイルは、前の記録にその実行で読んだ入力を足して残します。今までは、1 件でも落ちるとすべての記録を消し、直した後の実行も全 quality になっていました（[#305]）
+  - 取消の実行と、Bun の終了コードが JUnit の結果と食い違う実行は、今までどおりすべての記録を消します
+- commit の前の hook が deny の理由に入れる`check:feedback`の出力を、ディレクトリごとに 1 万文字までにしました。超えた出力は、先頭の 2,000 文字と末尾の 8,000 文字を残し、省いた文字数と、全体を見るコマンドを 1 行で示します（[#303]）
+
+### 更新のときに確認する点
+
+- 依存記録の形が変わりました。`apply --update`の後の最初の`check:affected`は、`依存記録の形が古いため採用しません`を理由に、1 回だけ全 quality を実行します
+- Codex では、プラグインの hook のスクリプトが変わったので、`/hooks`で hook を承認し直します。承認するまで、Codex は hook を飛ばします
+- 記録器が拾えない読み込みは、今までどおり`dependencies`と`globalChanges`で補います。Bun でない子プロセスの読み込み、`Bun.Glob`による走査、`glob`・`cp`・`copyFile`による読み込み、テストが自分で`node:fs`を mock したときにその mock を通る読み込みが、これに当たります
+- どのテストも読まないファイルを足すと、今までどおり全 quality を実行します。テストがディレクトリを一覧して読む構成でも同じです
+
+### 確認していないもの
+
+- 負荷の無い機械での、全 quality の実行時間の変化。同じ 117 件のテストを記録器だけ替えて交互に走らせた範囲では、差は実行ごとの揺れの中でした
+- 導入先の型検査が、置いた`scripts/feedback-loop/record-modules.ts`を対象にする場合。記録器は、トップレベルの`await`を使うようになりました
+- 実際の導入先で、テストが落ちた実行の後に関連選択へ戻ること。確かめたのは、この repo のテストです
+
 ## [0.5.5] - 2026-11-28
 
 ### 挙動の変更
@@ -558,6 +587,7 @@ Bun は、import されたファイルの`test()`を、import した側のテス
 
 プラグインにバージョンを付けた最初のバージョンです。tag と GitHub の release はありません。
 
+[0.5.6]: https://github.com/thkt/feedback-loop/releases/tag/v0.5.6
 [0.5.5]: https://github.com/thkt/feedback-loop/releases/tag/v0.5.5
 [0.5.4]: https://github.com/thkt/feedback-loop/releases/tag/v0.5.4
 [0.5.3]: https://github.com/thkt/feedback-loop/releases/tag/v0.5.3
@@ -665,5 +695,9 @@ Bun は、import されたファイルの`test()`を、import した側のテス
 [#290]: https://github.com/thkt/feedback-loop/pull/290
 [#293]: https://github.com/thkt/feedback-loop/pull/293
 [#294]: https://github.com/thkt/feedback-loop/pull/294
+[#303]: https://github.com/thkt/feedback-loop/pull/303
+[#305]: https://github.com/thkt/feedback-loop/pull/305
+[#307]: https://github.com/thkt/feedback-loop/pull/307
+[#310]: https://github.com/thkt/feedback-loop/pull/310
 [#164]: https://github.com/thkt/feedback-loop/issues/164
 [#266]: https://github.com/thkt/feedback-loop/issues/266
