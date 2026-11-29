@@ -9,7 +9,8 @@ import { repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
 import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
-import { openRecords } from './records.ts';
+import { changesWithStatus } from './git.ts';
+import { openRecords, parentKey } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -95,6 +96,8 @@ async function runBunBatch(
     recorderFile: string;
     recorder: typeof Recorder;
     previous: Map<string, Set<string>>;
+    top: string;
+    inputsOf: (modules: Iterable<string>, reads: Iterable<string>) => Set<string>;
   },
 ): Promise<BatchResult> {
   const candidates = new Set(batch.files);
@@ -106,16 +109,16 @@ async function runBunBatch(
     ...(batch.comparison === undefined ? [] : [`--changed=${batch.comparison}`]),
   ];
   const { stderr, code, signal } = await run(argv, {
-    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile),
+    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile, batch.top),
     allowFailure: true,
   });
   if (signal !== null) {
     return { kind: 'failed', exit: signal, states: undefined };
   }
   const recorded = new Map(
-    [...(await batch.recorder.readRecords(recordDir))].map(([owner, modules]) => [
+    [...(await batch.recorder.readRecords(recordDir))].map(([owner, { modules, reads }]) => [
       repoPath(root, owner),
-      new Set([...modules].map((path) => repoPath(root, path))),
+      batch.inputsOf(modules, reads),
     ]),
   );
   if (code !== 0) {
@@ -233,10 +236,37 @@ async function statesAfterFailure(
   return states;
 }
 
+async function addedOrRemovedPaths(root: string, comparison: string, changed: string[]) {
+  const inside = new Set(changed);
+  return (await changesWithStatus(root, comparison))
+    .filter(({ status, path }) => (status === 'A' || status === 'D') && inside.has(path))
+    .map(({ path }) => path);
+}
+
+function reachesInput(
+  inputs: Set<string> | undefined,
+  path: string,
+  parents: Map<string, string>,
+): boolean {
+  const parent = parents.get(path);
+  return inputs !== undefined && (inputs.has(path) || (parent !== undefined && inputs.has(parent)));
+}
+
 export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   const { root, quality } = ctx;
   const { comparison, changed } = ctx.changes;
-  const { records, save: saveRecords } = openRecords(root, ctx.changes, quality);
+  const addedOrRemoved = await addedOrRemovedPaths(root, comparison, changed);
+  const {
+    records,
+    top,
+    inputsOf,
+    save: saveRecords,
+  } = openRecords(
+    root,
+    { changed, addedOrRemoved, ancestorLockfiles: ctx.changes.ancestorLockfiles },
+    quality,
+  );
+  const parents = new Map(addedOrRemoved.map((path) => [path, parentKey(path)]));
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === 'unusable' ? records.reason : undefined,
     async reach(changes) {
@@ -251,7 +281,7 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
         reached: new Map(
           changed.map((path) => [
             path,
-            quality.filter((file) => inputsByTest.get(file)?.has(path)),
+            quality.filter((file) => reachesInput(inputsByTest.get(file), path, parents)),
           ]),
         ),
         // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
@@ -289,6 +319,8 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
         recorderFile,
         recorder,
         previous: records.kind === 'usable' ? records.records : new Map<string, Set<string>>(),
+        top,
+        inputsOf,
       });
       if (batch.kind === 'failed') {
         if (batch.states !== undefined) {
