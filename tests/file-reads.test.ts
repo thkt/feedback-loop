@@ -301,3 +301,27 @@ test('cli', () => expect(value).toBe('1'));\n`,
     },
   );
 }, 60000);
+
+test('version 3の記録のファイルがあると、依存記録の形が古いため採用しませんを示して全件にする', async () => {
+  await fixture(
+    {
+      ...base,
+      'data/value.txt': '1\n',
+      'test/esm.test.ts': `${header}import { readFileSync } from 'node:fs';
+test('esm', () => { console.log('ESM_RAN'); expect(readFileSync('data/value.txt', 'utf8').trim()).toBe('1'); });\n`,
+    },
+    async (f) => {
+      installed(f);
+      await recordEveryQuality(f);
+      await writeFile(recordFile(f.repo), '{"version":3,"snapshots":{},"tests":{}}\n');
+
+      await write(f, 'data/value.txt', '1 \n');
+      const result = affected(f);
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).toContain('quality全件の理由:');
+      expect(result.output).toContain('依存記録の形が古いため採用しません');
+      expect(result.output).toContain('ESM_RAN');
+      expect(result.output).toContain('CONTROL_RAN');
+    },
+  );
+}, 60000);
