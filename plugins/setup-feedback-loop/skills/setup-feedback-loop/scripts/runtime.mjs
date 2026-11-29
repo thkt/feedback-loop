@@ -936,11 +936,33 @@ function workspaceOf(root) {
   const top = realpathSync2(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
   return { root, top, ignored: ignoredPaths(top) };
 }
+function diffHashes(workspace, paths) {
+  return new Map(paths.map((path) => {
+    try {
+      return [path, inputHash(workspace, path)];
+    } catch {
+      return [path, "unreadable"];
+    }
+  }));
+}
+function changedDuringRun(before, after) {
+  const changed = new Set;
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(path) !== after.get(path)) {
+      changed.add(path);
+    }
+    if (before.has(path) !== after.has(path)) {
+      changed.add(parentKey(path));
+    }
+  }
+  return changed;
+}
 function openRecords(root, current, testFiles) {
   const path = recordsPath(root);
   const loaded = readDependencyRecords(path);
   const workspace = workspaceOf(root);
   const hash = memoized((file) => inputHash(workspace, file));
+  const beforeRun = diffHashes(workspace, current.changed);
   const validation = {
     basis: sourceBasis(hash, current.ancestorLockfiles),
     inDiff: new Set([...current.changed, ...current.addedOrRemoved.map(parentKey)]),
@@ -956,7 +978,7 @@ function openRecords(root, current, testFiles) {
       ...[...modules].map((module) => inputKey(root, module)),
       ...readInputs(workspace, reads)
     ]),
-    save: ({ ran, failed }) => {
+    save: ({ ran, failed, changedAfterRun }) => {
       if (loaded.kind === "unreadable") {
         throw loaded.error;
       }
@@ -966,8 +988,10 @@ function openRecords(root, current, testFiles) {
           entries.set(file, entry);
         }
       }
+      const during = changedAfterRun === undefined ? undefined : changedDuringRun(beforeRun, diffHashes(workspace, changedAfterRun));
       for (const [file, inputs] of ran) {
-        const hashed = hashedInputs(hash, inputs);
+        const unchanged = during !== undefined && ![...inputs].some((input) => during.has(input));
+        const hashed = unchanged ? hashedInputs(hash, inputs) : undefined;
         if (hashed === undefined) {
           entries.delete(file);
         } else {
@@ -1209,6 +1233,13 @@ async function addedOrRemovedPaths(root, comparison, changed) {
   const inside = new Set(changed);
   return (await changesWithStatus(root, comparison)).filter(({ status, path }) => (status === "A" || status === "D") && inside.has(path)).map(({ path }) => path);
 }
+async function changedAfterRun(root, comparison, lockfileChanges) {
+  try {
+    return [...(await changesSince(root, comparison)).changed, ...lockfileChanges];
+  } catch {
+    return;
+  }
+}
 function reachesInput(inputs, path, parents) {
   const parent = parents.get(path);
   return inputs !== undefined && (inputs.has(path) || parent !== undefined && inputs.has(parent));
@@ -1300,7 +1331,10 @@ async function runBunTests(ctx) {
     outcome = "settled";
   } finally {
     try {
-      saveRecords(outcome === "settled" ? recordsFromStates(states) : recordsAfterFailure(states));
+      saveRecords({
+        ...outcome === "settled" ? recordsFromStates(states) : recordsAfterFailure(states),
+        changedAfterRun: await changedAfterRun(root, comparison, ctx.changes.lockfileChanges)
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

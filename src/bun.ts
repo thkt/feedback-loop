@@ -9,7 +9,7 @@ import { repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
 import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
-import { changesWithStatus } from './git.ts';
+import { changesSince, changesWithStatus } from './git.ts';
 import { openRecords, parentKey } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
@@ -243,6 +243,14 @@ async function addedOrRemovedPaths(root: string, comparison: string, changed: st
     .map(({ path }) => path);
 }
 
+async function changedAfterRun(root: string, comparison: string, lockfileChanges: string[]) {
+  try {
+    return [...(await changesSince(root, comparison)).changed, ...lockfileChanges];
+  } catch {
+    return undefined;
+  }
+}
+
 function reachesInput(
   inputs: Set<string> | undefined,
   path: string,
@@ -362,7 +370,10 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     outcome = 'settled';
   } finally {
     try {
-      saveRecords(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states));
+      saveRecords({
+        ...(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states)),
+        changedAfterRun: await changedAfterRun(root, comparison, ctx.changes.lockfileChanges),
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

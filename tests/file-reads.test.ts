@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appendFile, chmod, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
@@ -235,3 +235,35 @@ test('locked', () => { console.log('RAN_LOCKED'); expect(readFileSync('data/lock
     },
   );
 }, 60000);
+
+for (const { label, inDiff } of [
+  { label: '差分に無かった', inDiff: false },
+  { label: '差分にあった', inDiff: true },
+]) {
+  test(`テストが読んだ後に${label}ファイルを実行の途中で書き換えると、終了0で終わり、書き換えた中身で比較元へ取り込んだ後の実行はそのテストを選ぶ`, async () => {
+    await fixture(
+      {
+        ...base,
+        'data/rewritten.txt': 'original\n',
+        'test/rewrite.test.ts': `${header}import { readFileSync, writeFileSync } from 'node:fs';
+test('rewrite', () => {
+  console.log('RAN_REWRITE');
+  expect(readFileSync('data/rewritten.txt', 'utf8')).not.toBe('');
+  writeFileSync('data/rewritten.txt', 'rewritten\\n');
+});\n`,
+      },
+      async (f) => {
+        installed(f);
+        if (inDiff) {
+          await writeFile(join(f.repo, 'data/rewritten.txt'), 'changed\n');
+        }
+        await recordEveryQuality(f, 'quality選択: 2件');
+        expect(await readFile(join(f.repo, 'data/rewritten.txt'), 'utf8')).toBe('rewritten\n');
+        commitFixture(f.repo, '書き換えた中身を取り込む');
+
+        await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+        expectOnly(affected(f), ['RAN_REWRITE', 'RAN_OTHER'], []);
+      },
+    );
+  }, 60000);
+}

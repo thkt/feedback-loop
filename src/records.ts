@@ -24,6 +24,7 @@ type LoadedRecords =
 type RecordUpdates = {
   ran: Map<string, Set<string>>;
   failed: string[];
+  changedAfterRun: string[] | undefined;
 };
 
 type Entry = { basis: string; inputs: Record<string, string> };
@@ -372,12 +373,37 @@ function workspaceOf(root: string): Workspace {
   return { root, top, ignored: ignoredPaths(top) };
 }
 
+function diffHashes(workspace: Workspace, paths: string[]): Map<string, string> {
+  return new Map(
+    paths.map((path) => {
+      try {
+        return [path, inputHash(workspace, path)];
+      } catch {
+        return [path, 'unreadable'];
+      }
+    }),
+  );
+}
+
+function changedDuringRun(before: Map<string, string>, after: Map<string, string>): Set<string> {
+  const changed = new Set<string>();
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(path) !== after.get(path)) {
+      changed.add(path);
+    }
+    if (before.has(path) !== after.has(path)) {
+      changed.add(parentKey(path));
+    }
+  }
+  return changed;
+}
+
 export function openRecords(root: string, current: RecordChanges, testFiles: string[]) {
   const path = recordsPath(root);
   const loaded = readDependencyRecords(path);
   const workspace = workspaceOf(root);
-  // 実行前に求めたhashを保存にも使う。実行中に変わった入力は、次回に古い記録として選び直される。
   const hash = memoized((file) => inputHash(workspace, file));
+  const beforeRun = diffHashes(workspace, current.changed);
   const validation: Validation = {
     basis: sourceBasis(hash, current.ancestorLockfiles),
     inDiff: new Set([...current.changed, ...current.addedOrRemoved.map(parentKey)]),
@@ -405,7 +431,7 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         ...[...modules].map((module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
       ]),
-    save: ({ ran, failed }: RecordUpdates): void => {
+    save: ({ ran, failed, changedAfterRun }: RecordUpdates): void => {
       if (loaded.kind === 'unreadable') {
         throw loaded.error;
       }
@@ -415,8 +441,13 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
           entries.set(file, entry);
         }
       }
+      const during =
+        changedAfterRun === undefined
+          ? undefined
+          : changedDuringRun(beforeRun, diffHashes(workspace, changedAfterRun));
       for (const [file, inputs] of ran) {
-        const hashed = hashedInputs(hash, inputs);
+        const unchanged = during !== undefined && ![...inputs].some((input) => during.has(input));
+        const hashed = unchanged ? hashedInputs(hash, inputs) : undefined;
         if (hashed === undefined) {
           entries.delete(file);
         } else {
