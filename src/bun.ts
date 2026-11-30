@@ -7,7 +7,13 @@ import { pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { repoPath } from './config.ts';
 import { recorderPath } from './installed.ts';
-import { fullRunReport, selectQuality, type TestContext, type TestOutcome } from './selection.ts';
+import {
+  fullRunReport,
+  selectQuality,
+  verifiedReport,
+  type TestContext,
+  type TestOutcome,
+} from './selection.ts';
 import { changesSince, untrackedOutsideRoot } from './git.ts';
 import { openRecords } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
@@ -169,6 +175,9 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
       };
     },
   });
+  if (selected.kind !== 'none' && selected.verified.length > 0) {
+    console.log(verifiedReport(selected.verified));
+  }
   // 選ぶ先がなければ、Bunの--changedへ渡さずに終えます。
   if (selected.kind === 'exempt' || selected.kind === 'none') {
     return selected;
@@ -271,5 +280,5 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
       await rm(dir, { recursive: true, force: true });
     }
   }
-  return { kind: 'ran' };
+  return { kind: 'ran', full: selected.kind === 'all' };
 }

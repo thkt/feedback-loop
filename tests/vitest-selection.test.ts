@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { mutatorVersion, skillSetup } from './support/feedback-loop-skill.ts';
-import { baseEnv, commitFixture, fixture } from './support/runner-affected.ts';
+import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
@@ -700,3 +700,146 @@ test('Vitestの依存記録がまだなければ全qualityを実行して記録�
     expect(second.output).toContain(reachOnlyByAssurance);
   });
 });
+
+const allQuality = ['data', 'explicit', 'imported', 'unrelated'];
+const verifiedOnly = '変更なし: 全件で確かめた中身のままの変更だけのため、テストを実行していません';
+const verifiedNotice = '全件で確かめた中身のままのため、全件の理由にしません。';
+
+async function commitOnBranch(f: Fixture, change: () => Promise<void>) {
+  git(f.repo, 'checkout', '-b', 'feature');
+  await change();
+  commitFixture(f.repo, 'featureの変更');
+}
+
+const changeOrphan = (f: Fixture) => () =>
+  writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
+
+test('Vitestは全件の実行で確かめた中身のままの届かない変更を、次の実行で全件の理由にせず、ほかに変更がなければテストを実行せず終了0で終える', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    const first = await affected(f);
+    expect(first.ran, first.output).toEqual(allQuality);
+    expect(first.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual([]);
+    expect(second.output).not.toContain('quality全件の理由:');
+    expect(second.output.split('\n')).toContain(
+      `${verifiedNotice}テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: src/orphan.ts`,
+    );
+    expect(second.output).toContain(verifiedOnly);
+  });
+}, 120000);
+
+test('Vitestは全件の実行の後に中身を変えた届かない変更を、次の実行でも全件の理由にする', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expect((await affected(f)).ran).toEqual(allQuality);
+
+    await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 3;\n');
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual(allQuality);
+    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+    expect(second.output).not.toContain(verifiedNotice);
+  });
+}, 120000);
+
+test('Vitestは全件の実行で確かめた追跡済みファイルの削除を、次の実行で全件の理由にしない', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, () => rm(join(f.repo, 'src/orphan.ts')));
+    const first = await affected(f);
+    expect(first.ran, first.output).toEqual(allQuality);
+    expect(first.output.split('\n')).toContain('quality全件の理由: 削除: src/orphan.ts');
+
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual([]);
+    expect(second.output).not.toContain('quality全件の理由:');
+    expect(second.output).toContain(verifiedOnly);
+  });
+}, 120000);
+
+test('Vitestは削除と届かない変更を同時に全件の実行で確かめたら、同じ中身のままの次の実行で全件の理由にしない', async () => {
+  await configuredFixture(
+    { ...files, 'src/retired.ts': 'export const retired = 1;\n' },
+    async (f) => {
+      await commitOnBranch(f, async () => {
+        await rm(join(f.repo, 'src/retired.ts'));
+        await changeOrphan(f)();
+      });
+      const first = await affected(f);
+      expect(first.ran, first.output).toEqual(allQuality);
+      expect(first.output.split('\n')).toContain('quality全件の理由: 削除: src/retired.ts');
+
+      const second = await affected(f);
+      expect(second.ran, second.output).toEqual([]);
+      expect(second.output).not.toContain('quality全件の理由:');
+      expect(second.output).toContain('src/orphan.ts, src/retired.ts');
+      expect(second.output).toContain(verifiedOnly);
+    },
+  );
+}, 120000);
+
+test('Vitestは確かめた中身のままの変更と届くソースを同時に変えたら、届くテストだけを実行する', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expect((await affected(f)).ran).toEqual(allQuality);
+
+    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual(['explicit', 'imported']);
+    expect(second.output).not.toContain('quality全件の理由:');
+    expect(second.output).toContain(verifiedNotice);
+  });
+}, 120000);
+
+const failingQuality = `import { expect, test } from 'vitest';
+test('switchable', () => {
+  expect(process.env.FAIL_QUALITY).toBeUndefined();
+});
+`;
+
+test('Vitestは全件の実行が失敗したら、同じ中身のままの次の実行でも届かない変更を全件の理由にする', async () => {
+  await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
+
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual(allQuality);
+    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+  });
+}, 120000);
+
+test('Vitestは全件の実行の後に比較元との分岐点が変わったら、同じ中身の届かない変更を全件の理由にする', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expect((await affected(f)).ran).toEqual(allQuality);
+
+    git(f.repo, 'checkout', 'main');
+    await writeFile(join(f.repo, 'data/mapped.json'), '{"value":2}\n');
+    commitFixture(f.repo, 'mainを進める');
+    git(f.repo, 'checkout', 'feature');
+    git(f.repo, 'rebase', 'main');
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual(allQuality);
+    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+  });
+}, 120000);
+
+test('Vitestは確かめた中身の記録の形が不正なら記録なしとして全件を実行し、終了コードは全件の実行の結果に従う', async () => {
+  await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expect((await affected(f)).ran).toEqual(allQuality);
+    await writeFile(
+      join(f.repo, '.feedback-loop-records/verified.json'),
+      '{"version":1,"files":[]}',
+    );
+
+    const failed = expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
+    expect(failed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+
+    await writeFile(join(f.repo, '.feedback-loop-records/verified.json'), 'not json');
+    const passed = await affected(f);
+    expect(passed.ran, passed.output).toEqual(allQuality);
+    expect(passed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+  });
+}, 120000);

@@ -439,6 +439,18 @@ function changedInput(during: DuringRun, key: string): boolean {
   );
 }
 
+export function treeState(root: string, paths: string[], ancestorLockfiles: string[]) {
+  const workspace = workspaceOf(root);
+  const hash = memoized((file) => inputHash(workspace, file));
+  const contents = diffHashes(workspace, paths);
+  return {
+    basis: sourceBasis(hash, ancestorLockfiles),
+    hashes: new Map(
+      paths.map((path) => [path, contents.get(inputKey(root, path)) ?? 'unreadable']),
+    ),
+  };
+}
+
 export function openRecords(root: string, current: RecordChanges, testFiles: string[]) {
   const path = recordsPath(root);
   const loaded = readDependencyRecords(path);
@@ -501,7 +513,7 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
 }
 
 /** 一時ファイルへ書いてから置き換える。書く途中で止まっても、pathに書きかけの内容を残さない。 */
-function writeAtomically(path: string, content: string): void {
+export function writeAtomically(path: string, content: string): void {
   const temp = `${path}.${process.pid}.tmp`;
   try {
     writeFileSync(temp, content);

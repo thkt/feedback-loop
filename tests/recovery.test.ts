@@ -35,6 +35,7 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
     });\n`,
     },
     async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       expectSuccess(run(f, ['run', 'check:affected'], { MODULE: 'second' }));
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(join(f.repo, 'src/first.ts'), 'export const value = 2;\n');
@@ -302,9 +303,9 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
     expectPartialQuality(reused, 1, [passedLine('a')], [passedLine('b')]);
 
     // 記録ファイルと一緒に届かない変更があれば、その変更だけを全件の理由にする。
-    await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
+    await writeFile(join(f.repo, 'mixed.txt'), 'mixed\n');
     const mixed = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: 未追跡: seed.txt');
+    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: 未追跡: mixed.txt');
   });
 });
 
@@ -437,5 +438,27 @@ test('導入版の記録器が欠けていれば、一時ディレクトリを�
     );
     // fixtureは、実行部のTMPDIRをf.reportsへ向けている。
     expect(await readdir(f.reports)).toEqual([]);
+  });
+});
+
+test('Bunは依存記録のある状態で全件の実行で確かめた中身のままの届かない変更を、次の実行で全件の理由にせず、テストを実行せず終了0で終える', async () => {
+  await installedFixture({ ...files, 'src/orphan.ts': 'export const orphan = 1;\n' }, async (f) => {
+    await recordEveryQuality(f);
+    git(f.repo, 'checkout', '-b', 'feature');
+    await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
+    commitFixture(f.repo, 'orphanを変える');
+
+    const first = expectSuccess(run(f, ['run', 'check:affected']));
+    expect(first.stdout.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+    expect(first.output).toContain('quality選択: 2');
+
+    const second = expectSuccess(run(f, ['run', 'check:affected']));
+    expectOutputNotToContain(second, 'quality全件の理由:', '(pass)');
+    expect(second.output).toContain(
+      '全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: src/orphan.ts',
+    );
+    expect(second.output).toContain(
+      '変更なし: 全件で確かめた中身のままの変更だけのため、テストを実行していません',
+    );
   });
 });

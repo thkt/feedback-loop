@@ -18,6 +18,7 @@ export type TestContext = {
   quality: string[];
   changes: AffectedChanges;
   run: Run;
+  verified: Set<string>;
 };
 
 type Change = { path: string; targets: string[] };
@@ -46,15 +47,23 @@ export type FullRunReasons = {
 
 export type Selection =
   // 全qualityを実行する。reasonsはその理由。assuranceReachは、assuranceにしか届かない変更のパス。
-  | { kind: 'all'; reasons: FullRunReasons; files: string[]; assuranceReach: string[] }
-  | { kind: 'some'; files: string[]; assuranceReach: string[] }
+  | {
+      kind: 'all';
+      reasons: FullRunReasons;
+      files: string[];
+      assuranceReach: string[];
+      verified: string[];
+    }
+  | { kind: 'some'; files: string[]; assuranceReach: string[]; verified: string[] }
   // qualityに届かない変更が、すべてignoredChangesの宣言か、壊し方の記録ファイルか、assuranceのテストファイルか、assuranceにしか届かない変更である。
   | ({ kind: 'exempt' } & Exempt)
   // 実行するテストがなく、宣言された変更もassuranceの変更もない。
   | { kind: 'none' };
 
 // ranはテストを実行して成功した。exemptとnoneは、選択の結果として実行するテストがなかった。
-export type TestOutcome = { kind: 'ran' } | Extract<Selection, { kind: 'exempt' | 'none' }>;
+export type TestOutcome =
+  | { kind: 'ran'; full: boolean }
+  | Extract<Selection, { kind: 'exempt' | 'none' }>;
 
 // 届く先のない変更を、集計して表示する理由へ振り分けます。
 function unreachedReason(
@@ -86,15 +95,17 @@ function onlyMutantsRecord(
 }
 
 // qualityに届かない変更を、全件へ広げない理由ごとに持ちます。
-type Exempt = Record<'ignored' | 'mutantsRecord' | 'assurance' | 'assuranceReach', string[]>;
+type Exempt = Record<
+  'ignored' | 'mutantsRecord' | 'assurance' | 'assuranceReach' | 'verified',
+  string[]
+>;
 
 export async function selectQuality(
-  { root, config, quality, changes: affected }: TestContext,
+  { root, config, quality, changes: affected, verified }: TestContext,
   source: Source,
 ): Promise<Selection> {
-  const { changed, lockfileChanges } = affected;
-  const forcesFullRun = (path: string) =>
-    lockfileChanges.includes(path) || requiresFullRun(path, config);
+  const { changed } = affected;
+  const forcesFullRun = (path: string) => isFullRunInput(path, affected, config);
   // 宣言が効くのは、テスト自身でも、全qualityを実行する入力にも明示依存にも当たらない変更だけです。
   // 壊し方の記録ファイルはmutationだけが読むため、ignoredChangesに書かなくても宣言と同じく扱います。
   const declared = new Set<string>();
@@ -112,29 +123,43 @@ export async function selectQuality(
   });
   // qualityに届かなかった変更に、宣言された変更、assuranceのテストファイル、assuranceにしか届かない変更があったか。
   // qualityに届いた変更は、宣言やassuranceであっても選択に使います。
-  const exempt: Exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
+  const exempt: Exempt = {
+    ignored: [],
+    mutantsRecord: [],
+    assurance: [],
+    assuranceReach: [],
+    verified: [],
+  };
   if (onlyMutantsRecord(affected, declared, config.runner)) {
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: 'exempt', ...exempt };
   }
   const inputs = changed.filter(forcesFullRun);
-  const deleted =
+  const removed =
     config.runner === 'vitest'
       ? changed.filter(
           (path) => !forcesFullRun(path) && !declared.has(path) && !existsSync(join(root, path)),
         )
       : [];
+  const deleted = removed.filter((path) => !verified.has(path));
   const fullRun = [...inputs, ...deleted];
-  const reachability = await source.reach(changes, fullRun.length > 0);
+  const reachability = await source.reach(
+    changes.filter(({ path }) => !removed.includes(path) || !verified.has(path)),
+    fullRun.length > 0,
+  );
   const selected = new Set(reachability?.always);
   // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
   const unreached: string[] = [];
   const byReason = { ...exempt, unreached };
   const reachesAssurance = reachability?.reachesAssurance ?? new Set<string>();
+  const reasonOf = (path: string) => {
+    const reason = unreachedReason(path, config, declared, reachesAssurance);
+    return reason === 'unreached' && verified.has(path) ? 'verified' : reason;
+  };
   for (const { path, targets } of changes) {
     const reached = [...targets, ...(reachability?.reached.get(path) ?? [])];
     if (reached.length === 0 && reachability !== undefined && !fullRun.includes(path)) {
-      byReason[unreachedReason(path, config, declared, reachesAssurance)].push(path);
+      byReason[reasonOf(path)].push(path);
     }
     reached.forEach((file) => selected.add(file));
   }
@@ -149,15 +174,38 @@ export async function selectQuality(
       ...(record === undefined ? {} : { record }),
       reachConfirmed: record === undefined && reachability?.always.length === 0,
     };
-    return { kind: 'all', reasons, files: quality, assuranceReach: exempt.assuranceReach };
+    return {
+      kind: 'all',
+      reasons,
+      files: quality,
+      assuranceReach: exempt.assuranceReach,
+      verified: exempt.verified,
+    };
   }
   const files = quality.filter((file) => selected.has(file));
   if (files.length > 0) {
-    return { kind: 'some', files, assuranceReach: exempt.assuranceReach };
+    return {
+      kind: 'some',
+      files,
+      assuranceReach: exempt.assuranceReach,
+      verified: exempt.verified,
+    };
   }
   return Object.values(exempt).some((paths) => paths.length > 0)
     ? { kind: 'exempt', ...exempt }
     : { kind: 'none' };
+}
+
+export function isFullRunInput(
+  path: string,
+  { lockfileChanges }: AffectedChanges,
+  config: FeedbackConfig,
+) {
+  return lockfileChanges.includes(path) || requiresFullRun(path, config);
+}
+
+export function verifiedReport(paths: string[]) {
+  return `全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: ${paths.map(shownPath).join(', ')}`;
 }
 
 function shownPath(path: string) {

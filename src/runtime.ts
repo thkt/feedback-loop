@@ -21,6 +21,8 @@ import { runVitestTests } from './vitest.ts';
 import { commandRunner, ReportedFailure, reportedExitCode, runMonitor } from './command.ts';
 import type { Run } from './command.ts';
 import { changesOutsideImprovement } from './mutation.ts';
+import { isFullRunInput } from './selection.ts';
+import { openVerified } from './verified.ts';
 import { mutation, mutationByKey } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
 import { errorMessage, isRecord, shellQuote } from './values.ts';
@@ -284,10 +286,21 @@ async function affected(
       `assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(', ')}`,
     );
   }
-  const ctx = { root, config, quality: classes.quality, changes: compared.value, run };
+  const verified = openVerified(root, compared.value);
+  const ctx = {
+    root,
+    config,
+    quality: classes.quality,
+    changes: compared.value,
+    run,
+    verified: verified.unchanged,
+  };
   const outcome = await (config.runner === 'bun' ? runBunTests : runVitestTests)(ctx);
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
+    if (outcome.full) {
+      verified.save(changed.filter((path) => !isFullRunInput(path, compared.value, config)));
+    }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
   }
@@ -297,6 +310,7 @@ async function affected(
     ...(outcome.mutantsRecord.length > 0 ? ['壊し方の記録ファイルの変更'] : []),
     ...(outcome.assurance.length > 0 ? ['assuranceのテストファイルの変更'] : []),
     ...(outcome.assuranceReach.length > 0 ? ['assuranceのテストにしか届かない変更'] : []),
+    ...(outcome.verified.length > 0 ? ['全件で確かめた中身のままの変更'] : []),
   ];
   console.log(`変更なし: ${subjects.join('と')}だけのため、テストを実行していません`);
 }
