@@ -352,7 +352,7 @@ test('Vitestは明示依存で届く入力でも、削除されていれば全qu
 }, 120000);
 
 const untrackedGuidance =
-  '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: debug.har';
+  '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください';
 
 const assuranceNotice =
   'assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: test/assurance.test.ts';

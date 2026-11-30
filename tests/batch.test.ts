@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
@@ -279,6 +278,9 @@ for (const { input, packageJson, initialInput, testSource } of [
   });
 }
 
+const untrackedGuidance =
+  '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください';
+
 test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ、全件の入力、依存先不明、依存記録の理由の順に示す', async () => {
   await fixture({ ...files, 'src/other.ts': 'export const other = 0;\n' }, async (f) => {
     installed(f);
@@ -290,7 +292,7 @@ test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ
     expect(affected.stdout.split('\n'), affected.output).toContain(
       'quality全件の理由: 全件の入力: package.json; 依存先不明: src/other.ts; 依存記録がありません',
     );
-    expect(affected.output).not.toContain('未追跡のファイルがどのテストにも届きません');
+    expect(affected.output).not.toContain(untrackedGuidance);
   });
 });
 
@@ -304,41 +306,99 @@ test('Bunはどのテストにも届かない未追跡のファイルを未追�
     const lines = affected.stdout.split('\n');
     const reason = 'quality全件の理由: 未追跡: debug.har';
     expect(lines, affected.output).toContain(reason);
-    expect(lines[lines.indexOf(reason) + 1]).toBe(
-      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: debug.har',
-    );
+    expect(lines[lines.indexOf(reason) + 1]).toBe(untrackedGuidance);
     expect(affected.output).not.toContain('依存先不明: ');
   });
 });
 
-test('Bunは未追跡のファイルのパスを合わせた長さが引数の上限を超えても、全qualityを実行して未追跡の理由を示す', async () => {
+test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、未追跡の理由を求める', async () => {
   await fixture(files, async (f) => {
     installed(f);
     await seed(f);
-    const dir = join(f.repo, 'generated');
-    await mkdir(dir);
-    const untrackedNames = Array.from(
-      { length: 30000 },
-      (_, i) => `artifact-${String(i).padStart(5, '0')}-${'x'.repeat(24)}.txt`,
+    const bin = join(f.signals, 'bin');
+    await mkdir(bin);
+    const shim = join(bin, 'git');
+    await writeFile(
+      shim,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "$GIT_ARGS_LOG"\nexec ${JSON.stringify(Bun.which('git'))} "$@"\n`,
     );
-    await Promise.all(untrackedNames.map((name) => writeFile(join(dir, name), '')));
-    const affected = spawnSync(process.execPath, ['run', 'check:affected'], {
-      cwd: f.repo,
-      encoding: 'utf8',
-      timeout: 120000,
-      maxBuffer: 64 * 1024 * 1024,
-      env: baseEnv(f),
+    await chmod(shim, 0o755);
+    const log = join(f.signals, 'git-args.log');
+    const untracked = ['note-1.har', 'note-2.har', 'note-3.har'];
+    await Promise.all(untracked.map((name) => writeFile(join(f.repo, name), '{}\n')));
+    const affected = run(f, ['run', 'check:affected'], {
+      PATH: `${bin}:${baseEnv(f).PATH}`,
+      GIT_ARGS_LOG: log,
     });
-    expect(affected.status, affected.stderr.slice(-2000)).toBe(0);
-    const reason = affected.stdout
-      .split('\n')
-      .find((line) => line.startsWith('quality全件の理由: '));
-    expect(reason?.startsWith(`quality全件の理由: 未追跡: generated/${untrackedNames[0]}, `)).toBe(
-      true,
+    expect(affected.code, affected.output).toBe(0);
+    expect(affected.stdout.split('\n')).toContain(
+      `quality全件の理由: 未追跡: ${untracked.join(', ')}`,
     );
-    expect(reason?.endsWith(`generated/${untrackedNames.at(-1)}`)).toBe(true);
+    const calls = (await readFile(log, 'utf8')).trim().split('\n');
+    expect(
+      calls.some((call) => call.startsWith('ls-files --others')),
+      calls.join('\n'),
+    ).toBe(true);
+    expect(calls.filter((call) => untracked.some((name) => call.includes(name)))).toEqual([]);
   });
-}, 300000);
+});
+
+test('Bunは依存記録が無いとき、テストが読む未追跡のファイルを未追跡の理由に示し、扱い方を案内しない', async () => {
+  await fixture(
+    {
+      ...files,
+      'test/b.test.ts': `${header}import { existsSync, readFileSync } from 'node:fs';
+test('b', () => expect(existsSync('data/fresh.txt') ? readFileSync('data/fresh.txt', 'utf8') : 'none').toBeTruthy());\n`,
+    },
+    async (f) => {
+      installed(f);
+      await mkdir(join(f.repo, 'data'));
+      await writeFile(join(f.repo, 'data/fresh.txt'), 'fresh\n');
+      const affected = run(f, ['run', 'check:affected']);
+      expect(affected.code, affected.output).toBe(0);
+      expect(affected.stdout.split('\n')).toContain(
+        'quality全件の理由: 未追跡: data/fresh.txt; 依存記録がありません',
+      );
+      expect(affected.output).not.toContain(untrackedGuidance);
+    },
+  );
+});
+
+test('Bunは一部のqualityの依存記録だけが古いとき、どのテストにも届かない未追跡のファイルがあっても扱い方を案内しない', async () => {
+  await fixture(
+    {
+      ...files,
+      'test/b.test.ts': `${header}import { value } from '../../external.ts';
+test('b', () => expect(value).toBeGreaterThan(0));\n`,
+    },
+    async (f) => {
+      const external = join(f.repo, '..', 'external.ts');
+      await writeFile(external, 'export const value = 1;\n');
+      installed(f);
+      await seed(f);
+      await writeFile(external, 'export const value = 2;\n');
+      await writeFile(join(f.repo, 'debug.har'), '{}\n');
+      const affected = run(f, ['run', 'check:affected']);
+      expect(affected.code, affected.output).toBe(0);
+      expect(affected.stdout.split('\n')).toContain('quality全件の理由: 未追跡: debug.har');
+      expect(affected.output).not.toContain(untrackedGuidance);
+    },
+  );
+});
+
+test('Bunは区切りの記号を含むパスだけを引用符で囲んで、全件の理由に示す', async () => {
+  await fixture(files, async (f) => {
+    installed(f);
+    await seed(f);
+    await writeFile(join(f.repo, 'a, b.txt'), 'a\n');
+    await writeFile(join(f.repo, 'plain.txt'), 'plain\n');
+    const affected = run(f, ['run', 'check:affected']);
+    expect(affected.code, affected.output).toBe(0);
+    expect(affected.stdout.split('\n')).toContain(
+      'quality全件の理由: 未追跡: "a, b.txt", plain.txt',
+    );
+  });
+});
 
 const onlyAssurance = {
   ...files,

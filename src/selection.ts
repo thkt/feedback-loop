@@ -41,6 +41,7 @@ export type FullRunReasons = {
   unreached: string[];
   untracked: string[];
   record?: string;
+  reachConfirmed: boolean;
 };
 
 export type Selection =
@@ -151,6 +152,7 @@ export async function selectQuality(
     unreached,
     new Set(affected.untracked),
     source.fullRunReason,
+    reachability,
   );
   if (reasons !== undefined) {
     return { kind: 'all', reasons, files: quality, assuranceReach: exempt.assuranceReach };
@@ -169,6 +171,7 @@ function fullRunReasons(
   unreached: string[],
   untracked: Set<string>,
   record: string | undefined,
+  reachability: Reachability | undefined,
 ): FullRunReasons | undefined {
   const paths = [...changed.inputs, ...changed.deleted, ...unreached];
   if (paths.length === 0 && record === undefined) {
@@ -179,10 +182,22 @@ function fullRunReasons(
     unreached: unreached.filter((path) => !untracked.has(path)),
     untracked: unreached.filter((path) => untracked.has(path)),
     ...(record === undefined ? {} : { record }),
+    reachConfirmed: record === undefined && reachability?.always.length === 0,
   };
 }
 
-export function fullRunReport({ inputs, deleted, unreached, untracked, record }: FullRunReasons) {
+function shownPath(path: string) {
+  return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
+}
+
+export function fullRunReport({
+  inputs,
+  deleted,
+  unreached,
+  untracked,
+  record,
+  reachConfirmed,
+}: FullRunReasons) {
   const kinds: [string, string[]][] = [
     ['全件の入力', inputs],
     ['削除', deleted],
@@ -192,13 +207,13 @@ export function fullRunReport({ inputs, deleted, unreached, untracked, record }:
   const parts = [
     ...kinds
       .filter(([, paths]) => paths.length > 0)
-      .map(([kind, paths]) => `${kind}: ${paths.join(', ')}`),
+      .map(([kind, paths]) => `${kind}: ${paths.map(shownPath).join(', ')}`),
     ...(record === undefined ? [] : [record]),
   ];
   const lines = [`quality全件の理由: ${parts.join('; ')}`];
-  if (untracked.length > 0) {
+  if (untracked.length > 0 && reachConfirmed) {
     lines.push(
-      `未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: ${untracked.join(', ')}`,
+      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください',
     );
   }
   return lines;

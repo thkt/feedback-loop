@@ -663,7 +663,7 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     }
     reached.forEach((file) => selected.add(file));
   }
-  const reasons = fullRunReasons({ inputs, deleted }, unreached, new Set(affected.untracked), source.fullRunReason);
+  const reasons = fullRunReasons({ inputs, deleted }, unreached, new Set(affected.untracked), source.fullRunReason, reachability);
   if (reasons !== undefined) {
     return { kind: "all", reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
@@ -673,7 +673,7 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
 }
-function fullRunReasons(changed, unreached, untracked, record) {
+function fullRunReasons(changed, unreached, untracked, record, reachability) {
   const paths = [...changed.inputs, ...changed.deleted, ...unreached];
   if (paths.length === 0 && record === undefined) {
     return;
@@ -682,10 +682,21 @@ function fullRunReasons(changed, unreached, untracked, record) {
     ...changed,
     unreached: unreached.filter((path) => !untracked.has(path)),
     untracked: unreached.filter((path) => untracked.has(path)),
-    ...record === undefined ? {} : { record }
+    ...record === undefined ? {} : { record },
+    reachConfirmed: record === undefined && reachability?.always.length === 0
   };
 }
-function fullRunReport({ inputs, deleted, unreached, untracked, record }) {
+function shownPath(path) {
+  return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
+}
+function fullRunReport({
+  inputs,
+  deleted,
+  unreached,
+  untracked,
+  record,
+  reachConfirmed
+}) {
   const kinds = [
     ["全件の入力", inputs],
     ["削除", deleted],
@@ -693,12 +704,12 @@ function fullRunReport({ inputs, deleted, unreached, untracked, record }) {
     ["未追跡", untracked]
   ];
   const parts = [
-    ...kinds.filter(([, paths]) => paths.length > 0).map(([kind, paths]) => `${kind}: ${paths.join(", ")}`),
+    ...kinds.filter(([, paths]) => paths.length > 0).map(([kind, paths]) => `${kind}: ${paths.map(shownPath).join(", ")}`),
     ...record === undefined ? [] : [record]
   ];
   const lines = [`quality全件の理由: ${parts.join("; ")}`];
-  if (untracked.length > 0) {
-    lines.push(`未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください: ${untracked.join(", ")}`);
+  if (untracked.length > 0 && reachConfirmed) {
+    lines.push("未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください");
   }
   return lines;
 }
