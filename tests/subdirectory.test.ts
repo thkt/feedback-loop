@@ -240,6 +240,26 @@ test('Vitestはpackageの外の変更を、importでつながるテストにだ�
   });
 }, 180000);
 
+test('Vitestはpackageの外の変更がqualityに届いても、記録の無いqualityが無ければ、どのテストにも届かない未追跡のファイルの扱い方を案内する', async () => {
+  const files = vitestFiles(
+    'npm@11.0.0',
+    `${vitestHeader}import { shared } from '../../shared/util.ts';\ntest('b', () => { console.log('QUALITY_B'); expect(shared).toBeLessThan(3); });\n`,
+  );
+  await fixture({ ...nested(files), 'shared/util.ts': 'export const shared = 1;\n' }, async (f) => {
+    await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+    configuredWorkspace(f, 'npm');
+    await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
+    await writeFile(join(f.repo, 'workspace/debug.har'), '{}\n');
+    const result = expectSuccess(npmAffected(f));
+    const lines = result.output.split('\n');
+    const reason = 'quality全件の理由: 未追跡: debug.har';
+    expect(lines, result.output).toContain(reason);
+    expect(lines[lines.indexOf(reason) + 1]).toBe(
+      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください',
+    );
+  });
+}, 180000);
+
 // lockfileをGitのルートに置き、packageの側にはpackageManagerもlockfileも置かないworkspace構成。
 const unmanagedPackage = JSON.stringify({
   private: true,

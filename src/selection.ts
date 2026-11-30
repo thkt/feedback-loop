@@ -27,6 +27,7 @@ type Change = { path: string; targets: string[] };
 type Reachability = {
   reached: Map<string, string[]>;
   always: string[];
+  unrecorded: string[];
   reachesAssurance?: Set<string>;
 };
 type Source = {
@@ -172,7 +173,7 @@ export async function selectQuality(
       unreached: unreached.filter((path) => !untracked.has(path)),
       untracked: unreached.filter((path) => untracked.has(path)),
       ...(record === undefined ? {} : { record }),
-      reachConfirmed: record === undefined && reachability?.always.length === 0,
+      reachConfirmed: record === undefined && reachability?.unrecorded.length === 0,
     };
     return {
       kind: 'all',

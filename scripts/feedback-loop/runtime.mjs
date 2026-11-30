@@ -668,7 +668,7 @@ async function selectQuality({ root, config, quality, changes: affected, verifie
       unreached: unreached.filter((path) => !untracked.has(path)),
       untracked: unreached.filter((path) => untracked.has(path)),
       ...record === undefined ? {} : { record },
-      reachConfirmed: record === undefined && reachability?.always.length === 0
+      reachConfirmed: record === undefined && reachability?.unrecorded.length === 0
     };
     return {
       kind: "all",
@@ -1292,12 +1292,14 @@ async function runBunTests(ctx) {
           inputsByTest.set(test, new Set([...inputsByTest.get(test) ?? [], path]));
         }
       }
+      const unrecorded = quality.filter((file) => !inputsByTest.has(file));
       return {
         reached: new Map(changed.map((path) => [
           path,
           quality.filter((file) => inputsByTest.get(file)?.has(path))
         ])),
-        always: quality.filter((file) => !inputsByTest.has(file))
+        always: unrecorded,
+        unrecorded
       };
     }
   });
@@ -1425,7 +1427,8 @@ async function reachByVitest(context, { root, config, quality, changes: { outsid
     return files;
   };
   const unrecorded = new Set(records ? await query([runtimePath], true) : []);
-  always.push(...quality.filter((file) => unrecorded.has(file)));
+  const unrecordedQuality = quality.filter((file) => unrecorded.has(file));
+  always.push(...unrecordedQuality);
   const reachOf = async (...paths) => {
     const graph = await query(paths, false);
     const recorded = records ? (await query(paths, true)).filter((file) => !unrecorded.has(file)) : [];
@@ -1456,7 +1459,7 @@ async function reachByVitest(context, { root, config, quality, changes: { outsid
   if (outside.length > 0) {
     always.push(...(await reachOf(...outside)).targets);
   }
-  return { reached, always, reachesAssurance };
+  return { reached, always, unrecorded: unrecordedQuality, reachesAssurance };
 }
 async function selectVitest(ctx, apiPath) {
   const { config, quality } = ctx;
@@ -1468,7 +1471,12 @@ async function selectVitest(ctx, apiPath) {
       const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path));
       const pending = [...inside, ...ctx.changes.outside];
       if (pending.length === 0) {
-        return { reached: new Map, always: [], reachesAssurance: new Set };
+        return {
+          reached: new Map,
+          always: [],
+          unrecorded: [],
+          reachesAssurance: new Set
+        };
       }
       const api = await import(pathToFileURL2(apiPath).href);
       vitestAPI(api);
