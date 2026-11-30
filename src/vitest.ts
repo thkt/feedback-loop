@@ -10,6 +10,7 @@ import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
 import {
   fullRunReport,
+  ignoredButUsedReport,
   selectQuality,
   verifiedReport,
   type TestContext,
@@ -201,6 +202,9 @@ export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
   }
   if (selected.kind === 'exempt' || selected.kind === 'none') {
     return selected;
+  }
+  if (selected.ignoredButUsed.length > 0) {
+    console.log(ignoredButUsedReport(selected.ignoredButUsed));
   }
   const selection =
     selected.kind === 'all' ? ['run', ...quality] : ['related', ...selected.files, '--run'];

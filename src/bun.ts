@@ -9,6 +9,7 @@ import { repoPath } from './config.ts';
 import { recorderPath } from './installed.ts';
 import {
   fullRunReport,
+  ignoredButUsedReport,
   selectQuality,
   verifiedReport,
   type TestContext,
@@ -183,6 +184,9 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   // 選ぶ先がなければ、Bunの--changedへ渡さずに終えます。
   if (selected.kind === 'exempt' || selected.kind === 'none') {
     return selected;
+  }
+  if (selected.ignoredButUsed.length > 0) {
+    console.log(ignoredButUsedReport(selected.ignoredButUsed));
   }
   if (selected.kind === 'all') {
     fullRunReport(selected.reasons).forEach((line) => console.log(line));
