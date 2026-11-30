@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { assertObject } from './values.ts';
 import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
-import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
+import { fullRunReport, selectQuality, type TestContext, type TestOutcome } from './selection.ts';
 
 type VitestAPI = {
   parseCLI: (args: string[]) => { options: Record<string, unknown> };
@@ -190,9 +190,7 @@ export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
   const selection =
     selected.kind === 'all' ? ['run', ...quality] : ['related', ...selected.files, '--run'];
   if (selected.kind === 'all') {
-    console.log(
-      `quality全件の理由: 設定変更、削除、または依存先不明: ${selected.reasons.join(', ')}`,
-    );
+    fullRunReport(selected.reasons).forEach((line) => console.log(line));
   }
   const dir = await mkdtemp(join(tmpdir(), 'feedback-vitest-'));
   try {

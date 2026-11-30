@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
-import { selectQuality, type TestContext, type TestOutcome } from './selection.ts';
+import { fullRunReport, selectQuality, type TestContext, type TestOutcome } from './selection.ts';
 import { changesSince, untrackedOutsideRoot } from './git.ts';
 import { openRecords, type RecordedReads } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
@@ -292,7 +292,7 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     return selected;
   }
   if (selected.kind === 'all') {
-    console.log(`quality全件の理由: ${selected.reasons.join(', ')}`);
+    fullRunReport(selected.reasons).forEach((line) => console.log(line));
   }
   if (selected.kind === 'some' && records.kind === 'usable' && records.stale > 0) {
     console.log(`依存記録が古いため、${records.stale}件のqualityを記録なしとして選びます`);

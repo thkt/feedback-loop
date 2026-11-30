@@ -35,9 +35,18 @@ type Source = {
   reach: (changes: Change[], fullRunKnown: boolean) => Promise<Reachability | undefined>;
 };
 
+export type FullRunReasons = {
+  inputs: string[];
+  deleted: string[];
+  unreached: string[];
+  untracked: string[];
+  record?: string;
+  reachConfirmed: boolean;
+};
+
 export type Selection =
   // 全qualityを実行する。reasonsはその理由。assuranceReachは、assuranceにしか届かない変更のパス。
-  | { kind: 'all'; reasons: string[]; files: string[]; assuranceReach: string[] }
+  | { kind: 'all'; reasons: FullRunReasons; files: string[]; assuranceReach: string[] }
   | { kind: 'some'; files: string[]; assuranceReach: string[] }
   // qualityに届かない変更が、すべてignoredChangesの宣言か、壊し方の記録ファイルか、assuranceのテストファイルか、assuranceにしか届かない変更である。
   | ({ kind: 'exempt' } & Exempt)
@@ -110,13 +119,14 @@ export async function selectQuality(
       assuranceReach: [],
     };
   }
-  const fullRun = changes
-    .filter(
-      ({ path }) =>
-        forcesFullRun(path) ||
-        (config.runner === 'vitest' && !declared.has(path) && !existsSync(join(root, path))),
-    )
-    .map(({ path }) => path);
+  const inputs = changed.filter(forcesFullRun);
+  const deleted =
+    config.runner === 'vitest'
+      ? changed.filter(
+          (path) => !forcesFullRun(path) && !declared.has(path) && !existsSync(join(root, path)),
+        )
+      : [];
+  const fullRun = [...inputs, ...deleted];
   const reachability = await source.reach(changes, fullRun.length > 0);
   const selected = new Set(reachability?.always);
   // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
@@ -137,13 +147,14 @@ export async function selectQuality(
     }
     reached.forEach((file) => selected.add(file));
   }
-  // 変更による理由を先に、変更によらない理由を後に並べます。
-  const reasons = [
-    ...fullRun,
-    ...unreached,
-    ...(source.fullRunReason === undefined ? [] : [source.fullRunReason]),
-  ];
-  if (reasons.length > 0) {
+  const reasons = fullRunReasons(
+    { inputs, deleted },
+    unreached,
+    new Set(affected.untracked),
+    source.fullRunReason,
+    reachability,
+  );
+  if (reasons !== undefined) {
     return { kind: 'all', reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -153,4 +164,57 @@ export async function selectQuality(
   return Object.values(exempt).some((paths) => paths.length > 0)
     ? { kind: 'exempt', ...exempt }
     : { kind: 'none' };
+}
+
+function fullRunReasons(
+  changed: Pick<FullRunReasons, 'inputs' | 'deleted'>,
+  unreached: string[],
+  untracked: Set<string>,
+  record: string | undefined,
+  reachability: Reachability | undefined,
+): FullRunReasons | undefined {
+  const paths = [...changed.inputs, ...changed.deleted, ...unreached];
+  if (paths.length === 0 && record === undefined) {
+    return undefined;
+  }
+  return {
+    ...changed,
+    unreached: unreached.filter((path) => !untracked.has(path)),
+    untracked: unreached.filter((path) => untracked.has(path)),
+    ...(record === undefined ? {} : { record }),
+    reachConfirmed: record === undefined && reachability?.always.length === 0,
+  };
+}
+
+function shownPath(path: string) {
+  return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
+}
+
+export function fullRunReport({
+  inputs,
+  deleted,
+  unreached,
+  untracked,
+  record,
+  reachConfirmed,
+}: FullRunReasons) {
+  const kinds: [string, string[]][] = [
+    ['全件の入力', inputs],
+    ['削除', deleted],
+    ['依存先不明', unreached],
+    ['未追跡', untracked],
+  ];
+  const parts = [
+    ...kinds
+      .filter(([, paths]) => paths.length > 0)
+      .map(([kind, paths]) => `${kind}: ${paths.map(shownPath).join(', ')}`),
+    ...(record === undefined ? [] : [record]),
+  ];
+  const lines = [`quality全件の理由: ${parts.join('; ')}`];
+  if (untracked.length > 0 && reachConfirmed) {
+    lines.push(
+      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください',
+    );
+  }
+  return lines;
 }

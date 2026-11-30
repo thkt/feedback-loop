@@ -192,7 +192,7 @@ const listingMarkers = ['RAN_LISTING', 'RAN_TREE', 'RAN_CHECKED', 'RAN_FLAG', 'R
 
 function expectFullRunFor(result: ReturnType<typeof run>, path: string) {
   expect(result.code, result.output).toBe(0);
-  expect(result.stdout.split('\n')).toContain(`quality全件の理由: ${path}`);
+  expect(result.stdout.split('\n')).toContain(`quality全件の理由: 未追跡: ${path}`);
 }
 
 test('一覧したディレクトリに、どのテストも読まないファイルを足すと全件にし、Gitが無視するファイルを足しても一覧したテストを選ばない。有無を確かめた無いファイルを足すと、確かめたテストを選ぶ', async () => {

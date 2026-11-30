@@ -22,6 +22,7 @@ export type AffectedChanges = {
   changed: string[];
   // rootの外にある変更。祖先のlockfileは含めない。Vitestだけが、importでつながるテストの選択に使う。
   outside: string[];
+  untracked: string[];
   // 変更した祖先のlockfile。記録や依存グラフによらず、全qualityを実行する理由にする。
   lockfileChanges: string[];
   // rootにlockfileがない構成で使う、実在する祖先のlockfile。Bunの依存記録の基点に含める。
@@ -149,13 +150,14 @@ export async function affectedChanges(
   base: ComparisonBase,
   manager: PackageManager,
 ): Promise<AffectedChanges> {
-  const { comparison, changed, outside, top } = await changesFrom(root, base);
+  const { comparison, changed, outside, untracked, top } = await changesFrom(root, base);
   const lockfile = await ancestorLockfile(root, top, outside, manager);
   const lockfileChanges = lockfile?.changed ? [lockfile.path] : [];
   return {
     comparison,
     changed: [...changed, ...lockfileChanges],
     outside: outside.filter((path) => !lockfileChanges.includes(path)),
+    untracked,
     lockfileChanges,
     ancestorLockfiles: lockfile?.exists ? [lockfile.path] : [],
   };

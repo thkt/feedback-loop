@@ -391,7 +391,7 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
     await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
     const mixed = run(f, ['run', 'check:affected']);
     expect(mixed.code, mixed.output).toBe(0);
-    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: seed.txt');
+    expect(mixed.stdout.split('\n')).toContain('quality全件の理由: 未追跡: seed.txt');
   });
 });
 
@@ -527,7 +527,9 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
       await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
       const unreached = run(f, ['run', 'check:affected']);
       expect(unreached.code, unreached.output).toBe(0);
-      expect(unreached.stdout.split('\n')).toContain('quality全件の理由: src/orphan.ts');
+      expect(unreached.stdout.split('\n')).toContain(
+        'quality全件の理由: 依存先不明: src/orphan.ts',
+      );
       expect(unreached.output).toContain('quality選択: 2');
       expect(unreached.output).not.toContain('ASSURANCE_RAN');
     },

@@ -105,7 +105,13 @@ export async function changesSince(
   root: string,
   base: string,
   existingOnly = false,
-): Promise<{ comparison: string; changed: string[]; outside: string[]; top: string }> {
+): Promise<{
+  comparison: string;
+  changed: string[];
+  outside: string[];
+  untracked: string[];
+  top: string;
+}> {
   // 未追跡の一覧とrootの位置は分岐点に依存しないので、merge-baseと並行して求める。
   const [merged, untracked, shown] = await Promise.all([
     git(root, ['merge-base', base, 'HEAD']).catch((error: unknown) => {
@@ -133,11 +139,11 @@ export async function changesSince(
   const prefix = shown.trim();
   const up = '../'.repeat(prefix.split('/').filter(Boolean).length);
   const inside = tracked.filter((path) => path.startsWith(prefix));
+  const untrackedInside = nulSeparated(untracked);
   return {
     comparison,
-    changed: [
-      ...new Set([...inside.map((path) => path.slice(prefix.length)), ...nulSeparated(untracked)]),
-    ],
+    changed: [...new Set([...inside.map((path) => path.slice(prefix.length)), ...untrackedInside])],
+    untracked: untrackedInside,
     // rootからの相対パスへそろえる。rootがGitのルートより2階層以上深いと、up + pathは../../apps/xの形になる。
     outside: tracked
       .filter((path) => !path.startsWith(prefix))

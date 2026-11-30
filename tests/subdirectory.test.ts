@@ -410,7 +410,7 @@ test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内
     await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
     const changed = run(workspace, ['run', 'check:affected']);
     expect(changed.code, changed.output).toBe(0);
-    expect(changed.output).toContain('quality全件の理由: ../bun.lock');
+    expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
     expect(changed.output).toContain('quality選択: 2');
 
     // lockfileを戻すと差分には出ない。記録した時点とlockfileの内容が違うため、記録を使わない。
@@ -430,12 +430,12 @@ test('Gitのルートより近い祖先のlockfileの変更と削除でも、全
     await writeFile(join(f.repo, 'apps/bun.lock'), '{"changed":true}\n');
     const changed = run(workspace, ['run', 'check:affected']);
     expect(changed.code, changed.output).toBe(0);
-    expect(changed.output).toContain('quality全件の理由: ../bun.lock');
+    expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
 
     await rm(join(f.repo, 'apps/bun.lock'));
     const deleted = run(workspace, ['run', 'check:affected']);
     expect(deleted.code, deleted.output).toBe(0);
-    expect(deleted.output).toContain('quality全件の理由: ../bun.lock');
+    expect(deleted.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
   });
 });
 
@@ -448,7 +448,7 @@ test('未追跡の祖先のlockfileでも全qualityを実行し、いちばん�
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');
     const result = run(inWorkspace(f), ['run', 'check:affected']);
     expect(result.code, result.output).toBe(0);
-    expect(result.output).toContain('quality全件の理由: ../bun.lock');
+    expect(result.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
   });
   await fixture(
     { ...nested(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n', 'bun.lock': '{}\n' },
@@ -492,7 +492,7 @@ test('worktreeでも、祖先のlockfileから判定し、その変更で全qual
     await writeFile(join(tree, 'bun.lock'), '{"changed":true}\n');
     const result = run(inWorkspace(linked), ['run', 'check:affected']);
     expect(result.code, result.output).toBe(0);
-    expect(result.output).toContain('quality全件の理由: ../bun.lock');
+    expect(result.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
   });
 });
 
@@ -538,9 +538,7 @@ test('Vitestは祖先のlockfileの変更で全qualityを実行する', async ()
     });
     const output = result.stdout + result.stderr;
     expect(result.status, output).toBe(0);
-    expect(output).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: ../package-lock.json',
-    );
+    expect(output).toContain('quality全件の理由: 全件の入力: ../package-lock.json');
     expect(output).toContain('QUALITY_A');
     expect(output).toContain('QUALITY_B');
     expect(output).not.toContain('ASSURANCE_RAN');

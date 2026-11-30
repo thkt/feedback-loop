@@ -337,7 +337,7 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
     await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n\n");
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-    expect(output).toContain('quality全件の理由: 設定変更、削除、または依存先不明: pnpm-lock.yaml');
+    expect(output).toContain('quality全件の理由: 全件の入力: pnpm-lock.yaml');
   });
 }, 120000);
 
@@ -347,11 +347,12 @@ test('Vitestは明示依存で届く入力でも、削除されていれば全qu
     await rm(join(f.repo, 'data/mapped.json'));
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-    expect(output).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: data/mapped.json',
-    );
+    expect(output).toContain('quality全件の理由: 削除: data/mapped.json');
   });
 }, 120000);
+
+const untrackedGuidance =
+  '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください';
 
 const assuranceNotice =
   'assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: test/assurance.test.ts';
@@ -377,10 +378,24 @@ test('Vitestはassuranceのテストファイルの変更を全qualityへ広げ�
     await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
     const unreached = await affected(f);
     expect(unreached.ran, unreached.output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-    expect(unreached.output.split('\n')).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: src/orphan.ts',
-    );
+    expect(unreached.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+    expect(unreached.output).not.toContain(untrackedGuidance);
     expect(unreached.output).toContain(assuranceNotice);
+  });
+}, 120000);
+
+test('Vitestはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
+  await fixture(files, async (f) => {
+    await configured(f);
+    await writeFile(join(f.repo, 'debug.har'), '{}\n');
+    const { output, ran } = await affected(f);
+    expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
+    const lines = output.split('\n');
+    expect(lines).toContain('quality全件の理由: 未追跡: debug.har');
+    expect(lines[lines.indexOf('quality全件の理由: 未追跡: debug.har') + 1]).toBe(
+      untrackedGuidance,
+    );
+    expect(output).not.toContain('依存先不明: ');
   });
 }, 120000);
 
@@ -445,9 +460,7 @@ test('Vitestはassuranceのテストにしか届かない変更を全qualityへ�
     // 明示依存の入力は、assuranceにしか届かなくても全qualityを実行する。
     await writeFile(join(f.repo, 'src/mapped.ts'), 'export const mapped = 2;\n');
     const mapped = await affected(f);
-    expect(mapped.output.split('\n')).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: src/mapped.ts',
-    );
+    expect(mapped.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/mapped.ts');
     await writeFile(join(f.repo, 'src/mapped.ts'), 'export const mapped = 1;\n');
 
     // どのテストにも届かない変更が同時にあれば、そのパスだけを理由に全qualityを実行する。
@@ -460,9 +473,7 @@ test('Vitestはassuranceのテストにしか届かない変更を全qualityへ�
       'imported',
       'unrelated',
     ]);
-    expect(unreached.output.split('\n')).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: src/orphan.ts',
-    );
+    expect(unreached.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
     expect(unreached.output.split('\n')).toContain(reachNotice);
   });
 }, 120000);
@@ -491,16 +502,14 @@ for (const { state, broken } of [
       await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
       const { output, ran } = await affected(f);
       expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-      expect(output.split('\n')).toContain(
-        'quality全件の理由: 設定変更、削除、または依存先不明: src/orphan.ts',
-      );
+      expect(output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
       await writeFile(join(f.repo, 'src/orphan.ts'), files['src/orphan.ts']);
 
       // 読み込めないassuranceだけがimportするファイルは、届く先を確かめられないため全qualityへ広げる。
       await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
       const unverified = await affected(f);
       expect(unverified.output.split('\n')).toContain(
-        'quality全件の理由: 設定変更、削除、または依存先不明: src/guard-helper.ts',
+        'quality全件の理由: 依存先不明: src/guard-helper.ts',
       );
       await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 1;\n');
 
@@ -654,9 +663,7 @@ test('Vitestの依存記録にないqualityがあっても、届く先のない�
     commitFixture(f.repo, '記録のないqualityが増える');
     await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
     const result = await affected(f);
-    expect(result.output).toContain(
-      'quality全件の理由: 設定変更、削除、または依存先不明: src/orphan.ts',
-    );
+    expect(result.output).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
     expect(result.ran, result.output).toEqual([
       'data',
       'dyn',
