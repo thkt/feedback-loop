@@ -4,7 +4,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { isRecord } from './support/json.ts';
 import { git } from './support/runner-affected.ts';
@@ -703,8 +711,7 @@ const changeFiles = { ...files, 'mutator.accepted.json': '{}\n' };
 const outsideMessage = '改善の処理が変えてよいファイルの外の変更があります: ';
 
 test('--check-changesは、比較元にあるテストと記録ファイルの変更と、追跡外と追加した新しいファイルだけなら、終了0で終わる', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await writeFile(
       join(f.repo, 'test/a.test.ts'),
       `${header}test('a', () => expect(2).toBe(2));\n`,
@@ -722,8 +729,7 @@ test('--check-changesは、比較元にあるテストと記録ファイルの�
 });
 
 test('--check-changesは、比較元にあるテストでないファイルの変更、テストの削除、テストの改名を、パスを示して非ゼロで終わる', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await unlink(join(f.repo, 'test/b.test.ts'));
     git(f.repo, 'mv', 'test/a.test.ts', 'test/renamed.test.ts');
@@ -781,8 +787,7 @@ test('package.jsonがGitのルートより下にあるrepoでも、--check-chang
 });
 
 test('--check-changesは、branchへcommitしたテストでないファイルの変更も、比較元との分岐点から数えて外の変更とする', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'feedback-loop/improve-tests-1');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     git(f.repo, 'commit', '-am', 'change');
@@ -795,8 +800,7 @@ test('--check-changesは、branchへcommitしたテストでないファイル�
 });
 
 test('--check-changesは、.github/の下に足した新しいファイルを外の変更とする', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await mkdir(join(f.repo, '.github/workflows'), { recursive: true });
     await writeFile(join(f.repo, '.github/workflows/x.yml'), 'on: push\n');
 

@@ -65,12 +65,24 @@ export function installed(f: Fixture) {
   commitFixture(f.repo, 'configured');
 }
 
+export const installedFixture: typeof fixture = (initialFiles, body) =>
+  fixture(initialFiles, (f) => {
+    installed(f);
+    return body(f);
+  });
+
 /** 全qualityを実行して依存記録を作る。記録を作るためのsrc/input.tsの変更は、戻さずに残す。 */
 export async function seed(f: Fixture) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
   const result = run(f, ['run', 'check:affected']);
   expect(result.code, result.output).toBe(0);
 }
+
+export const seededFixture: typeof fixture = (initialFiles, body) =>
+  installedFixture(initialFiles, async (f) => {
+    await seed(f);
+    return body(f);
+  });
 
 export function applyFeedback(
   f: Fixture,

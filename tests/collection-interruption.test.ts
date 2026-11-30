@@ -16,6 +16,7 @@ import {
   fixture,
   header,
   installed,
+  installedFixture,
   run,
 } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
@@ -91,8 +92,7 @@ function expectCollectionWorks(f: Fixture, executable: string) {
 }
 
 test('Bunの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
-  await fixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    installed(f);
+  await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectCollectionWorks(f, process.execPath);
     const cancelled = await cancelWithoutLeftovers(f, bunRuntime, 'SIGTERM');
@@ -123,8 +123,7 @@ test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマン
 }, 20000);
 
 test('applyが収集中にSIGTERMを受けると、収集のコマンドが残らず、applyをやり直せば関連実行へ戻る', async () => {
-  await fixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    installed(f);
+  await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectCollectionWorks(f, process.execPath);
     const cancelled = await cancelWithoutLeftovers(f, applyCommand(f), 'SIGTERM');

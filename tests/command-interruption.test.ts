@@ -18,7 +18,7 @@ import {
   header,
   installed,
   run,
-  seed,
+  seededFixture,
 } from './support/feedback-loop-batch.ts';
 import {
   bunRuntime,
@@ -55,9 +55,7 @@ for (const { how, cancellation, code } of [
   { how: 'SIGHUP', cancellation: '実行部へSIGHUPを送信', code: 1 },
 ] as const) {
   test(`prepareの実行中に${cancellation}すると、処理が残らず、テスト本体を開始しない`, async () => {
-    await fixture(prepareFiles, async (f) => {
-      installed(f);
-      await seed(f);
+    await seededFixture(prepareFiles, async (f) => {
       const cancelled = await cancelWithoutLeftovers(f, bunRuntime, how);
       expect(cancelled.aliveBefore).toEqual([true, true]);
       expect(cancelled.code, cancelled.output).toBe(code);
@@ -121,9 +119,7 @@ test('a', async () => {
 }
 
 test('監視プロセスだけが強制終了されたら、実行部が理由を示す行を1回だけ表示する', async () => {
-  await fixture(prepareFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(prepareFiles, async (f) => {
     const trace = join(f.signals, 'cancel-trace.json');
     const [executable, ...args] = bunRuntime;
     assert(executable);

@@ -2,7 +2,14 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
@@ -102,8 +109,7 @@ test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expec
 }, 60000);
 
 test('テストの読んだファイルの中身が2つのworktreeで違い、そのファイルが2つ目のworktreeの差分に無いとき、そのテストを選び、ほかのテストの記録は使う', async () => {
-  await fixture(worktreeFiles, async (f) => {
-    installed(f);
+  await installedFixture(worktreeFiles, async (f) => {
     await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
     const seeded = expectSuccess(affected(f));
     expect(seeded.output).toContain('quality選択: 3件');

@@ -7,6 +7,7 @@ import {
   fixture,
   header,
   installed,
+  installedFixture,
   run,
   type Fixture,
 } from './support/feedback-loop-batch.ts';
@@ -115,10 +116,9 @@ for (const { name, base, refs } of [
   },
 ]) {
   test(`${name}を比較元にコミット済み変更の関連テストを選ぶ`, async () => {
-    await fixture(
+    await installedFixture(
       { ...selection, '.feedback-loop.json': JSON.stringify({ ...selectionConfig, base }) },
       async (f) => {
-        installed(f);
         git(f.repo, 'checkout', '-b', 'work');
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
         commitFixture(f.repo, 'input changed');
@@ -144,8 +144,7 @@ test('比較元が作業の変更を取り込むと、変更なしとして止�
     ...selection,
     '.feedback-loop.json': JSON.stringify({ ...selectionConfig, base: undefined }),
   };
-  await fixture(followingRemote, async (f) => {
-    installed(f);
+  await installedFixture(followingRemote, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'input changed');
@@ -201,10 +200,9 @@ for (const { name, base, steps, diagnostic } of [
   },
 ]) {
   test(`${name}。収集の前に止まる`, async () => {
-    await fixture(
+    await installedFixture(
       { ...selection, '.feedback-loop.json': JSON.stringify({ ...config, base }) },
       async (f) => {
-        installed(f);
         git(f.repo, 'checkout', '-b', 'work');
         for (const args of steps) {
           git(f.repo, ...args);
@@ -219,8 +217,7 @@ for (const { name, base, steps, diagnostic } of [
 }
 
 test('分岐点を求められても変更を読めなければ、gitの失敗をそのまま示し、分岐点の診断にしない', async () => {
-  await fixture(selection, async (f) => {
-    installed(f);
+  await installedFixture(selection, async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     // 壊れたindexでは、分岐点は求められるが、変更の一覧を読めない。
     await writeFile(join(f.repo, '.git/index'), 'broken');
@@ -289,8 +286,7 @@ for (const { value, diagnostic } of [
   { value: '', diagnostic: 'FEEDBACK_LOOP_BASEには参照を指定してください' },
 ]) {
   test(`FEEDBACK_LOOP_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる`, async () => {
-    await fixture(selection, async (f) => {
-      installed(f);
+    await installedFixture(selection, async (f) => {
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       const result = expectFailure(
         run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: value }),
@@ -320,8 +316,7 @@ for (const { args, diagnostic } of [
   { args: ['--base='], diagnostic: '--baseには参照を指定してください: --base=' },
 ]) {
   test(`check:affectedの引数が「${args.join(' ')}」なら、診断を表示してテスト前に止まる`, async () => {
-    await fixture(selection, async (f) => {
-      installed(f);
+    await installedFixture(selection, async (f) => {
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, ['run', 'check:affected', ...args]));
       expect(result.output).toContain(diagnostic);
@@ -367,8 +362,7 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
 }, 60000);
 
 test('--baseの参照とHEADに分岐点がなければ、参照を示して止まる', async () => {
-  await fixture(selection, async (f) => {
-    installed(f);
+  await installedFixture(selection, async (f) => {
     // 履歴を共有しないbranch。浅いcloneでも同じ状態になる。
     git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
     commitFixture(f.repo, 'unrelated');
@@ -383,7 +377,7 @@ test('--baseの参照とHEADに分岐点がなければ、参照を示して止�
 }, 60000);
 
 test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが進んだ変更を除外する', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({
@@ -396,7 +390,6 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
       'test/main-only.test.ts': `${header}test('main-only', async () => expect((await import(['..', 'src', 'main-only.ts'].join('/'))).value).toBeGreaterThan(0));\n`,
     },
     async (f) => {
-      installed(f);
       git(f.repo, 'switch', '-c', 'work');
       await writeFile(join(f.repo, 'src/committed.ts'), 'export const value = 2;\n');
       commitFixture(f.repo, 'work commit');

@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
 import { appendFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
@@ -25,7 +33,7 @@ const json = '{"value":"日本語🌸","count":7,"nested":{"enabled":true}}\n';
 const expectJson = `${expectJapanese} expect(data.count).toBe(7); expect(data.nested.enabled).toBe(true);`;
 
 test('依存を記録する実行でも、UnicodeとJSONを読むテストの結果を変えず、読んだファイルの変更でそのテストだけを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/text.ts': "export const value = '日本語🌸';\n",
@@ -49,7 +57,6 @@ const { value } = data;
 test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSIONLESS'); ${expectJson} });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 6');
 
       await writeFile(join(f.repo, 'data/value.json'), `${json}\n`);
@@ -84,7 +91,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
 });
 
 test('テストがnode:fsをmockしていても、依存の記録の読み書きを製品の読み込みとして観測させない', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'test/state.txt': 'fixture only, no credential\n',
@@ -144,14 +151,13 @@ test('read async', () => {
 `,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 1');
     },
   );
 });
 
 test('テストが起動した子のBunが読むJSONを変えると、起動したテストだけを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/child-data.json': '{"value":2}\n',
@@ -165,7 +171,6 @@ test('spawns', () => {
       'test/other.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/child-data.json'), '{"value":2}\n\n');
@@ -179,7 +184,7 @@ test('spawns', () => {
 });
 
 test('テストが起動したBunのプログラムがdetachedで起動した子は、プログラムの終了の後もファイルを書き、そのテストは通る', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/launcher.ts': `import { spawn } from 'node:child_process';
@@ -200,7 +205,6 @@ test('detached', async () => {
 });\n`,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const result = run(f, ['run', 'check:affected'], {
         DETACHED_MARKER: join(f.signals, 'detached.txt'),
@@ -212,7 +216,7 @@ test('detached', async () => {
 });
 
 test('同じモジュールを読む2つのテストは、片方のテストの変更ではもう片方を選ばず、モジュールの変更では両方を選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/shared.ts': 'export const value = 3;\n',
@@ -221,7 +225,6 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
       'test/third.test.ts': `${header}test('third', () => { console.log('RAN_THIRD'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 3');
 
       await writeFile(
@@ -247,7 +250,7 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
 
 test('qualityがassuranceのテストファイルをimportしていても成功し、assuranceの変更でimportしているqualityだけを選ぶ', async () => {
   const assurance = `${header}export const resource = 1;\ntest('cleanup', () => expect(resource).toBe(1));\n`;
-  await fixture(
+  await installedFixture(
     {
       ...base,
       '.feedback-loop.json': JSON.stringify({
@@ -259,7 +262,6 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
       'test/other.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assurance}// changed\n`);
@@ -283,8 +285,7 @@ const importedQualities = {
 };
 
 test('qualityが別のqualityのテストファイルをimportしていても、その後に読むモジュールの変更でimportした側を選ぶ', async () => {
-  await fixture(importedQualities, async (f) => {
-    installed(f);
+  await installedFixture(importedQualities, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3');
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
@@ -299,8 +300,7 @@ test('qualityが別のqualityのテストファイルをimportしていても、
 // importされたテストファイルと、その先のモジュールの変更は、importされた側とimportした側の両方を選ぶ。
 for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
   test(`importされたテストファイルが読む${path}の変更で、importされた側とimportした側の両方を選ぶ`, async () => {
-    await fixture(importedQualities, async (f) => {
-      installed(f);
+    await installedFixture(importedQualities, async (f) => {
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
       const both = expectSuccess(run(f, ['run', 'check:affected']));
@@ -313,7 +313,7 @@ for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
 }
 
 test('名前がテストの規則に合わないテストファイルも、依存を記録して関連選択に使う', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       '.feedback-loop.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
@@ -324,7 +324,6 @@ test('名前がテストの規則に合わないテストファイルも、依�
       'checks/other.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n// changed\n');
@@ -338,14 +337,13 @@ test('名前がテストの規則に合わないテストファイルも、依�
 });
 
 test('利用者がBUN_OPTIONSで指定したpreloadを、依存を記録する実行でも有効にする', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'preload.ts': "Reflect.set(globalThis, 'userPreloaded', true);\n",
       'test/preloaded.test.ts': `${header}test('preloaded', () => { expect(Reflect.get(globalThis, 'userPreloaded')).toBe(true); });\n`,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       expectFailure(run(f, ['run', 'check:affected']));
       const result = run(f, ['run', 'check:affected'], {

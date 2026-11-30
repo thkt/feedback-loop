@@ -7,9 +7,11 @@ import {
   fixture,
   header,
   installed,
+  installedFixture,
   recordFile,
   run,
   seed,
+  seededFixture,
 } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { assertObject } from '../src/values.ts';
@@ -17,7 +19,7 @@ import { commitFixture, failedLine, git, passedLine } from './support/runner-aff
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
-  await fixture(
+  await seededFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({
@@ -31,8 +33,6 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
     });\n`,
     },
     async (f) => {
-      installed(f);
-      await seed(f);
       expectSuccess(run(f, ['run', 'check:affected'], { MODULE: 'second' }));
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(join(f.repo, 'src/first.ts'), 'export const value = 2;\n');
@@ -53,15 +53,13 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
 });
 
 test('quality削除を比較元へ取り込んだ後も、現行全件の成功記録から関連選択へ戻る', async () => {
-  await fixture(
+  await seededFixture(
     {
       ...files,
       'test/c.test.ts':
         header + "test('c', () => { console.log('UNRELATED_C'); expect(1).toBe(1); });\n",
     },
     async (f) => {
-      installed(f);
-      await seed(f);
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await unlink(join(f.repo, 'test/b.test.ts'));
       commitFixture(f.repo, 'remove quality b');
@@ -100,9 +98,7 @@ const fallbackFiles = {
 };
 
 test('明示依存だけで選んだqualityが成功したら、そのqualityと実行しなかったqualityの記録を保つ', async () => {
-  await fixture(fallbackFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(fallbackFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = expectSuccess(run(f, ['run', 'check:affected']));
@@ -121,9 +117,7 @@ test('明示依存だけで選んだqualityが成功したら、そのqualityと
 });
 
 test('明示依存だけで選んだqualityが失敗したら、そのqualityは前の記録に読んだモジュールを足して残し、先に成功したqualityと実行しなかったqualityの記録を保つ', async () => {
-  await fixture(fallbackFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(fallbackFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
@@ -150,8 +144,7 @@ async function recordedTests(f: Fixture) {
 }
 
 test('記録の無い状態で全件の実行が失敗したら、失敗を示して終え、次の実行は通ったqualityの記録から選ぶ', async () => {
-  await fixture(fallbackFiles, async (f) => {
-    installed(f);
+  await installedFixture(fallbackFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     const failed = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
     expect(failed.code, failed.output).toBe(1);
@@ -167,7 +160,7 @@ test('記録の無い状態で全件の実行が失敗したら、失敗を示�
 });
 
 test('選んだqualityが失敗したら、Bunの--changedが外したqualityの記録を保ち、直した再実行は落ちたqualityだけを選ぶ', async () => {
-  await fixture(
+  await seededFixture(
     {
       ...fallbackFiles,
       'test/a.test.ts':
@@ -175,8 +168,6 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
         "import { value } from '../src/input.ts'; test('a', () => { expect(process.env.FAIL_A).not.toBe('1'); expect(value).toBeGreaterThan(0); });\n",
     },
     async (f) => {
-      installed(f);
-      await seed(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       const failed = run(f, ['run', 'check:affected'], { FAIL_A: '1' });
       expect(failed.code, failed.output).toBe(1);
@@ -197,9 +188,7 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
 });
 
 test('Bunが0以外で終わってもJUnitに失敗が無ければ、実行を信じずにすべての記録を外す', async () => {
-  await fixture(fallbackFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(fallbackFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), "throw new Error('LOAD_FAILURE');\n");
     const failed = run(f, ['run', 'check:affected']);
@@ -222,9 +211,7 @@ const skippableFiles = {
 };
 
 test('選んだqualityがすべてskipなら失敗にし、skipだったqualityの記録を外す', async () => {
-  await fixture(skippableFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(skippableFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n\n');
     const result = run(f, ['run', 'check:affected'], { SKIP_A: '1' });
     expect(result.code, result.output).toBe(1);
@@ -242,9 +229,7 @@ test('選んだqualityがすべてskipなら失敗にし、skipだったquality�
 });
 
 test('他のqualityが成功しても、skipだったqualityの記録を外す', async () => {
-  await fixture(skippableFiles, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(skippableFiles, async (f) => {
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
     const result = expectSuccess(run(f, ['run', 'check:affected'], { SKIP_A: '1' }));
     expect(result.output).toContain('quality選択: 2');
@@ -260,7 +245,7 @@ test('他のqualityが成功しても、skipだったqualityの記録を外す',
 });
 
 test('worktreeごとに依存記録を分離し、それぞれの動的importから部分選択する', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...files,
       'src/other.ts': 'export const value = 1;\n',
@@ -269,7 +254,6 @@ test('worktreeごとに依存記録を分離し、それぞれの動的importか
     });\n`,
     },
     async (f) => {
-      installed(f);
       const linked = join(f.signals, 'worktree');
       git(f.repo, 'worktree', 'add', '-b', 'linked', linked);
       const other = { ...f, repo: linked };
@@ -293,9 +277,7 @@ test('worktreeごとに依存記録を分離し、それぞれの動的importか
 });
 
 test('記録ファイルが読めなければ診断して全qualityを実行し、保存できなければ非ゼロ終了する', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(files, async (f) => {
     await unlink(recordFile(f.repo));
     await mkdir(recordFile(f.repo));
     const result = run(f, ['run', 'check:affected']);
@@ -317,10 +299,9 @@ test('記録ファイルが読めなければ診断して全qualityを実行し�
 });
 
 test('BunはignoredChangesに当たる届かない変更を全件の理由にせず、それだけなら終了0で終える', async () => {
-  await fixture(
+  await installedFixture(
     { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
     async (f) => {
-      installed(f);
       // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       expectSuccess(run(f, ['run', 'check:affected']));
@@ -338,8 +319,7 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
 });
 
 test('壊し方の記録ファイルだけの変更は、ignoredChangesに書かなくても全件の理由にせず、依存記録を残して終了0で終える', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
+  await installedFixture(files, async (f) => {
     // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
     await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
     expectSuccess(run(f, ['run', 'check:affected']));
@@ -404,8 +384,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
 });
 
 test('Bunで依存記録がなくても、壊し方の記録ファイルだけの変更なら、テストを実行せず依存記録を作らずに終了0で終える', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
+  await installedFixture(files, async (f) => {
     await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
     const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.output).toContain(
@@ -418,7 +397,7 @@ test('Bunで依存記録がなくても、壊し方の記録ファイルだけ�
 });
 
 test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記録ファイルだけの変更で対応するqualityだけを実行する', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({
@@ -427,7 +406,6 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
       }),
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       expectSuccess(run(f, ['run', 'check:affected']));
       await rm(join(f.repo, 'seed.txt'));
@@ -443,7 +421,7 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
 
 test('Bunはassuranceのテストファイルの変更を全qualityへ広げず、届かない他の変更だけを全件の理由にする', async () => {
   const assuranceFile = `${header}test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n`;
-  await fixture(
+  await installedFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({
@@ -455,7 +433,6 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
       'test/assurance.test.ts': assuranceFile,
     },
     async (f) => {
-      installed(f);
       const notice =
         'assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: test/assurance.test.ts';
 
@@ -502,8 +479,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
 });
 
 test('導入版の記録器が欠けていれば、一時ディレクトリを残さずに失敗する', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
+  await installedFixture(files, async (f) => {
     await rm(join(f.repo, 'scripts/feedback-loop/record-modules.ts'));
     const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toMatch(

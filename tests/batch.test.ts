@@ -11,10 +11,12 @@ import {
   fixture,
   header,
   installed,
+  installedFixture,
   observations,
   recordFile,
   run,
   seed,
+  seededFixture,
   traceFile,
   type Fixture,
 } from './support/feedback-loop-batch.ts';
@@ -70,7 +72,7 @@ for (const { workers, limit } of [
   { workers: 2, limit: 2 },
 ]) {
   test(`bunWorkers=${String(workers)}で、ファイル間の状態を引き継がず、設定した並列数で、関連するqualityと明示依存のqualityを実行する`, async () => {
-    await fixture(
+    await installedFixture(
       {
         ...files,
         ...tests,
@@ -85,7 +87,6 @@ for (const { workers, limit } of [
         }),
       },
       async (f) => {
-        installed(f);
         const affected = () => run(f, ['run', 'check:affected'], { FEEDBACK_TRACE: traceFile(f) });
         await writeFile(traceFile(f), '');
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -247,7 +248,7 @@ for (const { input, packageJson, initialInput, testSource } of [
   },
 ]) {
   test(`1件へ対応する${input}の変更でも全qualityを実行する`, async () => {
-    await fixture(
+    await seededFixture(
       {
         ...files,
         'tsconfig.json': '{}\n',
@@ -261,8 +262,6 @@ for (const { input, packageJson, initialInput, testSource } of [
         'test/a.test.ts': testSource,
       },
       async (f) => {
-        installed(f);
-        await seed(f);
         await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
         const target = join(f.repo, input);
         await writeFile(target, `${await readFile(target, 'utf8')}\n`);
@@ -278,8 +277,7 @@ const untrackedGuidance =
   '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください';
 
 test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ、全件の入力、依存先不明、依存記録の理由の順に示す', async () => {
-  await fixture({ ...files, 'src/other.ts': 'export const other = 0;\n' }, async (f) => {
-    installed(f);
+  await installedFixture({ ...files, 'src/other.ts': 'export const other = 0;\n' }, async (f) => {
     const pkg = join(f.repo, 'package.json');
     await writeFile(pkg, `${await readFile(pkg, 'utf8')}\n`);
     await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 1;\n');
@@ -292,9 +290,7 @@ test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ
 });
 
 test('Bunはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(files, async (f) => {
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const affected = expectSuccess(run(f, ['run', 'check:affected']));
     const lines = affected.stdout.split('\n');
@@ -306,9 +302,7 @@ test('Bunはどのテストにも届かない未追跡のファイルを未追�
 });
 
 test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、未追跡の理由を求める', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(files, async (f) => {
     const bin = join(f.signals, 'bin');
     await mkdir(bin);
     const shim = join(bin, 'git');
@@ -338,14 +332,13 @@ test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、�
 });
 
 test('Bunは依存記録が無いとき、テストが読む未追跡のファイルを未追跡の理由に示し、扱い方を案内しない', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...files,
       'test/b.test.ts': `${header}import { existsSync, readFileSync } from 'node:fs';
 test('b', () => expect(existsSync('data/fresh.txt') ? readFileSync('data/fresh.txt', 'utf8') : 'none').toBeTruthy());\n`,
     },
     async (f) => {
-      installed(f);
       await mkdir(join(f.repo, 'data'));
       await writeFile(join(f.repo, 'data/fresh.txt'), 'fresh\n');
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
@@ -379,9 +372,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
 });
 
 test('Bunは区切りの記号を含むパスだけを引用符で囲んで、全件の理由に示す', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(files, async (f) => {
     await writeFile(join(f.repo, 'a, b.txt'), 'a\n');
     await writeFile(join(f.repo, 'plain.txt'), 'plain\n');
     const affected = expectSuccess(run(f, ['run', 'check:affected']));
@@ -403,8 +394,7 @@ const onlyAssurance = {
 };
 
 test('quality候補が0件なら成功とせず非ゼロ終了する', async () => {
-  await fixture(onlyAssurance, async (f) => {
-    installed(f);
+  await installedFixture(onlyAssurance, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('候補0件');
@@ -414,8 +404,7 @@ test('quality候補が0件なら成功とせず非ゼロ終了する', async () 
 
 // 読めない比較元は収集の前に止まる（changed.test.ts）。分岐点のない比較元は、収集と並行して失敗する。
 test('収集と分岐点の取得の両方が失敗したら、完了の順によらず収集の診断を返す', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
+  await installedFixture(files, async (f) => {
     // 履歴を共有しないbranchは、commitとして読めてもHEADとの分岐点がない。
     git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
     commitFixture(f.repo, 'unrelated');
@@ -443,8 +432,7 @@ const mappedToEveryQuality = {
 };
 
 test('依存記録がなければ、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る', async () => {
-  await fixture(mappedToEveryQuality, async (f) => {
-    installed(f);
+  await installedFixture(mappedToEveryQuality, async (f) => {
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('quality全件の理由: 依存記録がありません');
@@ -468,9 +456,7 @@ for (const { label, body } of [
   },
 ]) {
   test(`依存記録が${label}なら、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る`, async () => {
-    await fixture(mappedToEveryQuality, async (f) => {
-      installed(f);
-      await seed(f);
+    await seededFixture(mappedToEveryQuality, async (f) => {
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(recordFile(f.repo), body);
       await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
@@ -490,7 +476,7 @@ for (const { label, body } of [
 }
 
 test('変更されたquality自身と、そのファイルを入力とする明示依存の先を両方選ぶ', async () => {
-  await fixture(
+  await seededFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({
@@ -499,8 +485,6 @@ test('変更されたquality自身と、そのファイルを入力とする明�
       }),
     },
     async (f) => {
-      installed(f);
-      await seed(f);
       await writeFile(join(f.repo, 'test/a.test.ts'), `${files['test/a.test.ts']}\n`);
       const result = expectSuccess(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('quality選択: 2');
@@ -525,7 +509,7 @@ for (const { condition, kind, extra } of [
 ]) {
   test(`${condition}assuranceのテストファイルの変更は、全qualityを実行する`, async () => {
     const assuranceFile = `${header}test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n`;
-    await fixture(
+    await seededFixture(
       {
         ...files,
         'test/assurance.test.ts': assuranceFile,
@@ -540,8 +524,6 @@ for (const { condition, kind, extra } of [
         }),
       },
       async (f) => {
-        installed(f);
-        await seed(f);
         await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assuranceFile}\n`);
         const result = expectSuccess(run(f, ['run', 'check:affected']));
         expect(result.stdout.split('\n')).toContain(

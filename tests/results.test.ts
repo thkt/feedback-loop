@@ -5,12 +5,11 @@ import {
   affectedArgs,
   config,
   files,
-  fixture,
   header,
-  installed,
+  installedFixture,
   recordFile,
   run,
-  seed,
+  seededFixture,
 } from './support/feedback-loop-batch.ts';
 import { assertObject } from '../src/values.ts';
 import { failedLine, passedLine } from './support/runner-affected.ts';
@@ -85,9 +84,7 @@ for (const { mode, report, diagnostic } of [
   { mode: 'failure', report: '失敗を記録したJUnit', diagnostic: 'JUnitに失敗が記録されています' },
 ]) {
   test(`Bunが終了0でも、${report}を成功として記録しない`, async () => {
-    await fixture({ ...files, 'scripts/report-fault.cjs': reportFault }, async (f) => {
-      installed(f);
-      await seed(f);
+    await seededFixture({ ...files, 'scripts/report-fault.cjs': reportFault }, async (f) => {
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
       // check:affectedと同じ入口を、レポートを書き換えるpreloadを付けて起動する。
@@ -117,9 +114,7 @@ for (const { mode, report, diagnostic } of [
 }
 
 test('読み込まれた0件ファイルは他ファイルの成功で埋め合わせない', async () => {
-  await fixture(files, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture(files, async (f) => {
     await writeFile(join(f.repo, 'test/b.test.ts'), "console.log('EMPTY_FILE_LOADED');\n");
     const result = run(f, ['run', 'check:affected']);
     expect(result.output).toContain('EMPTY_FILE_LOADED');
@@ -142,7 +137,7 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
 });
 
 test('一部が完了してから失敗したら、落ちたqualityは前の記録に読んだモジュールを足して残し、通ったqualityの記録も残す', async () => {
-  await fixture(
+  await seededFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({ ...config, bunWorkers: 1 }),
@@ -150,8 +145,6 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
       'test/c.test.ts': header + "test('c', () => expect(1).toBe(1));\n",
     },
     async (f) => {
-      installed(f);
-      await seed(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
       const failed = expectFailure(run(f, ['run', 'check:affected'], { BATCH_FAIL: '1' }));
@@ -188,9 +181,7 @@ describe('outer', () => {
 `;
 
 test('describeの入れ子とトップレベルのテストが混在しても、成功を終了0にして記録する', async () => {
-  await fixture({ ...files, 'test/b.test.ts': grouped }, async (f) => {
-    installed(f);
-    await seed(f);
+  await seededFixture({ ...files, 'test/b.test.ts': grouped }, async (f) => {
     await writeFile(join(f.repo, 'test/b.test.ts'), `${grouped}// changed\n`);
     const related = expectSuccess(run(f, ['run', 'check:affected']));
     expect(related.output).toContain(passedLine('outer > inner > b'));
@@ -203,14 +194,13 @@ test('describeの入れ子とトップレベルのテストが混在しても、
 });
 
 test('describeの中のskipとtodoも、allowSkippedがfalseなら拒否する', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...files,
       '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped: false }),
       'test/b.test.ts': grouped,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('許可されていないskipがあります');

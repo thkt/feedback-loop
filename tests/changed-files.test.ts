@@ -8,6 +8,7 @@ import {
   files,
   fixture,
   installed,
+  installedFixture,
   run,
   type Fixture,
 } from './support/feedback-loop-batch.ts';
@@ -207,8 +208,7 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
 }, 60000);
 
 test('変更したファイルが21件以上なら、実行の表示には先頭の20件と残りの件数を並べる', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     const names = Array.from(
       { length: 25 },
       (_, index) => `many/${String(index).padStart(2, '0')}.ts`,
@@ -222,8 +222,7 @@ test('変更したファイルが21件以上なら、実行の表示には先頭
 }, 60000);
 
 test('パスの長さの合計が1回に渡せる上限を超えれば、分けて実行し、すべてのファイルを順に1回ずつ渡す', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     // パスの長さの合計が、1回に渡す上限の10万バイトを超える数。
     const names = Array.from(
       { length: 3000 },
@@ -245,8 +244,7 @@ test('パスの長さの合計が1回に渡せる上限を超えれば、分け�
 }, 60000);
 
 test('対象のファイルが0件なら、コマンドを実行せず終了0にする', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     // 変更がない。
     const clean = expectSuccess(changed(f, []));
     expect(recorded(clean.output), clean.output).toBeUndefined();
@@ -348,8 +346,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
 }, 60000);
 
 test('.feedback-loop.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     const path = join(f.repo, '.feedback-loop.json');
     const config: unknown = JSON.parse(await readFile(path, 'utf8'));
     assert(typeof config === 'object' && config !== null);
@@ -427,8 +424,7 @@ for (const { value, diagnostic } of [
   },
 ]) {
   test(`FEEDBACK_LOOP_BASEが「${value}」なら、changedはコマンドを実行せず、診断を表示して非ゼロ終了する`, async () => {
-    await fixture(changedFiles, async (f) => {
-      installed(f);
+    await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       const result = expectFailure(changed(f, [], { FEEDBACK_LOOP_BASE: value }));
       expect(recorded(result.output), result.output).toBeUndefined();
@@ -438,8 +434,7 @@ for (const { value, diagnostic } of [
 }
 
 test('FEEDBACK_LOOP_BASEを付けて起動したscriptの中のcheck:affectedとchangedは、同じ参照を比較元にする', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
@@ -453,8 +448,7 @@ test('FEEDBACK_LOOP_BASEを付けて起動したscriptの中のcheck:affectedと
 }, 60000);
 
 test('--baseに指定した参照から変更がなければ、commitした変更があってもコマンドを実行しない', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
@@ -467,8 +461,7 @@ test('--baseに指定した参照から変更がなければ、commitした変�
 }, 60000);
 
 test('--baseに指定した参照をcommitとして読めなければ、コマンドを実行せず、参照を示して非ゼロ終了する', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectFailure(changed(f, ['--base', 'no-such-ref']));
     expect(recorded(result.output), result.output).toBeUndefined();
@@ -479,8 +472,7 @@ test('--baseに指定した参照をcommitとして読めなければ、コマ�
 }, 60000);
 
 test('--baseに指定した参照とHEADに分岐点がなければ、コマンドを実行せず、参照を示して非ゼロ終了する', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     // 履歴を共有しないbranch。浅いcloneでも同じ状態になる。
     git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
     commitFixture(f.repo, 'unrelated');
@@ -522,8 +514,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
   };
-  await fixture(both, async (f) => {
-    installed(f);
+  await installedFixture(both, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const format = expectSuccess(run(f, ['run', 'format:feedback']));
     expect(recorded(format.output), format.output).toEqual(['format', 'src/input.ts']);
@@ -549,8 +540,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
 }, 60000);
 
 test('コマンドが非ゼロ終了したら、その終了コードを表示して非ゼロ終了する', async () => {
-  await fixture(changedFiles, async (f) => {
-    installed(f);
+  await installedFixture(changedFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectFailure(changed(f, [], { RECORD_EXIT: '3' }));
     expect(recorded(result.output), result.output).toEqual(['src/input.ts']);
@@ -611,8 +601,7 @@ for (const { args, diagnostic } of [
   },
 ]) {
   test(`changedの引数が「${args.slice(1).join(' ')}」なら、診断を表示して止まる`, async () => {
-    await fixture(changedFiles, async (f) => {
-      installed(f);
+    await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       const result = expectFailure(run(f, ['scripts/feedback-loop/runtime.mjs', ...args]));
       expect(result.output).toContain(diagnostic);
