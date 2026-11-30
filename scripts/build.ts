@@ -170,12 +170,7 @@ async function sync(root: string, check: boolean) {
   return { stale, extra };
 }
 
-/**
- * rootへapplyで配置した導入版のうち、生成物から作る内容と食い違うパスを返す。
- * checkでなければ、食い違うファイルを生成物から書く。生成物に無い導入版のファイルは残す。
- * このrepoのpackage managerとrunnerはBunである。
- */
-async function staleInstalled(root: string, check: boolean) {
+async function syncInstalled(root: string, check: boolean) {
   const files = await generate();
   const expected = installedFiles(
     (path) => {
@@ -218,7 +213,7 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   }
-  const installed = await staleInstalled(repoRoot, check);
+  const installed = await syncInstalled(repoRoot, check);
   for (const path of installed) {
     console.error(`${check ? '生成物と食い違う導入版' : '生成'}: ${path}`);
   }
