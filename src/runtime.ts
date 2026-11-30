@@ -21,7 +21,6 @@ import { runVitestTests } from './vitest.ts';
 import { commandRunner, ReportedFailure, reportedExitCode, runMonitor } from './command.ts';
 import type { Run } from './command.ts';
 import { changesOutsideImprovement } from './mutation.ts';
-import { isFullRunInput } from './selection.ts';
 import { openVerified } from './verified.ts';
 import type { VerifiedChanges } from './verified.ts';
 import { mutation, mutationByKey } from './mutator.ts';
@@ -310,10 +309,7 @@ async function affected(
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
     if (outcome.full) {
-      saveVerified(
-        verified,
-        changed.filter((path) => !isFullRunInput(path, compared.value, config)),
-      );
+      saveVerified(verified, changed);
     }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
