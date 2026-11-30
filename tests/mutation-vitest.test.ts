@@ -18,6 +18,7 @@ import {
 } from './support/mutator.ts';
 import { baseEnv, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const rulesSource = `export function label(value: unknown): string {
   if (typeof value !== 'string') {
@@ -98,8 +99,7 @@ test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設�
     await linkModules(f.repo);
     installed(f);
 
-    const result = mutation(f, ['src/rules.ts']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(mutation(f, ['src/rules.ts']));
     expect(prepareCount(f)).toBe(1);
     expect(listed(result.report, 'errors')).toEqual([]);
     expect(withoutKeys(listed(result.report, 'survived'))).toContainEqual(narrowingItem);
@@ -108,8 +108,7 @@ test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設�
     expect(result.stderr).not.toContain('must-not-run');
     const sumKey = keyOf(uncovered, sumItem.original, sumItem.replacement);
 
-    const notCaught = mutation(f, ['src/rules.ts', '--key', sumKey]);
-    expect(notCaught.code, notCaught.output).not.toBe(0);
+    const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey]));
     assert(isRecord(notCaught.report));
     expect([notCaught.report.key, notCaught.report.verdict]).toEqual([sumKey, 'uncovered']);
 
@@ -117,8 +116,7 @@ test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設�
       join(f.repo, 'test/sum.test.ts'),
       `${vitestHeader}import { sum } from '../src/rules.ts';\ntest('sum', () => expect(sum(2, 1)).toBe(3));\n`,
     );
-    const caught = mutation(f, ['src/rules.ts', '--key', sumKey]);
-    expect(caught.code, caught.output).toBe(0);
+    const caught = expectSuccess(mutation(f, ['src/rules.ts', '--key', sumKey]));
     expect(caught.report).toEqual({ key: sumKey, ...sumItem, verdict: 'killed' });
     expect(git(f.repo, 'status', '--porcelain')).toBe('?? test/sum.test.ts');
   });
@@ -147,14 +145,12 @@ test('Vitestの導入先で、--with-assuranceを渡すと、assuranceのテス�
     await linkModules(f.repo);
     installed(f);
 
-    const qualityOnly = mutation(f, ['src/rules.ts']);
-    expect(qualityOnly.code, qualityOnly.output).toBe(0);
+    const qualityOnly = expectSuccess(mutation(f, ['src/rules.ts']));
     const uncovered = listed(qualityOnly.report, 'uncovered');
     expect(withoutKeys(uncovered)).toContainEqual(sumItem);
     const sumKey = keyOf(uncovered, sumItem.original, sumItem.replacement);
 
-    const withAssurance = mutation(f, ['src/rules.ts', '--with-assurance']);
-    expect(withAssurance.code, withAssurance.output).toBe(0);
+    const withAssurance = expectSuccess(mutation(f, ['src/rules.ts', '--with-assurance']));
     expect(withAssurance.stderr).not.toContain('must-not-run');
     const listedKeys = (['survived', 'uncovered', 'timedOut', 'errors'] as const).flatMap((name) =>
       listed(withAssurance.report, name).map(({ key }) => key),
@@ -162,8 +158,9 @@ test('Vitestの導入先で、--with-assuranceを渡すと、assuranceのテス�
     expect(listedKeys).not.toContain(sumKey);
     expect(withoutKeys(listed(withAssurance.report, 'survived'))).toContainEqual(narrowingItem);
 
-    const caught = mutation(f, ['src/rules.ts', '--key', sumKey, '--with-assurance']);
-    expect(caught.code, caught.output).toBe(0);
+    const caught = expectSuccess(
+      mutation(f, ['src/rules.ts', '--key', sumKey, '--with-assurance']),
+    );
     expect(caught.report).toEqual({ key: sumKey, ...sumItem, verdict: 'killed' });
   });
 }, 300000);
@@ -180,16 +177,14 @@ test('Vitestの導入先で、tsconfig.jsonがあれば型検査に通らない�
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(mutation(f, ['src/rules.ts']));
       expect(withoutKeys(listed(result.report, 'survived'))).not.toContainEqual(narrowingItem);
       expect(withoutKeys(listed(result.report, 'uncovered'))).toContainEqual(sumItem);
       expect(listed(result.report, 'errors')).toEqual([]);
 
       await unlink(join(f.repo, 'tsconfig.json'));
       await rm(join(f.repo, '.mutator'), { recursive: true, force: true });
-      const untyped = mutation(f, ['src/rules.ts']);
-      expect(untyped.code, untyped.output).toBe(0);
+      const untyped = expectSuccess(mutation(f, ['src/rules.ts']));
       const narrowingKey = keyOf(
         listed(untyped.report, 'survived'),
         narrowingItem.original,
@@ -198,8 +193,7 @@ test('Vitestの導入先で、tsconfig.jsonがあれば型検査に通らない�
 
       git(f.repo, 'checkout', 'tsconfig.json');
       await rm(join(f.repo, '.mutator'), { recursive: true, force: true });
-      const typeError = mutation(f, ['src/rules.ts', '--key', narrowingKey]);
-      expect(typeError.code, typeError.output).not.toBe(0);
+      const typeError = expectFailure(mutation(f, ['src/rules.ts', '--key', narrowingKey]));
       expect(typeError.report).toEqual({
         key: narrowingKey,
         ...narrowingItem,
@@ -251,8 +245,7 @@ export default defineConfig(async (env) => ({
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts'], outerMutatorVariables);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(mutation(f, ['src/rules.ts'], outerMutatorVariables));
       const survived = listed(result.report, 'survived');
       expect(withoutKeys(survived)).toContainEqual(narrowingItem);
       expect(keyOf(survived, narrowingItem.original, narrowingItem.replacement)).toBe(
@@ -308,8 +301,7 @@ test('Vitestの導入先のtestArgsの--configか-cにパスが無ければ、pr
         join(f.repo, '.feedback-loop.json'),
         JSON.stringify({ ...repoConfig, testArgs }),
       );
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(
         `testArgs の ${flag} に、Vitest の設定ファイルのパスがありません`,
@@ -343,8 +335,7 @@ export default defineConfig({ test: { projects: [{ test: { name: 'unit', include
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(
         'test.projects を持つ Vitest の設定では、mutation を使えません',
@@ -364,8 +355,7 @@ export default defineConfig({ test: { exclude: ['other/**'], includeSource: ['sr
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(
         'test.includeSource を持つ Vitest の設定では、mutation を使えません',
@@ -383,8 +373,7 @@ test('Vitestの導入先で壊す前のテストが落ちると、落ちたテ�
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('broken-baseline');
       expect(prepareCount(f)).toBe(1);
@@ -407,8 +396,7 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
     async (f) => {
       await linkModules(f.repo);
       installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('候補0件');
       expect(prepareCount(f)).toBe(0);
@@ -427,8 +415,7 @@ test('Vitestの導入先のpackage.jsonがGitのルートより下にあり、mu
     await linkModules(root.repo);
     const f = { ...root, repo: join(root.repo, 'workspace') };
     installed(f);
-    const result = mutation(f, ['src/rules.ts']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(mutation(f, ['src/rules.ts']));
     expect(withoutKeys(listed(result.report, 'survived'))).toContainEqual(narrowingItem);
     expect(prepareCount(f)).toBe(1);
   });

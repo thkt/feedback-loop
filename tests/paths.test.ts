@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 const dynamicFiles = {
   ...files,
@@ -21,13 +22,11 @@ test('repo内のシンボリックリンク経由の動的importから関連選�
     );
     installed(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const first = run(f, ['run', 'check:affected']);
-    expect(first.code, first.output).toBe(0);
+    const first = expectSuccess(run(f, ['run', 'check:affected']));
     expect(first.output).toContain('UNRELATED_RAN');
 
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-    const partial = run(f, ['run', 'check:affected']);
-    expect(partial.code, partial.output).toBe(0);
+    const partial = expectSuccess(run(f, ['run', 'check:affected']));
     expect(partial.output).toContain('DYNAMIC_RAN');
     expect(partial.output).toContain('quality選択: 1件');
     expect(partial.output).not.toContain('UNRELATED_RAN');
@@ -47,19 +46,16 @@ test('external', () => { console.log('EXTERNAL_RAN'); expect(value).toBeGreaterT
       await writeFile(external, 'export const value = 1;\n');
       installed(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const first = run(f, ['run', 'check:affected']);
-      expect(first.code, first.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected']));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-      const partial = run(f, ['run', 'check:affected']);
-      expect(partial.code, partial.output).toBe(0);
+      const partial = expectSuccess(run(f, ['run', 'check:affected']));
       expect(partial.output).toContain('DYNAMIC_RAN');
       expect(partial.output).toContain('quality選択: 1件');
       expect(partial.output).not.toContain('EXTERNAL_RAN');
       expect(partial.output).not.toContain('quality全件の理由:');
 
       await writeFile(external, 'export const value = 2;\n');
-      const stale = run(f, ['run', 'check:affected']);
-      expect(stale.code, stale.output).toBe(0);
+      const stale = expectSuccess(run(f, ['run', 'check:affected']));
       expect(stale.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
       expect(stale.output).not.toContain('quality全件の理由:');
       expect(stale.output).toContain('EXTERNAL_RAN');

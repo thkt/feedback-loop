@@ -6,6 +6,7 @@ import { setup, snapshot } from './support/feedback-loop-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { mutatorVersion, pluginManifest } from './support/feedback-loop-skill.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const runtimePath = 'scripts/feedback-loop/runtime.mjs';
 const recorderPath = 'scripts/feedback-loop/record-modules.ts';
@@ -55,8 +56,7 @@ async function contents(f: Fixture) {
 }
 
 async function installedFromOlderVersion(f: Fixture) {
-  const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-  expect(applied.code, applied.output).toBe(0);
+  expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
   const current = await contents(f);
   for (const path of [runtimePath, recorderPath]) {
     const older = `${current[path] ?? ''}// older version\n`;
@@ -68,8 +68,7 @@ async function installedFromOlderVersion(f: Fixture) {
 
 test('applyは関連実行をcheck:affectedの名前で接続し、test:affectedを接続しない', async () => {
   await fixture(files, async (f) => {
-    const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     expect(JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'))).toHaveProperty(
       'scripts',
       {
@@ -88,19 +87,18 @@ test('apply --updateはコミット済みの古い生成物を最新へ置き換
     const current = await installedFromOlderVersion(f);
     const before = await contents(f);
 
-    const conflict = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-    expect(conflict.code, conflict.output).not.toBe(0);
+    const conflict = expectFailure(
+      run(f, ['apply', '--feedback-command', 'bun run check:affected']),
+    );
     expect(conflict.output).toContain(
       `配置済みファイルと衝突しています: ${runtimePath}, ${recorderPath}`,
     );
     expect(await contents(f)).toEqual(before);
 
-    const updated = run(f, ['apply', '--update']);
-    expect(updated.code, updated.output).toBe(0);
+    expectSuccess(run(f, ['apply', '--update']));
     expect(await contents(f)).toEqual(current);
 
-    const repeated = run(f, ['apply', '--update']);
-    expect(repeated.code, repeated.output).toBe(0);
+    const repeated = expectSuccess(run(f, ['apply', '--update']));
     // バージョンも内容も同じなら、そのバージョンを添えて表示する。
     expect(repeated.output).toContain(`生成物は最新です（${pluginVersion}）。変更しません`);
     expect(await contents(f)).toEqual(current);
@@ -109,8 +107,7 @@ test('apply --updateはコミット済みの古い生成物を最新へ置き換
 
 test('applyが配置する実行部と記録器の先頭に、plugin.jsonのversionと同じバージョンがある', async () => {
   await fixture(files, async (f) => {
-    const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     const current = await contents(f);
     for (const path of [runtimePath, recorderPath]) {
       expect((current[path] ?? '').split('\n')[1], path).toBe(`// バージョン: ${pluginVersion}`);
@@ -143,8 +140,7 @@ for (const { name, runner, eol } of [
       commitFixture(f.repo, 'installed from a newer version');
       const before = await contents(f);
 
-      const updated = run(f, ['apply', '--update']);
-      expect(updated.code, updated.output).not.toBe(0);
+      const updated = expectFailure(run(f, ['apply', '--update']));
       const installed = versionLinePattern.exec(newer.replaceAll('\r', ''))?.slice(1).join('.');
       expect(installed).not.toBe(pluginVersion);
       expect(updated.output).toContain(
@@ -171,8 +167,7 @@ for (const { name, rewrite } of [
 ]) {
   test(`apply --updateは、配置済みのバージョンが${name}、生成物を置き換える`, async () => {
     await fixture(files, async (f) => {
-      const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-      expect(applied.code, applied.output).toBe(0);
+      expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
       const current = await contents(f);
       for (const path of [runtimePath, recorderPath]) {
         const rewritten = rewrite(current[path] ?? '');
@@ -181,8 +176,7 @@ for (const { name, rewrite } of [
       }
       commitFixture(f.repo, 'installed from another version');
 
-      const updated = run(f, ['apply', '--update']);
-      expect(updated.code, updated.output).toBe(0);
+      const updated = expectSuccess(run(f, ['apply', '--update']));
       expect(updated.output).toContain('生成物を更新しました');
       expect(await contents(f)).toEqual(current);
     });
@@ -209,8 +203,7 @@ test('apply --updateは未コミットの変更がある生成物があれば、
     await writeFile(join(f.repo, runtimePath), '// edited by hand\n');
     const before = await contents(f);
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(run(f, ['apply', '--update']));
     expect(result.output).toContain(runtimePath);
     expect(result.output).not.toContain(recorderPath);
     expect(await contents(f)).toEqual(before);
@@ -222,8 +215,7 @@ test('apply --updateは未追跡の生成物があれば全体を止め、存在
     const current = await installedFromOlderVersion(f);
     git(f.repo, 'rm', '--cached', recorderPath);
     const before = await contents(f);
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(run(f, ['apply', '--update']));
     expect(result.output).toContain(recorderPath);
     expect(await contents(f)).toEqual(before);
     await unlink(join(f.repo, recorderPath));
@@ -240,8 +232,7 @@ test('apply --updateはpackage scriptsを変更せず差分だけを表示する
       'check:affected': 'echo custom',
     });
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['apply', '--update']));
     expect(result.output).toContain('check:affected: echo custom →');
     expect(result.output).toContain('check:classification: (未定義) →');
     expect(result.output).toContain('check:feedback: (未定義)');
@@ -276,8 +267,7 @@ for (const { wrapping, affected } of [
       await installedFromOlderVersion(f);
       const legacyPackage = await withScripts(f, { ...legacyScripts, 'test:affected': affected });
 
-      const result = run(f, ['apply', '--update']);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, ['apply', '--update']));
       const lines = result.output.split('\n');
       expect(lines).toContain(
         `package.jsonは変更しません。差分: check:affected: (未定義) → ${affected}`,
@@ -306,8 +296,7 @@ test('apply --updateは、test:affectedを呼ぶscriptをすべて示し、名�
       'test:unit': 'bun run test:affected:unit && bun run e2e-test:affected',
     });
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['apply', '--update']));
     expect(result.output.split('\n')).toContain(
       '改名前のscriptは変更しません。差分: check:quick: bun run test:affected && echo done → bun run check:affected && echo done',
     );
@@ -326,8 +315,7 @@ test('apply --updateは、生成するコマンドを含まないcheck:affected�
       'test:affected': wrapped,
     });
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['apply', '--update']));
     expect(result.output.split('\n')).toContain(
       `package.jsonは変更しません。差分: check:affected: echo todo → ${wrapped}`,
     );
@@ -345,8 +333,9 @@ test('applyは、包んだ改名前のtest:affectedの値をcheck:affectedへ接
       }),
     },
     async (f) => {
-      const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-      expect(applied.code, applied.output).toBe(0);
+      const applied = expectSuccess(
+        run(f, ['apply', '--feedback-command', 'bun run check:affected']),
+      );
       expect(JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'))).toMatchObject({
         scripts: { 'check:affected': wrapped, 'test:affected': wrapped },
       });
@@ -370,8 +359,7 @@ test('apply --updateは、test:affectedを呼ぶだけのcheck:affectedを書き
       'test:affected': affected,
     });
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['apply', '--update']));
     const lines = result.output.split('\n');
     expect(lines).toContain(
       `package.jsonは変更しません。差分: check:affected: bun run test:affected → ${affected}`,
@@ -408,8 +396,7 @@ test('apply --updateは生成するコマンドを含まないtest:affectedを�
       'test:affected': 'vitest related',
     });
 
-    const result = run(f, ['apply', '--update']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['apply', '--update']));
     expect(result.output).not.toContain('test:affected');
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(ownPackage);
   });
@@ -417,16 +404,14 @@ test('apply --updateは生成するコマンドを含まないtest:affectedを�
 
 test('runnerをBunからVitestへ変えて更新しても配置済みの記録器を残す', async () => {
   await fixture(files, async (f) => {
-    const applied = run(f, ['apply', '--feedback-command', 'bun run check:affected']);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     const recorder = await readFile(join(f.repo, recorderPath), 'utf8');
     commitFixture(f.repo, 'Bun runner installed');
     await writeFile(
       join(f.repo, '.feedback-loop.json'),
       JSON.stringify({ ...feedbackConfig, runner: 'vitest' }),
     );
-    const updated = run(f, ['apply', '--update']);
-    expect(updated.code, updated.output).toBe(0);
+    expectSuccess(run(f, ['apply', '--update']));
     expect(await readFile(join(f.repo, recorderPath), 'utf8')).toBe(recorder);
   });
 });

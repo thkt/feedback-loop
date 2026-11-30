@@ -7,6 +7,7 @@ import { expect, test } from 'bun:test';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, fixture, installed, run } from './support/feedback-loop-batch.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 // DROP_Bを設定すると、Vitestの設定がtest/b.test.tsを除外する。収集のコマンドはbを一覧に含めたままである。
 const vitestFiles = {
@@ -29,12 +30,10 @@ test('全qualityの実行で、Vitestが実行しなかったqualityがあれば
       await symlink(vitestModules, join(f.repo, 'node_modules'));
       installed(f);
       await writeFile(join(f.repo, 'scripts/changed.ts'), 'export const value = 2;\n');
-      const control = run(f, ['run', 'check:affected'], {}, 60000);
-      expect(control.code, control.output).toBe(0);
+      const control = expectSuccess(run(f, ['run', 'check:affected'], {}, 60000));
       expect(control.output).toContain('quality選択: 3');
 
-      const missing = run(f, ['run', 'check:affected'], { DROP_B: '1' }, 60000);
-      expect(missing.code, missing.output).not.toBe(0);
+      const missing = expectFailure(run(f, ['run', 'check:affected'], { DROP_B: '1' }, 60000));
       expect(missing.output).toContain('Vitestの選択したテストの結果が欠落しています');
       expect(missing.output).not.toContain('選択したqualityが成功しました');
     },
@@ -52,12 +51,10 @@ test('明示依存で選んだqualityをVitestが実行しなければ成功に�
       await symlink(vitestModules, join(f.repo, 'node_modules'));
       installed(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const control = run(f, ['run', 'check:affected'], {}, 60000);
-      expect(control.code, control.output).toBe(0);
+      const control = expectSuccess(run(f, ['run', 'check:affected'], {}, 60000));
       expect(control.output).toContain('quality選択: 2');
 
-      const missing = run(f, ['run', 'check:affected'], { DROP_B: '1' }, 60000);
-      expect(missing.code, missing.output).not.toBe(0);
+      const missing = expectFailure(run(f, ['run', 'check:affected'], { DROP_B: '1' }, 60000));
       expect(missing.output).toContain('Vitestの選択したテストの結果が欠落しています');
       expect(missing.output).not.toContain('選択したqualityが成功しました');
     },
@@ -119,8 +116,7 @@ for (const { kind, unexecuted } of [
       await symlink(vitestModules, join(f.repo, 'node_modules'));
       installed(f);
       await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
-      const none = run(f, ['run', 'check:affected']);
-      expect(none.code, none.output).not.toBe(0);
+      const none = expectFailure(run(f, ['run', 'check:affected']));
       expect(none.output).toContain('未実行: Vitestで成功したテストがありません');
     });
   });

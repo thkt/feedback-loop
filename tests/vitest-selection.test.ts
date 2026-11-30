@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { mutatorVersion, skillSetup } from './support/feedback-loop-skill.ts';
 import { baseEnv, commitFixture, fixture } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 // 偽のVitestでは依存グラフの到達先を確かめられないため、固定バージョンのVitestを実行する。
 const setup = await skillSetup();
@@ -81,8 +82,7 @@ async function runAffected(f: Fixture, env = baseEnv(f), args: string[] = []) {
 }
 
 async function affected(f: Fixture) {
-  const result = await runAffected(f);
-  expect(result.code, result.output).toBe(0);
+  const result = expectSuccess(await runAffected(f));
   return result;
 }
 
@@ -103,20 +103,17 @@ test('Vitestは--baseで指定した比較元からの変更で、届くquality�
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'sharedを変える');
     // 比較元のmainは今のコミットを指すため、指定がなければ変更がない。
-    const unchanged = await runAffected(f);
-    expect(unchanged.code, unchanged.output).not.toBe(0);
+    const unchanged = expectFailure(await runAffected(f));
     expect(unchanged.output).toContain('変更なし: テストを実行しません');
 
-    const result = await runAffected(f, baseEnv(f), ['--', '--base', 'HEAD~1']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(await runAffected(f, baseEnv(f), ['--', '--base', 'HEAD~1']));
     expect(result.output).toContain('比較元: HEAD~1（実行時の指定）');
     // npmは、--の後の引数だけをscriptへ渡す。記号を含む参照は、シェルへ貼れるよう引用する。
     expect(result.output).toContain("再実行: npm run check:affected -- --base 'HEAD~1'");
     expect(result.ran, result.output).toEqual(['explicit', 'imported']);
 
     // npmは、--を付けない--baseを自分の設定として読み、参照だけを渡す。
-    const consumed = await runAffected(f, baseEnv(f), ['--base', 'HEAD~1']);
-    expect(consumed.code, consumed.output).not.toBe(0);
+    const consumed = expectFailure(await runAffected(f, baseEnv(f), ['--base', 'HEAD~1']));
     expect(consumed.output).toContain(
       'npmが--baseを自分の設定として読み、参照だけを渡しました（HEAD~1）。',
     );
@@ -124,8 +121,9 @@ test('Vitestは--baseで指定した比較元からの変更で、届くquality�
 
     // 設定や外側のscriptから引き継いだnpm_config_baseだけでは止めない。引数のない実行は変更前と同じである。
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n');
-    const inherited = await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' });
-    expect(inherited.code, inherited.output).toBe(0);
+    const inherited = expectSuccess(
+      await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' }),
+    );
     expect(inherited.ran, inherited.output).toEqual(['explicit', 'imported']);
   });
 }, 120000);

@@ -11,6 +11,7 @@ import {
 } from './support/feedback-loop-batch.ts';
 import { fixture } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const config = {
   runner: cliConfig.runner,
@@ -27,23 +28,20 @@ for (const collect of [undefined, cliConfig.collect]) {
         '.feedback-loop.json': JSON.stringify({ ...config, collect }),
       },
       async (f) => {
-        const applied = applyFeedback(f, 'bun run check:affected', run);
-        expect(applied.code, applied.output).toBe(0);
+        expectSuccess(applyFeedback(f, 'bun run check:affected', run));
         const blocked = join(f.repo, 'dist');
         await mkdir(blocked);
         await chmod(blocked, 0o000);
         try {
           expect(() => readdirSync(blocked)).toThrow('EACCES');
-          const classified = run(f, ['run', 'check:classification', '--json']);
-          expect(classified.code, classified.output).toBe(0);
+          const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
           expect(JSON.parse(classified.stdout)).toEqual({
             all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
             quality: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
             assurance: [],
           });
           await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-          const affected = run(f, ['run', 'check:affected']);
-          expect(affected.code, affected.output).toBe(0);
+          const affected = expectSuccess(run(f, ['run', 'check:affected']));
           expect(affected.output).toContain('QUALITY_A');
           expect(affected.output).toContain('quality選択: 3件');
         } finally {
@@ -73,10 +71,8 @@ for (const { collect, expected } of [
         'test/.hidden/a.test.ts': files['test/a.test.ts'],
       },
       async (f) => {
-        const applied = applyFeedback(f, 'bun run check:affected', run);
-        expect(applied.code, applied.output).toBe(0);
-        const classified = run(f, ['run', 'check:classification', '--json']);
-        expect(classified.code, classified.output).toBe(0);
+        expectSuccess(applyFeedback(f, 'bun run check:affected', run));
+        const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(JSON.parse(classified.stdout)).toEqual({
           all: expected,
           quality: expected,
@@ -103,8 +99,7 @@ test('collect省略では、名前が.で始まるテストファイルを一覧
         'test/assurance.test.ts',
         'test/b.test.ts',
       ];
-      const classified = run(f, ['run', 'check:classification', '--json']);
-      expect(classified.code, classified.output).toBe(0);
+      const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
       expect(JSON.parse(classified.stdout)).toEqual({
         all: expected,
         quality: expected,
@@ -117,14 +112,12 @@ test('collect省略では、名前が.で始まるテストファイルを一覧
 for (const command of ['check:classification', 'check:affected']) {
   test(`collect省略では存在しない探索場所を診断して${command}を止める`, async () => {
     await fixture(files, async (f) => {
-      const applied = applyFeedback(f, 'bun run check:affected', run);
-      expect(applied.code, applied.output).toBe(0);
+      expectSuccess(applyFeedback(f, 'bun run check:affected', run));
       await writeFile(
         join(f.repo, '.feedback-loop.json'),
         JSON.stringify({ ...config, testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'] }),
       );
-      const result = run(f, ['run', command]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(
         'feedback-loop未完了: testGlobsの探索場所がありません: absent/',
       );
@@ -138,8 +131,7 @@ const outsideTests = { ...files, 'other/a.test.ts': '', 'other/c.test.ts': '' };
 
 // 導入の変更をcommitしない。関連実行は、導入の変更を理由に全qualityを実行する。
 function applyUncommitted(f: Fixture) {
-  const applied = applyFeedback(f, 'bun run check:affected', run);
-  expect(applied.code, applied.output).toBe(0);
+  expectSuccess(applyFeedback(f, 'bun run check:affected', run));
 }
 
 /** 収集用コマンドがcollectedを出すようにして、package scriptを通さずに実行部を起動する。 */
@@ -192,8 +184,7 @@ for (const { name, collected, operation, diagnostic } of [
   test(`${name}と、${operation}は片方にしかないパスだけを向きごとに示して止める`, async () => {
     await fixture(outsideTests, async (f) => {
       applyUncommitted(f);
-      const result = await runWithCollected(f, collected, operation);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(await runWithCollected(f, collected, operation));
       expect(result.stderr).toEndWith(
         `feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません\n${diagnostic}\n`,
       );
@@ -258,8 +249,7 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
     },
     async (f) => {
       applyUncommitted(f);
-      const classified = run(f, ['run', 'check:classification', '--json']);
-      expect(classified.code, classified.output).toBe(0);
+      const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
       expect(JSON.parse(classified.stdout)).toEqual({
         all: collected,
         quality: collected.filter((path) => path !== 'test/assurance.test.ts'),
@@ -271,8 +261,7 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
 
 test('collect指定では存在しない固定ディレクトリのglobを空集合として扱う', async () => {
   await fixture(files, async (f) => {
-    const applied = applyFeedback(f, 'bun run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'bun run check:affected', run));
     await writeFile(
       join(f.repo, '.feedback-loop.json'),
       JSON.stringify({
@@ -280,8 +269,7 @@ test('collect指定では存在しない固定ディレクトリのglobを空集
         testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'],
       }),
     );
-    const classified = run(f, ['run', 'check:classification', '--json']);
-    expect(classified.code, classified.output).toBe(0);
+    const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual({
       all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
       quality: ['test/a.test.ts', 'test/b.test.ts'],
@@ -292,8 +280,7 @@ test('collect指定では存在しない固定ディレクトリのglobを空集
 
 test('未知のキーは導入・分類検査・関連実行のどれでも、収集とテストの前に拒否する', async () => {
   await fixture(files, async (f) => {
-    const applied = applyFeedback(f, 'bun run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'bun run check:affected', run));
     await writeFile(
       join(f.repo, '.feedback-loop.json'),
       JSON.stringify({
@@ -307,18 +294,15 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
     const before = await snapshot(f.repo);
     const unknownKeys = '.feedback-loop.jsonの未知のキーです: version, fullCheck, globalChange';
 
-    const reapplied = applyFeedback(f, 'bun run check:affected', run);
-    expect(reapplied.code, reapplied.output).not.toBe(0);
+    const reapplied = expectFailure(applyFeedback(f, 'bun run check:affected', run));
     expect(reapplied.output).toContain(`setup-feedback-loop未完了: ${unknownKeys}`);
     expect(reapplied.output).not.toContain('COLLECT_RAN');
 
-    const classified = run(f, ['run', 'check:classification']);
-    expect(classified.code, classified.output).not.toBe(0);
+    const classified = expectFailure(run(f, ['run', 'check:classification']));
     expect(classified.output).toContain(`feedback-loop未完了: ${unknownKeys}`);
     expect(classified.output).not.toContain('COLLECT_RAN');
 
-    const affected = run(f, ['run', 'check:affected']);
-    expect(affected.code, affected.output).not.toBe(0);
+    const affected = expectFailure(run(f, ['run', 'check:affected']));
     expect(affected.output).toContain(`feedback-loop未完了: ${unknownKeys}`);
     expect(affected.output).not.toContain('COLLECT_RAN');
     expect(affected.output).not.toContain('QUALITY_A');
@@ -394,8 +378,7 @@ for (const { name, changed, diagnostic } of [
     await fixture(files, async (f) => {
       applyUncommitted(f);
       await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
-      const result = run(f, ['run', 'check:classification']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', 'check:classification']));
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
     });
   });

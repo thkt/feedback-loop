@@ -3,6 +3,7 @@ import { appendFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
@@ -13,8 +14,7 @@ const base = {
 /** 影響先のない一時ファイルで全qualityを実行して依存記録を作り、変更のない状態へ戻す。 */
 async function recordEveryQuality(f: Fixture, selected: string) {
   await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const result = run(f, ['run', 'check:affected']);
-  expect(result.code, result.output).toBe(0);
+  const result = expectSuccess(run(f, ['run', 'check:affected']));
   expect(result.output).toContain(selected);
   await rm(join(f.repo, 'seed.txt'));
 }
@@ -53,8 +53,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
       await recordEveryQuality(f, 'quality選択: 6');
 
       await writeFile(join(f.repo, 'data/value.json'), `${json}\n`);
-      const jsonChanged = run(f, ['run', 'check:affected']);
-      expect(jsonChanged.code, jsonChanged.output).toBe(0);
+      const jsonChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(jsonChanged.output).toContain('RAN_JSON_STATIC');
       expect(jsonChanged.output).toContain('RAN_JSON_DYNAMIC');
       expect(jsonChanged.output).toContain('RAN_JSON_EXTENSIONLESS');
@@ -65,8 +64,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
       expect(jsonChanged.output).not.toContain('quality全件の理由:');
 
       await writeFile(join(f.repo, 'data/settings.toml'), 'name = "feedback"\n\n');
-      const tomlChanged = run(f, ['run', 'check:affected']);
-      expect(tomlChanged.code, tomlChanged.output).toBe(0);
+      const tomlChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(tomlChanged.output).toContain('RAN_TOML');
       expect(tomlChanged.output).not.toContain('RAN_TEXT');
       expect(tomlChanged.output).toContain('quality選択: 5');
@@ -77,8 +75,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
         join(f.repo, 'src/text.ts'),
         "export const value = '日本語🌸';\n// changed\n",
       );
-      const textChanged = run(f, ['run', 'check:affected']);
-      expect(textChanged.code, textChanged.output).toBe(0);
+      const textChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(textChanged.output).toContain('RAN_TEXT');
       expect(textChanged.output).toContain('quality選択: 6');
       expect(textChanged.output).not.toContain('quality全件の理由:');
@@ -172,8 +169,7 @@ test('spawns', () => {
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/child-data.json'), '{"value":2}\n\n');
-      const result = run(f, ['run', 'check:affected']);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('RAN_SPAWN');
       expect(result.output).not.toContain('RAN_OTHER');
       expect(result.output).toContain('quality選択: 1');
@@ -232,16 +228,14 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
         join(f.repo, 'test/second.test.ts'),
         `${header}test('second', async () => { console.log('RAN_SECOND'); expect((await import('../src/shared.ts')).value).toBe(3); });\n// changed\n`,
       );
-      const testChanged = run(f, ['run', 'check:affected']);
-      expect(testChanged.code, testChanged.output).toBe(0);
+      const testChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(testChanged.output).toContain('RAN_SECOND');
       expect(testChanged.output).not.toContain('RAN_FIRST');
       expect(testChanged.output).not.toContain('RAN_THIRD');
       expect(testChanged.output).not.toContain('quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n// changed\n');
-      const moduleChanged = run(f, ['run', 'check:affected']);
-      expect(moduleChanged.code, moduleChanged.output).toBe(0);
+      const moduleChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(moduleChanged.output).toContain('RAN_FIRST');
       expect(moduleChanged.output).toContain('RAN_SECOND');
       expect(moduleChanged.output).not.toContain('RAN_THIRD');
@@ -269,8 +263,7 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assurance}// changed\n`);
-      const changed = run(f, ['run', 'check:affected']);
-      expect(changed.code, changed.output).toBe(0);
+      const changed = expectSuccess(run(f, ['run', 'check:affected']));
       expect(changed.output).toContain('RAN_USES');
       expect(changed.output).not.toContain('RAN_OTHER');
       expect(changed.output).toContain('quality選択: 1');
@@ -295,8 +288,7 @@ test('qualityが別のqualityのテストファイルをimportしていても、
     await recordEveryQuality(f, 'quality選択: 3');
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
-    const changed = run(f, ['run', 'check:affected']);
-    expect(changed.code, changed.output).toBe(0);
+    const changed = expectSuccess(run(f, ['run', 'check:affected']));
     expect(changed.output).toContain('RAN_USER');
     expect(changed.output).not.toContain('RAN_PLAIN');
     expect(changed.output).toContain('quality選択: 1');
@@ -311,8 +303,7 @@ for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
       installed(f);
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
-      const both = run(f, ['run', 'check:affected']);
-      expect(both.code, both.output).toBe(0);
+      const both = expectSuccess(run(f, ['run', 'check:affected']));
       expect(both.output).toContain('RAN_USER');
       expect(both.output).not.toContain('RAN_PLAIN');
       expect(both.output).toContain('quality選択: 2');
@@ -337,8 +328,7 @@ test('名前がテストの規則に合わないテストファイルも、依�
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n// changed\n');
-      const changed = run(f, ['run', 'check:affected']);
-      expect(changed.code, changed.output).toBe(0);
+      const changed = expectSuccess(run(f, ['run', 'check:affected']));
       expect(changed.output).toContain('RAN_LOGIN');
       expect(changed.output).not.toContain('RAN_OTHER');
       expect(changed.output).toContain('quality選択: 1');
@@ -357,8 +347,7 @@ test('利用者がBUN_OPTIONSで指定したpreloadを、依存を記録する�
     async (f) => {
       installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      const without = run(f, ['run', 'check:affected']);
-      expect(without.code, without.output).not.toBe(0);
+      expectFailure(run(f, ['run', 'check:affected']));
       const result = run(f, ['run', 'check:affected'], {
         BUN_OPTIONS: `--preload=${join(f.repo, 'preload.ts')}`,
       });
@@ -380,8 +369,7 @@ test('空白を含むパスのrepoでは、依存を記録できない理由を�
       const f = { ...initial, repo };
       installed(f);
       await writeFile(join(repo, 'seed.txt'), 'seed\n');
-      const result = run(f, ['run', 'check:affected']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('空白を含む記録器のパスは渡せません');
     },
   );

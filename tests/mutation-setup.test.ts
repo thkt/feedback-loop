@@ -19,6 +19,7 @@ import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { isRecord } from './support/json.ts';
 import { commitFixture, fixture } from './support/runner-affected.ts';
 import { vitestConfig } from './support/vitest.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 function npmRepo(config: Record<string, unknown>, dependencies: Record<string, unknown> = {}) {
   return {
@@ -111,8 +112,7 @@ test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接
     commitFixture(f.repo, 'applied');
     await unlink(join(f.repo, improveTestsPath));
     commitFixture(f.repo, 'procedure removed');
-    const updated = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-    expect(updated.code, updated.output).toBe(0);
+    expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });
@@ -179,13 +179,11 @@ for (const [runner, runnerConfig] of runnerConfigs) {
 
 test('改善の手順とpreloadを置いていない導入済みのrepoで、apply --updateが両方を生成した写しのまま置く', async () => {
   await fixture(cliFiles, async (f) => {
-    const applied = applyFeedback(f, 'bun run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'bun run check:affected', run));
     await unlink(join(f.repo, improveTestsPath));
     await unlink(join(f.repo, preloadPath));
     commitFixture(f.repo, 'installed before the procedure');
-    const updated = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-    expect(updated.code, updated.output).toBe(0);
+    const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
     expect(updated.output).toContain(`配置: ${improveTestsPath}`);
     expect(updated.output).toContain(`配置: ${preloadPath}`);
     expect(await placedProcedure(f)).toBe(generatedProcedure);
@@ -274,11 +272,9 @@ test('mutationを接続していない導入済みのrepoで、applyを同じ引
     const { log, env } = await fakeManager(f, 'npm');
     const apply = () =>
       applyFeedback(f, 'npm run check:affected', (target, args) => run(target, args, env));
-    const installed = apply();
-    expect(installed.code, installed.output).toBe(0);
+    expectSuccess(apply());
     await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(cliConfig));
-    const again = apply();
-    expect(again.code, again.output).toBe(0);
+    expectSuccess(apply());
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual([
       'install',
       '--save-dev',

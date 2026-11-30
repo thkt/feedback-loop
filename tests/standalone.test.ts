@@ -13,6 +13,7 @@ import { mutatorVersion, pluginManifest, skillSetup } from './support/feedback-l
 import { applyFeedback, files, fixture, run } from './support/feedback-loop-batch.ts';
 import { cleanRecorderEnv, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 const repoRoot = resolve(import.meta.dir, '..');
 
@@ -349,8 +350,7 @@ test('inspectは比較元の候補を既定ブランチから示し、決めら�
   const setup = await skillSetup();
   await fixture(files, async (f) => {
     const inspect = (): unknown => {
-      const result = run(f, [setup, 'inspect', '--repo', f.repo]);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
       return JSON.parse(result.stdout);
     };
     git(f.repo, 'checkout', '-b', 'work');
@@ -427,17 +427,14 @@ for (const { testGlobs, expected, candidateCount } of [
         'test/nested/f_spec.ts': passing,
       },
       async (f) => {
-        const applied = applyFeedback(f, 'bun run check:affected');
-        expect(applied.code, applied.output).toBe(0);
-        const classified = run(f, ['run', 'check:classification', '--json']);
-        expect(classified.code, classified.output).toBe(0);
+        expectSuccess(applyFeedback(f, 'bun run check:affected'));
+        const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(JSON.parse(classified.stdout)).toEqual({
           all: expected,
           quality: expected,
           assurance: [],
         });
-        const affected = run(f, ['run', 'check:affected']);
-        expect(affected.code, affected.output).toBe(0);
+        const affected = expectSuccess(run(f, ['run', 'check:affected']));
         expect(affected.output).toContain(candidateCount);
       },
     );
@@ -491,10 +488,8 @@ test('collectを省略すると、4つの名前と8つの拡張子のテスト�
       'test/helper.ts': 'export const helper = 1;\n',
     },
     async (f) => {
-      const applied = applyFeedback(f, 'bun run check:affected');
-      expect(applied.code, applied.output).toBe(0);
-      const classified = run(f, ['run', 'check:classification', '--json']);
-      expect(classified.code, classified.output).toBe(0);
+      expectSuccess(applyFeedback(f, 'bun run check:affected'));
+      const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
       expect(JSON.parse(classified.stdout)).toEqual({ all: paths, quality: paths, assurance: [] });
       const compared = run(f, [
         setup,
@@ -570,8 +565,7 @@ test('compare-testsはテストが失敗しても、実行したファイルと�
   const failing =
     "import { test } from 'bun:test'; test('failed', () => { throw new Error('EXPECTED_FAILURE'); });\n";
   await fixture({ ...builtinFiles, 'test/a.test.ts': failing }, async (f) => {
-    const result = compareTests(f, setup, ['./test']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(compareTests(f, setup, ['./test']));
     expect(JSON.parse(result.stdout)).toEqual({ missing: [], extra: [] });
     expect(result.stderr).toContain('EXPECTED_FAILURE');
   });

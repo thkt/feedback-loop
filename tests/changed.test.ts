@@ -12,6 +12,7 @@ import {
 } from './support/feedback-loop-batch.ts';
 
 import { commitFixture, git, passedLine } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const environment = { CLAUDECODE: '1' };
 
@@ -37,8 +38,7 @@ async function seeded(f: Fixture, env: NodeJS.ProcessEnv) {
   installed(f);
   // 影響先のない一時ファイルで全件の記録を作り、以降の変更を調べる入力だけにします。
   await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const first = run(f, ['run', 'check:affected'], env);
-  expect(first.code, first.output).toBe(0);
+  const first = expectSuccess(run(f, ['run', 'check:affected'], env));
   expect(first.output).toContain('quality全件の理由: 未追跡: seed.txt');
   await rm(join(f.repo, 'seed.txt'));
 }
@@ -52,8 +52,7 @@ test('CLAUDECODE=1でも、importでつながるqualityだけを実行する', a
   await fixture(selection, async (f) => {
     await seeded(f, environment);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const result = run(f, ['run', 'check:affected'], environment);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['run', 'check:affected'], environment));
     expect(result.output).toContain('IMPORT_RAN');
     expect(result.output).not.toContain('FILE_RAN');
     expect(result.output).toContain('quality選択: 1');
@@ -69,8 +68,7 @@ for (const [name, env] of [
     await fixture(selection, async (f) => {
       await seeded(f, env);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":2}\n');
-      const result = run(f, ['run', 'check:affected'], env);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, ['run', 'check:affected'], env));
       expect(result.output).toContain('FILE_RAN');
       expect(result.output).not.toContain('IMPORT_RAN');
       expect(result.output).toContain('quality選択: 1');
@@ -87,8 +85,7 @@ test('記録のないqualityと変更されたquality自身を選び、無関係
       join(f.repo, 'test/c.test.ts'),
       `${header}test('c', () => expect(1).toBe(1));\n`,
     );
-    const result = run(f, ['run', 'check:affected']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.output).toContain(passedLine('b'));
     expect(result.output).toContain(passedLine('c'));
     expect(result.output).not.toContain(passedLine('a'));
@@ -129,11 +126,9 @@ for (const { name, base, refs } of [
           git(f.repo, ...args);
         }
         // 記録がないため、最初の全件実行で記録を作ります。
-        const refreshed = run(f, ['run', 'check:affected']);
-        expect(refreshed.code, refreshed.output).toBe(0);
+        const refreshed = expectSuccess(run(f, ['run', 'check:affected']));
         expect(refreshed.output).toContain('quality選択: 3');
-        const result = run(f, ['run', 'check:affected']);
-        expect(result.code, result.output).toBe(0);
+        const result = expectSuccess(run(f, ['run', 'check:affected']));
         expect(result.output).toContain('IMPORT_RAN');
         expect(result.output).not.toContain('FILE_RAN');
         expect(result.output).toContain('quality選択: 1');
@@ -156,8 +151,7 @@ test('比較元が作業の変更を取り込むと、変更なしとして止�
     commitFixture(f.repo, 'input changed');
     git(f.repo, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD~1');
     git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
-    const before = run(f, ['run', 'check:affected']);
-    expect(before.code, before.output).toBe(0);
+    const before = expectSuccess(run(f, ['run', 'check:affected']));
     expect(before.output).toContain('IMPORT_RAN');
 
     git(f.repo, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD');
@@ -216,8 +210,7 @@ for (const { name, base, steps, diagnostic } of [
           git(f.repo, ...args);
         }
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-        const result = run(f, ['run', 'check:affected']);
-        expect(result.code, result.output).not.toBe(0);
+        const result = expectFailure(run(f, ['run', 'check:affected']));
         expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
         expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
       },
@@ -231,8 +224,7 @@ test('分岐点を求められても変更を読めなければ、gitの失敗�
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     // 壊れたindexでは、分岐点は求められるが、変更の一覧を読めない。
     await writeFile(join(f.repo, '.git/index'), 'broken');
-    const result = run(f, ['run', 'check:affected']);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('feedback-loop未完了: git ');
     expect(result.output).not.toContain('分岐点を求められません');
     expect(result.output).not.toMatch(/IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
@@ -245,13 +237,11 @@ test('導入したブランチでも、--baseで比較元を指定すれば、�
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const introduced = run(f, ['run', 'check:affected']);
-    expect(introduced.code, introduced.output).toBe(0);
+    const introduced = expectSuccess(run(f, ['run', 'check:affected']));
     expect(introduced.output).toContain('quality全件の理由: 全件の入力: package.json');
     expect(introduced.output).not.toContain('比較元:');
 
-    const overridden = run(f, ['run', 'check:affected', '--base', 'HEAD']);
-    expect(overridden.code, overridden.output).toBe(0);
+    const overridden = expectSuccess(run(f, ['run', 'check:affected', '--base', 'HEAD']));
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
     // 案内のとおりに再実行すると、同じ比較元を使う。
     expect(overridden.output).toContain('再実行: bun run check:affected --base HEAD');
@@ -267,11 +257,11 @@ test('導入したブランチでも、FEEDBACK_LOOP_BASEで比較元を指定�
     installed(f);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     // 最初の実行は、依存記録がないので全qualityを実行する。
-    const introduced = run(f, ['run', 'check:affected']);
-    expect(introduced.code, introduced.output).toBe(0);
+    expectSuccess(run(f, ['run', 'check:affected']));
 
-    const specified = run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: 'HEAD' });
-    expect(specified.code, specified.output).toBe(0);
+    const specified = expectSuccess(
+      run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: 'HEAD' }),
+    );
     expect(specified.output).toContain('比較元: HEAD（FEEDBACK_LOOP_BASEの指定）');
     // 案内のとおりに再実行すると、同じ比較元を使う。
     expect(specified.output).toContain('再実行: FEEDBACK_LOOP_BASE=HEAD bun run check:affected');
@@ -302,8 +292,9 @@ for (const { value, diagnostic } of [
     await fixture(selection, async (f) => {
       installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const result = run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: value });
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(
+        run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: value }),
+      );
       expect(result.output).toContain(diagnostic);
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
     });
@@ -332,8 +323,7 @@ for (const { args, diagnostic } of [
     await fixture(selection, async (f) => {
       installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const result = run(f, ['run', 'check:affected', ...args]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', 'check:affected', ...args]));
       expect(result.output).toContain(diagnostic);
       // 収集の前に止まる。
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
@@ -346,24 +336,26 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
     await seeded(f, {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     // hookが足すファイルのパスなどは、変更前と同じく読まない。
-    const ignored = run(f, ['run', 'check:affected', 'src/imported.ts', '--verbose']);
-    expect(ignored.code, ignored.output).toBe(0);
+    const ignored = expectSuccess(
+      run(f, ['run', 'check:affected', 'src/imported.ts', '--verbose']),
+    );
     expect(ignored.output).toContain('quality選択: 1');
     expect(ignored.output).not.toContain('比較元:');
 
-    const assigned = run(f, ['run', 'check:affected', 'src/imported.ts', '--base=HEAD']);
-    expect(assigned.code, assigned.output).toBe(0);
+    const assigned = expectSuccess(
+      run(f, ['run', 'check:affected', 'src/imported.ts', '--base=HEAD']),
+    );
     expect(assigned.output).toContain('比較元: HEAD（実行時の指定）');
     expect(assigned.output).toContain('quality選択: 1');
 
     // scriptに書いた--baseより、後に足した--baseを使う。
-    const last = run(f, ['run', 'check:affected', '--base', 'no-such-ref', '--base', 'HEAD']);
-    expect(last.code, last.output).toBe(0);
+    const last = expectSuccess(
+      run(f, ['run', 'check:affected', '--base', 'no-such-ref', '--base', 'HEAD']),
+    );
     expect(last.output).toContain('比較元: HEAD（実行時の指定）');
 
     // commitの文で指す参照も、commitとして読む。
-    const message = run(f, ['run', 'check:affected', '--base', ':/configured']);
-    expect(message.code, message.output).toBe(0);
+    const message = expectSuccess(run(f, ['run', 'check:affected', '--base', ':/configured']));
     expect(message.output).toContain('比較元: :/configured（実行時の指定）');
 
     // Bunのrepoでは、引き継いだnpm_config_baseと、読まない引数があっても止めない。
@@ -382,8 +374,7 @@ test('--baseの参照とHEADに分岐点がなければ、参照を示して止�
     commitFixture(f.repo, 'unrelated');
     git(f.repo, 'checkout', '-q', 'main');
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const result = run(f, ['run', 'check:affected', '--base', 'unrelated']);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(run(f, ['run', 'check:affected', '--base', 'unrelated']));
     expect(result.output).toContain(
       '--baseに指定した参照とHEADの分岐点を求められません: unrelated',
     );
@@ -413,12 +404,10 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
       await writeFile(join(f.repo, 'src/main-only.ts'), 'export const value = 2;\n');
       commitFixture(f.repo, 'main advances');
       git(f.repo, 'switch', 'work');
-      const refreshed = run(f, ['run', 'check:affected']);
-      expect(refreshed.code, refreshed.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected']));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       await writeFile(join(f.repo, 'untracked.json'), '{}\n');
-      const selected = run(f, ['run', 'check:affected']);
-      expect(selected.code, selected.output).toBe(0);
+      const selected = expectSuccess(run(f, ['run', 'check:affected']));
       expect(selected.output).toContain(passedLine('committed'));
       expect(selected.output).toContain(passedLine('a'));
       expect(selected.output).toContain(passedLine('b'));
@@ -438,8 +427,7 @@ test('作業用ディレクトリの変更も未知入力として全qualityを�
     await writeFile(join(f.repo, 'docs/issues/draft.md'), 'draft\n');
     await mkdir(join(f.repo, '.issue-drafts'));
     await writeFile(join(f.repo, '.issue-drafts/451.md'), 'draft\n');
-    const result = run(f, ['run', 'check:affected']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.stdout.split('\n')).toContain(
       'quality全件の理由: 未追跡: .claude/workspace/plan/state.json, .issue-drafts/451.md, docs/issues/draft.md',
     );

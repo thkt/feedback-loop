@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { commitFixture } from './support/runner-affected.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
@@ -105,8 +106,7 @@ async function addLibrary(f: Fixture) {
 
 async function recordEveryQuality(f: Fixture, selected: string) {
   await writeFile(join(f.repo, 'notes.md'), 'seed\n');
-  const result = affected(f);
-  expect(result.code, result.output).toBe(0);
+  const result = expectSuccess(affected(f));
   expect(result.output).toContain(selected);
   await writeFile(join(f.repo, 'notes.md'), 'notes\n');
 }
@@ -274,8 +274,7 @@ test('gone', () => {
     async (f) => {
       installed(f);
       await writeFile(join(f.repo, 'data/gone/removed.txt'), 'changed\n');
-      const seeded = affected(f);
-      expect(seeded.code, seeded.output).toBe(0);
+      const seeded = expectSuccess(affected(f));
       expect(seeded.output).toContain('quality選択: 2件');
       commitFixture(f.repo, '消したファイルを取り込む');
 
