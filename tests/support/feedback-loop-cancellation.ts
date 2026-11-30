@@ -57,6 +57,15 @@ export async function waitFor(condition: () => boolean, message: () => string, t
   assert(await settles(condition, timeoutMs), message());
 }
 
+export async function waitForPids(trace: string, message: () => string) {
+  await waitFor(() => existsSync(trace) && statSync(trace).size > 0, message);
+  const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
+  assert(
+    isRecord(observed) && typeof observed.child === 'number' && typeof observed.parent === 'number',
+  );
+  return { child: observed.child, parent: observed.parent };
+}
+
 /**
  * argvを別のプロセスグループで起動し、取消対象の処理へ到達してから取り消す。
  * 取消対象の処理は、CANCEL_TRACEのファイルへ自分と親のPIDを書いて待ち続けるフィクスチャである。
@@ -83,12 +92,11 @@ export async function cancelWithoutLeftovers(
     },
   });
   let output = '';
-  child.stdout.on('data', (data: Buffer) => {
-    output += data.toString();
-  });
-  child.stderr.on('data', (data: Buffer) => {
-    output += data.toString();
-  });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (data: Buffer) => {
+      output += data.toString();
+    });
+  }
   let code: number | null | undefined;
   let pipeClosed = false;
   const ended = new Promise<void>((done, fail) => {
@@ -102,16 +110,7 @@ export async function cancelWithoutLeftovers(
   const traced: number[] = [];
   try {
     // 書込み側はファイルを作ってから内容を書くため、空の間は読みません。
-    await waitFor(
-      () => existsSync(trace) && statSync(trace).size > 0,
-      () => `取消対象の処理へ到達しません: ${output}`,
-    );
-    const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
-    assert(
-      isRecord(observed) &&
-        typeof observed.child === 'number' &&
-        typeof observed.parent === 'number',
-    );
+    const observed = await waitForPids(trace, () => `取消対象の処理へ到達しません: ${output}`);
     traced.push(observed.child, observed.parent);
     const aliveBefore = traced.map(alive);
     assert(child.pid !== undefined);

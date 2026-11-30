@@ -54,12 +54,11 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
           env: { ...baseEnv(f), BATCH_SIGNALS: f.signals },
         });
         let output = '';
-        command.stdout.on('data', (data: Buffer) => {
-          output += data.toString();
-        });
-        command.stderr.on('data', (data: Buffer) => {
-          output += data.toString();
-        });
+        for (const stream of [command.stdout, command.stderr]) {
+          stream.on('data', (data: Buffer) => {
+            output += data.toString();
+          });
+        }
         let result: { code: number | null; signal: NodeJS.Signals | null } | undefined;
         const ended = new Promise<void>((done, fail) => {
           command.once('close', (code, received) => {

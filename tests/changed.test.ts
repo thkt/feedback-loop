@@ -1,5 +1,6 @@
+import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
 import { expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   config,
@@ -9,7 +10,6 @@ import {
   installed,
   installedFixture,
   run,
-  type Fixture,
 } from './support/feedback-loop-batch.ts';
 
 import { commitFixture, git, passedLine } from './support/runner-affected.ts';
@@ -30,19 +30,10 @@ const selection = {
   'test/a.test.ts': `${header}import { value } from '../src/imported.ts';
 test('imported', () => { console.log('IMPORT_RAN'); expect(value).toBeGreaterThan(0); });\n`,
   'test/b.test.ts': `${header}test('unrelated', () => console.log('UNRELATED_RAN'));\n`,
-  // 通常のファイル読込みは実行時の記録に現れず、明示依存だけで選ばれます。
+  // data/value.jsonは明示依存にも、readFileSyncで読んだファイルの記録にも含まれます。
   'test/file.test.ts': `${header}import { readFileSync } from 'node:fs';
 test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`,
 };
-
-async function seeded(f: Fixture, env: NodeJS.ProcessEnv) {
-  installed(f);
-  // 影響先のない一時ファイルで全件の記録を作り、以降の変更を調べる入力だけにします。
-  await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const first = expectSuccess(run(f, ['run', 'check:affected'], env));
-  expect(first.output).toContain('quality全件の理由: 未追跡: seed.txt');
-  await rm(join(f.repo, 'seed.txt'));
-}
 
 function expectNoUnrelated(output: string) {
   expect(output).not.toContain('UNRELATED_RAN');
@@ -50,8 +41,8 @@ function expectNoUnrelated(output: string) {
 }
 
 test('CLAUDECODE=1でも、importでつながるqualityだけを実行する', async () => {
-  await fixture(selection, async (f) => {
-    await seeded(f, environment);
+  await installedFixture(selection, async (f) => {
+    await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', environment);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(f, ['run', 'check:affected'], environment));
     expect(result.output).toContain('IMPORT_RAN');
@@ -66,8 +57,8 @@ for (const [name, env] of [
   ['CLAUDECODE=1', environment],
 ] as const) {
   test(`${name}で、importでつながるqualityがなくても、明示依存のqualityだけを実行して成功する`, async () => {
-    await fixture(selection, async (f) => {
-      await seeded(f, env);
+    await installedFixture(selection, async (f) => {
+      await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', env);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":2}\n');
       const result = expectSuccess(run(f, ['run', 'check:affected'], env));
       expect(result.output).toContain('FILE_RAN');
@@ -79,19 +70,15 @@ for (const [name, env] of [
 }
 
 test('記録のないqualityと変更されたquality自身を選び、無関係qualityを除外する', async () => {
-  await fixture(files, async (f) => {
-    await seeded(f, {});
+  await installedFixture(files, async (f) => {
+    await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'test/b.test.ts'), `${files['test/b.test.ts']}\n`);
     await writeFile(
       join(f.repo, 'test/c.test.ts'),
       `${header}test('c', () => expect(1).toBe(1));\n`,
     );
     const result = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(result.output).toContain(passedLine('b'));
-    expect(result.output).toContain(passedLine('c'));
-    expect(result.output).not.toContain(passedLine('a'));
-    expect(result.output).toContain('quality選択: 2');
-    expect(result.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(result, 2, [passedLine('b'), passedLine('c')], [passedLine('a')]);
   });
 });
 
@@ -327,8 +314,8 @@ for (const { args, diagnostic } of [
 }
 
 test('check:affectedは--base以外の引数を読まず、--base=<参照>の形も受け取る', async () => {
-  await fixture(selection, async (f) => {
-    await seeded(f, {});
+  await installedFixture(selection, async (f) => {
+    await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     // hookが足すファイルのパスなどは、変更前と同じく読まない。
     const ignored = expectSuccess(
@@ -401,19 +388,19 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       await writeFile(join(f.repo, 'untracked.json'), '{}\n');
       const selected = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(selected.output).toContain(passedLine('committed'));
-      expect(selected.output).toContain(passedLine('a'));
-      expect(selected.output).toContain(passedLine('b'));
-      expect(selected.output).not.toContain(passedLine('main-only'));
-      expect(selected.output).toContain('quality選択: 3');
-      expect(selected.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(
+        selected,
+        3,
+        [passedLine('committed'), passedLine('a'), passedLine('b')],
+        [passedLine('main-only')],
+      );
     },
   );
 });
 
 test('作業用ディレクトリの変更も未知入力として全qualityを選ぶ', async () => {
-  await fixture(files, async (f) => {
-    await seeded(f, {});
+  await installedFixture(files, async (f) => {
+    await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await mkdir(join(f.repo, '.claude/workspace/plan'), { recursive: true });
     await writeFile(join(f.repo, '.claude/workspace/plan/state.json'), 'draft\n');
     await mkdir(join(f.repo, 'docs/issues'), { recursive: true });

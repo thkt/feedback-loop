@@ -1,3 +1,4 @@
+import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
@@ -38,17 +39,11 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(join(f.repo, 'src/first.ts'), 'export const value = 2;\n');
       const replaced = expectSuccess(run(f, ['run', 'check:affected'], { MODULE: 'second' }));
-      expect(replaced.output).toContain(passedLine('b'));
-      expect(replaced.output).not.toContain(passedLine('a'));
-      expect(replaced.output).toContain('quality選択: 1');
-      expect(replaced.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(replaced, 1, [passedLine('b')], [passedLine('a')]);
       await writeFile(join(f.repo, 'src/first.ts'), 'export const value = 1;\n');
       await writeFile(join(f.repo, 'src/second.ts'), 'export const value = 2;\n');
       const selected = expectSuccess(run(f, ['run', 'check:affected'], { MODULE: 'second' }));
-      expect(selected.output).toContain(passedLine('a'));
-      expect(selected.output).not.toContain(passedLine('b'));
-      expect(selected.output).toContain('quality選択: 1');
-      expect(selected.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(selected, 1, [passedLine('a')], [passedLine('b')]);
     },
   );
 });
@@ -106,11 +101,7 @@ test('明示依存だけで選んだqualityが成功したら、そのqualityと
     // bとcの記録が欠けていれば、記録のないqualityとして次の実行で選ばれる。
     await writeFile(join(f.repo, 'data/input.json'), '{}\n');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(retried.output).toContain(passedLine('a'));
-    expect(retried.output).not.toContain(passedLine('b'));
-    expect(retried.output).not.toContain(passedLine('c'));
-    expect(retried.output).toContain('quality選択: 1');
-    expect(retried.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(retried, 1, [passedLine('a')], [passedLine('b'), passedLine('c')]);
   });
 });
 
@@ -126,11 +117,7 @@ test('明示依存だけで選んだqualityが失敗したら、そのqualityは
     expect(await recordedTests(f)).toEqual(['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts']);
     await writeFile(join(f.repo, 'data/input.json'), '{}\n');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(retried.output).toContain(passedLine('a'));
-    expect(retried.output).not.toContain(passedLine('b'));
-    expect(retried.output).not.toContain(passedLine('c'));
-    expect(retried.output).toContain('quality選択: 1');
-    expect(retried.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(retried, 1, [passedLine('a')], [passedLine('b'), passedLine('c')]);
   });
 });
 
@@ -149,11 +136,7 @@ test('記録の無い状態で全件の実行が失敗したら、失敗を示�
     expect(failed.output).toContain('feedback-loop未完了: 検査失敗または取消: 1');
     expect(failed.output).not.toContain('quality選択:');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(retried.output).toContain(passedLine('a'));
-    expect(retried.output).toContain(passedLine('b'));
-    expect(retried.output).not.toContain(passedLine('c'));
-    expect(retried.output).toContain('quality選択: 2');
-    expect(retried.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(retried, 2, [passedLine('a'), passedLine('b')], [passedLine('c')]);
   });
 });
 
@@ -176,11 +159,7 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
         'test/c.test.ts',
       ]);
       const retried = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(retried.output).toContain(passedLine('a'));
-      expect(retried.output).not.toContain(passedLine('b'));
-      expect(retried.output).not.toContain(passedLine('c'));
-      expect(retried.output).toContain('quality選択: 1');
-      expect(retried.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(retried, 1, [passedLine('a')], [passedLine('b'), passedLine('c')]);
     },
   );
 });
@@ -222,10 +201,7 @@ test('選んだqualityがすべてskipなら失敗にし、skipだったquality�
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(retried.output).toContain(passedLine('a'));
-    expect(retried.output).toContain(passedLine('b'));
-    expect(retried.output).toContain('quality選択: 2');
-    expect(retried.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(retried, 2, [passedLine('a'), passedLine('b')], []);
   });
 });
 
@@ -238,10 +214,7 @@ test('他のqualityが成功しても、skipだったqualityの記録を外す',
     // aの記録が外れていれば、src/input.tsを戻してもaは記録のないqualityとして選ばれる。
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(retried.output).toContain(passedLine('a'));
-    expect(retried.output).toContain(passedLine('b'));
-    expect(retried.output).toContain('quality選択: 2');
-    expect(retried.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(retried, 2, [passedLine('a'), passedLine('b')], []);
   });
 });
 
@@ -263,16 +236,10 @@ test('worktreeごとに依存記録を分離し、それぞれの動的importか
       expectSuccess(run(other, ['run', 'check:affected'], { MODULE: 'other' }));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       const original = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(original.output).toContain(passedLine('a'));
-      expect(original.output).not.toContain(passedLine('b'));
-      expect(original.output).toContain('quality選択: 1');
-      expect(original.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(original, 1, [passedLine('a')], [passedLine('b')]);
       await writeFile(join(linked, 'src/other.ts'), 'export const value = 3;\n');
       const selected = expectSuccess(run(other, ['run', 'check:affected'], { MODULE: 'other' }));
-      expect(selected.output).toContain(passedLine('a'));
-      expect(selected.output).not.toContain(passedLine('b'));
-      expect(selected.output).toContain('quality選択: 1');
-      expect(selected.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(selected, 1, [passedLine('a')], [passedLine('b')]);
     },
   );
 });
@@ -303,10 +270,7 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
   await installedFixture(
     { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
     async (f) => {
-      // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
-      await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      expectSuccess(run(f, ['run', 'check:affected']));
-      await rm(join(f.repo, 'seed.txt'));
+      await recordEveryQuality(f);
       await mkdir(join(f.repo, 'docs'));
       await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
       const ignored = expectSuccess(run(f, ['run', 'check:affected']));
@@ -320,10 +284,7 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
 
 test('壊し方の記録ファイルだけの変更は、ignoredChangesに書かなくても全件の理由にせず、依存記録を残して終了0で終える', async () => {
   await installedFixture(files, async (f) => {
-    // 影響先のない一時ファイルで全件の記録を作り、変更のない状態へ戻す。
-    await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-    expectSuccess(run(f, ['run', 'check:affected']));
-    await rm(join(f.repo, 'seed.txt'));
+    await recordEveryQuality(f);
     const records = await readFile(recordFile(f.repo), 'utf8');
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
@@ -338,10 +299,7 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
 
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const reused = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(reused.output).toContain(passedLine('a'));
-    expect(reused.output).not.toContain(passedLine('b'));
-    expect(reused.output).toContain('quality選択: 1');
-    expect(reused.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(reused, 1, [passedLine('a')], [passedLine('b')]);
 
     // 記録ファイルと一緒に届かない変更があれば、その変更だけを全件の理由にする。
     await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
@@ -363,9 +321,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
       const external = join(f.repo, '..', 'external.ts');
       await writeFile(external, 'export const value = 1;\n');
       installed(f);
-      await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      expectSuccess(run(f, ['run', 'check:affected']));
-      await rm(join(f.repo, 'seed.txt'));
+      await recordEveryQuality(f);
 
       await writeFile(external, 'export const value = 2;\n');
       await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
@@ -404,9 +360,7 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
       }),
     },
     async (f) => {
-      await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      expectSuccess(run(f, ['run', 'check:affected']));
-      await rm(join(f.repo, 'seed.txt'));
+      await recordEveryQuality(f);
       await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
       const result = expectSuccess(run(f, ['run', 'check:affected']));
       expect(result.output).toContain(passedLine('b'));

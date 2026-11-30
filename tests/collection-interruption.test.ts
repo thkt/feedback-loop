@@ -1,21 +1,15 @@
-import {
-  vitestConfig as createVitestConfig,
-  vitestModules,
-  vitestHeader,
-} from './support/vitest.ts';
-import { applyFeedback } from './support/feedback-loop-batch.ts';
+import { vitestConfig as createVitestConfig, vitestHeader } from './support/vitest.ts';
+import { applyFeedback, installedFixtureWithModules } from './support/feedback-loop-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, symlink, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   baseEnv,
   config,
   files,
-  fixture,
   header,
-  installed,
   installedFixture,
   run,
 } from './support/feedback-loop-batch.ts';
@@ -80,7 +74,8 @@ test('a', () => expect(value).toBeGreaterThan(0));
 }
 
 /** 取消のない実行で、分類検査の標準出力がJSONだけで準備を実行せず、関連実行が成功することを確かめる。 */
-function expectCollectionWorks(f: Fixture, executable: string) {
+async function prepareCollection(f: Fixture, executable: string) {
+  await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
   const classified = generated(f, executable, 'classification', '--json');
   expect(JSON.parse(classified.stdout)).toMatchObject({
     quality: ['test/a.test.ts', 'test/b.test.ts'],
@@ -91,57 +86,50 @@ function expectCollectionWorks(f: Fixture, executable: string) {
   generated(f, executable, 'affected');
 }
 
+async function expectCollectionCancelled(f: Fixture, argv: string[]) {
+  const cancelled = await cancelWithoutLeftovers(f, argv, 'SIGTERM');
+  expect(cancelled.aliveBefore).toEqual([true, true]);
+  expect(cancelled.code, cancelled.output).not.toBe(0);
+  expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
+}
+
+function expectRecovered(f: Fixture, executable: string) {
+  const repaired = generated(f, executable, 'affected');
+  expect(repaired.stdout).toContain('quality選択: 1件');
+  expect(repaired.stdout).not.toContain('quality全件の理由:');
+}
+
 test('Bunの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
   await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expectCollectionWorks(f, process.execPath);
-    const cancelled = await cancelWithoutLeftovers(f, bunRuntime, 'SIGTERM');
-    expect(cancelled.aliveBefore).toEqual([true, true]);
-    expect(cancelled.code, cancelled.output).not.toBe(0);
-    expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
-    const repaired = generated(f, process.execPath, 'affected');
-    expect(repaired.stdout).toContain('quality選択: 1件');
-    expect(repaired.stdout).not.toContain('quality全件の理由:');
+    await prepareCollection(f, process.execPath);
+    await expectCollectionCancelled(f, bunRuntime);
+    expectRecovered(f, process.execPath);
   });
 }, 20000);
 
 test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
   const nodeFiles = collectingFiles(vitestConfig, vitestHeader, vitestFiles['test/b.test.ts']);
-  await fixture(nodeFiles, async (f) => {
-    await symlink(vitestModules, join(f.repo, 'node_modules'));
-    installed(f);
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expectCollectionWorks(f, 'node');
-    const cancelled = await cancelWithoutLeftovers(f, nodeRuntime, 'SIGTERM');
-    expect(cancelled.aliveBefore).toEqual([true, true]);
-    expect(cancelled.code, cancelled.output).not.toBe(0);
-    expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
-    const repaired = generated(f, 'node', 'affected');
-    expect(repaired.stdout).toContain('quality選択: 1件');
-    expect(repaired.stdout).not.toContain('quality全件の理由:');
+  await installedFixtureWithModules(nodeFiles, async (f) => {
+    await prepareCollection(f, 'node');
+    await expectCollectionCancelled(f, nodeRuntime);
+    expectRecovered(f, 'node');
   });
 }, 20000);
 
 test('applyが収集中にSIGTERMを受けると、収集のコマンドが残らず、applyをやり直せば関連実行へ戻る', async () => {
   await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expectCollectionWorks(f, process.execPath);
-    const cancelled = await cancelWithoutLeftovers(f, applyCommand(f), 'SIGTERM');
-    expect(cancelled.aliveBefore).toEqual([true, true]);
-    expect(cancelled.code, cancelled.output).not.toBe(0);
-    expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
+    await prepareCollection(f, process.execPath);
+    await expectCollectionCancelled(f, applyCommand(f));
     const reapplied = applyFeedback(f, 'bun run check:affected', run);
     expect(reapplied.code, reapplied.output).toBe(0);
-    const repaired = generated(f, process.execPath, 'affected');
-    expect(repaired.stdout).toContain('quality選択: 1件');
-    expect(repaired.stdout).not.toContain('quality全件の理由:');
+    expectRecovered(f, process.execPath);
   });
 }, 20000);
 
 // stderrを書き続ける準備と、書かない準備の両方で確かめる。
 for (const stderr of ['0', '1']) {
   test(`準備の実行中（stderrの継続=${stderr}）にホストがプロセスグループを強制終了すると、準備へ取消が伝わり、1秒後に強制終了されて処理が残らない`, async () => {
-    await fixture(
+    await installedFixtureWithModules(
       {
         ...files,
         ...vitestFiles,
@@ -166,8 +154,6 @@ test('a', () => expect(value).toBeGreaterThan(0));
 `,
       },
       async (f) => {
-        await symlink(vitestModules, join(f.repo, 'node_modules'));
-        installed(f);
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
         const control = generated(f, 'node', 'affected');
         expect(control.stdout.match(/PREPARE_COMPLETED/g)).toHaveLength(1);

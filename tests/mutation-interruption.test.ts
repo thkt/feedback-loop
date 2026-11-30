@@ -3,9 +3,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, header } from './support/feedback-loop-batch.ts';
+import {
+  config,
+  files,
+  header,
+  installedFixtureWithModules,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
-import { mutatorFiles, mutationFixture } from './support/mutator.ts';
+import { mutatorFiles } from './support/mutator.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 
@@ -71,7 +76,7 @@ async function cancelDuringMutants(
 
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
   test(`${signal}で取り消すと、mutatorが起こしたテストのプロセスも止まり、標準出力に何も書かず非ゼロで終わる`, async () => {
-    await mutationFixture(interruptionFiles, async (f) => {
+    await installedFixtureWithModules(interruptionFiles, async (f) => {
       const { stderr } = await cancelDuringMutants(
         f,
         [
@@ -120,7 +125,7 @@ async function nodeAndGitOnly(f: Fixture) {
 
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
   test(`Vitestの導入先で、壊し方の実行中に${signal}で取り消すと、psの無いPATHでもVitestのテストのプロセスが止まり、標準出力に何も書かず非ゼロで終わる`, async () => {
-    await mutationFixture(vitestInterruptionFiles, async (f) => {
+    await installedFixtureWithModules(vitestInterruptionFiles, async (f) => {
       const bin = await nodeAndGitOnly(f);
       await cancelDuringMutants(
         f,

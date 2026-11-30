@@ -1,12 +1,11 @@
 import { expect } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { symlink } from 'node:fs/promises';
+
 import { join } from 'node:path';
-import { config, files, fixture, installed } from './feedback-loop-batch.ts';
+import { config, files } from './feedback-loop-batch.ts';
 import type { Fixture } from './feedback-loop-batch.ts';
 import { isRecord } from './json.ts';
-import { vitestModules } from './vitest.ts';
 
 export const mutatorConfig = {
   ...config,
@@ -19,17 +18,6 @@ export const mutatorFiles = {
   '.gitignore': 'node_modules\n',
   '.feedback-loop.json': JSON.stringify(mutatorConfig),
 };
-
-export async function linkModules(directory: string) {
-  await symlink(vitestModules, join(directory, 'node_modules'));
-}
-
-export const mutationFixture: typeof fixture = (initialFiles, body) =>
-  fixture(initialFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
-    return body(f);
-  });
 
 export function parseReport(stdout: string): unknown {
   try {

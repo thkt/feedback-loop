@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  type Fixture,
   affectedArgs,
   config,
   files,
@@ -61,6 +62,12 @@ cp.spawn = function(command, args, options) {
 require('node:module').syncBuiltinESMExports();
 `;
 
+async function retryWithNewQuality(f: Fixture) {
+  await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+  await writeFile(join(f.repo, 'test/c.test.ts'), `${header}test('c', () => expect(1).toBe(1));\n`);
+  return expectSuccess(run(f, ['run', 'check:affected']));
+}
+
 for (const { mode, report, diagnostic } of [
   {
     mode: 'missing',
@@ -102,12 +109,7 @@ for (const { mode, report, diagnostic } of [
       expect(result.code, result.output).not.toBe(0);
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
       await unlink(join(f.repo, 'new-input.txt'));
-      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
-      await writeFile(
-        join(f.repo, 'test/c.test.ts'),
-        `${header}test('c', () => expect(1).toBe(1));\n`,
-      );
-      const repaired = expectSuccess(run(f, ['run', 'check:affected']));
+      const repaired = await retryWithNewQuality(f);
       expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
     });
   });
@@ -123,12 +125,7 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
       'feedback-loop未完了: 読み込んだテストとJUnitのファイル集合が一致しません',
     );
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
-    await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
-    await writeFile(
-      join(f.repo, 'test/c.test.ts'),
-      `${header}test('c', () => expect(1).toBe(1));\n`,
-    );
-    const repaired = expectSuccess(run(f, ['run', 'check:affected']));
+    const repaired = await retryWithNewQuality(f);
     expect(repaired.output).toContain(passedLine('b'));
     expect(repaired.output).toContain(passedLine('a'));
     expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');

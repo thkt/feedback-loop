@@ -1,5 +1,6 @@
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
+  writeConfig,
   cliClassification,
   applyFeedback,
   applyWithProbe as apply,
@@ -354,7 +355,7 @@ for (const { scenario, command, changed, diagnostic } of [
   test(`導入後の${scenario}は${command}で拒否する`, async () => {
     await fixture(files, async (f) => {
       apply(f);
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       const before = await snapshot(f.repo);
       const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
@@ -487,7 +488,7 @@ for (const { scenario, changed, packageJson, diagnostic } of [
 ]) {
   test(`applyは${scenario}を配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       await writeFile(join(f.repo, 'package.json'), packageJson);
       const before = await snapshot(f.repo);
       const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
@@ -539,7 +540,7 @@ for (const invalid of ['false', null]) {
   test(`allowSkippedが${JSON.stringify(invalid)}なら配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
       const changed = { ...config, allowSkipped: invalid };
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       const before = await snapshot(f.repo);
       const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
       expect(result.output).toContain('setup-feedback-loop未完了: allowSkippedはbooleanです');

@@ -1,33 +1,27 @@
-import {
-  vitestConfig as createVitestConfig,
-  vitestModules,
-  vitestHeader,
-} from './support/vitest.ts';
+import { vitestConfig as createVitestConfig, vitestHeader } from './support/vitest.ts';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { commandRunner } from '../src/command.ts';
 import {
   config,
   files,
-  fixture,
   header,
-  installed,
   run,
   seededFixture,
+  installedFixtureWithModules,
 } from './support/feedback-loop-batch.ts';
 import {
   bunRuntime,
   cancelWithoutLeftovers,
   forceKill,
   nodeRuntime,
-  waitFor,
+  waitForPids,
 } from './support/feedback-loop-cancellation.ts';
-import { isRecord } from './support/json.ts';
 import { baseEnv, cleanRecorderEnv } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
@@ -79,7 +73,7 @@ for (const { how, cancellation, code } of [
 
   test(`Vitestの実行中に${cancellation}すると、CLIとworkerが残らず、成功として扱わない`, async () => {
     const vitestConfig = createVitestConfig(config);
-    await fixture(
+    await installedFixtureWithModules(
       {
         ...files,
         '.feedback-loop.json': JSON.stringify(vitestConfig),
@@ -96,8 +90,6 @@ test('a', async () => {
         'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));\n`,
       },
       async (f) => {
-        await symlink(vitestModules, join(f.repo, 'node_modules'));
-        installed(f);
         await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
         const control = expectSuccess(run(f, ['run', 'check:affected']));
         expect(control.output).toContain('quality選択: 2');
@@ -129,12 +121,11 @@ test('監視プロセスだけが強制終了されたら、実行部が理由�
       env: { ...baseEnv(f), CANCEL_TRACE: trace },
     });
     let output = '';
-    child.stdout.on('data', (data: Buffer) => {
-      output += data.toString();
-    });
-    child.stderr.on('data', (data: Buffer) => {
-      output += data.toString();
-    });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (data: Buffer) => {
+        output += data.toString();
+      });
+    }
     // 残ったprepareが標準出力を持ち続けるため、closeではなく、終了と標準エラーの終わりを待つ。
     const exited = new Promise<number | null>((done) => {
       child.once('exit', done);
@@ -144,16 +135,7 @@ test('監視プロセスだけが強制終了されたら、実行部が理由�
     });
     let command: number | undefined;
     try {
-      await waitFor(
-        () => existsSync(trace) && statSync(trace).size > 0,
-        () => `prepareへ到達しません: ${output}`,
-      );
-      const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
-      assert(
-        isRecord(observed) &&
-          typeof observed.child === 'number' &&
-          typeof observed.parent === 'number',
-      );
+      const observed = await waitForPids(trace, () => `prepareへ到達しません: ${output}`);
       command = observed.child;
       // 強制終了された監視プロセスは、診断を表示できない。
       process.kill(observed.parent, 'SIGKILL');
@@ -195,16 +177,7 @@ test('失敗を許す実行の途中で監視プロセスが強制終了され�
     .filter((listener) => !listenersBeforeRun.includes(listener));
   let pids: number[] = [];
   try {
-    await waitFor(
-      () => existsSync(trace) && statSync(trace).size > 0,
-      () => 'コマンドへ到達しません',
-    );
-    const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
-    assert(
-      isRecord(observed) &&
-        typeof observed.child === 'number' &&
-        typeof observed.parent === 'number',
-    );
+    const observed = await waitForPids(trace, () => 'コマンドへ到達しません');
     pids = [observed.child, observed.parent];
     process.kill(observed.parent, 'SIGKILL');
     expect(String(await failed)).toContain('検査失敗または取消: SIGKILL');

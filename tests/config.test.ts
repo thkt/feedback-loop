@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  writeConfig,
   cliClassification,
   applyFeedback,
   cliFiles as files,
@@ -114,10 +115,7 @@ for (const command of ['check:classification', 'check:affected']) {
   test(`collect省略では存在しない探索場所を診断して${command}を止める`, async () => {
     await fixture(files, async (f) => {
       expectSuccess(applyFeedback(f, 'bun run check:affected', run));
-      await writeFile(
-        join(f.repo, '.feedback-loop.json'),
-        JSON.stringify({ ...config, testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'] }),
-      );
+      await writeConfig(f, { ...config, testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'] });
       const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(
         'feedback-loop未完了: testGlobsの探索場所がありません: absent/',
@@ -263,13 +261,10 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
 test('collect指定では存在しない固定ディレクトリのglobを空集合として扱う', async () => {
   await fixture(files, async (f) => {
     expectSuccess(applyFeedback(f, 'bun run check:affected', run));
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({
-        ...cliConfig,
-        testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'],
-      }),
-    );
+    await writeConfig(f, {
+      ...cliConfig,
+      testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'],
+    });
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
   });
@@ -278,15 +273,12 @@ test('collect指定では存在しない固定ディレクトリのglobを空集
 test('未知のキーは導入・分類検査・関連実行のどれでも、収集とテストの前に拒否する', async () => {
   await fixture(files, async (f) => {
     expectSuccess(applyFeedback(f, 'bun run check:affected', run));
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({
-        ...cliConfig,
-        version: 1,
-        fullCheck: ['bun', 'run', 'check'],
-        globalChange: [],
-      }),
-    );
+    await writeConfig(f, {
+      ...cliConfig,
+      version: 1,
+      fullCheck: ['bun', 'run', 'check'],
+      globalChange: [],
+    });
     await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
     const before = await snapshot(f.repo);
     const unknownKeys = '.feedback-loop.jsonの未知のキーです: version, fullCheck, globalChange';
@@ -373,7 +365,7 @@ for (const { name, changed, diagnostic } of [
   test(`${name}設定は分類検査で拒否する`, async () => {
     await fixture(files, async (f) => {
       applyUncommitted(f);
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       const result = expectFailure(run(f, ['run', 'check:classification']));
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
     });

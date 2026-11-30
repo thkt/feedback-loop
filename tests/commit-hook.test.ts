@@ -17,6 +17,7 @@ afterAll(() => {
   rmSync(hookRoot, { recursive: true, force: true });
 });
 
+const noChecks = { code: 0, stdout: '', stderr: '', ran: [] };
 const checkOutput = 'CHECK_FEEDBACK_OUTPUT';
 const checkScript = `import { appendFileSync } from 'node:fs';
 appendFileSync(process.env.FEEDBACK_HOOK_MARK, process.cwd() + '\\n');
@@ -87,27 +88,26 @@ function denyOutput(stdout: string) {
   return isRecord(specific) ? String(specific.permissionDecisionReason) : '';
 }
 
-function skipNotice(stdout: string) {
+function outputWithNotice(stdout: string) {
   const output = onlyLine(stdout);
   expect(isRecord(output) && Object.keys(output).toSorted()).toEqual([
     'hookSpecificOutput',
     'systemMessage',
   ]);
-  const specific = isRecord(output) ? output.hookSpecificOutput : undefined;
-  expect(specific).toEqual({
-    hookEventName: 'PreToolUse',
-    additionalContext: isRecord(output) ? output.systemMessage : undefined,
-  });
-  return isRecord(output) ? String(output.systemMessage) : '';
+  return {
+    specific: isRecord(output) ? output.hookSpecificOutput : undefined,
+    message: isRecord(output) ? output.systemMessage : undefined,
+  };
+}
+
+function skipNotice(stdout: string) {
+  const { specific, message } = outputWithNotice(stdout);
+  expect(specific).toEqual({ hookEventName: 'PreToolUse', additionalContext: message });
+  return String(message);
 }
 
 function denyWithNotice(stdout: string) {
-  const output = onlyLine(stdout);
-  expect(isRecord(output) && Object.keys(output).toSorted()).toEqual([
-    'hookSpecificOutput',
-    'systemMessage',
-  ]);
-  const specific = isRecord(output) ? output.hookSpecificOutput : undefined;
+  const { specific, message } = outputWithNotice(stdout);
   expect(isRecord(specific) && Object.keys(specific).toSorted()).toEqual([
     'hookEventName',
     'permissionDecision',
@@ -117,7 +117,7 @@ function denyWithNotice(stdout: string) {
   expect(isRecord(specific) && specific.permissionDecision).toBe('deny');
   return {
     reason: isRecord(specific) ? String(specific.permissionDecisionReason) : '',
-    message: isRecord(output) ? String(output.systemMessage) : '',
+    message: String(message),
   };
 }
 
@@ -145,7 +145,7 @@ test('git commitで始まるコマンドを含まないコマンドでは、chec
       'git status',
     ]) {
       const result = runHook(f, command);
-      expect(result, command).toEqual({ code: 0, stdout: '', stderr: '', ran: [] });
+      expect(result, command).toEqual(noChecks);
     }
   });
 });
@@ -190,12 +190,7 @@ test('check:feedbackが成功すると、何も出さずに終了0で通す', as
 test('commitHookがfalseなら、check:feedbackを実行せず、trueなら実行する', async () => {
   await fixture(feedbackPackage('', { commitHook: false }), async (f) => {
     await change(f);
-    expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [],
-    });
+    expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
     await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify({ commitHook: true }));
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
   });
@@ -212,12 +207,7 @@ test('.feedback-loop.jsonが無いrepoでは、check:feedbackを実行しない'
   const { '.feedback-loop.json': _, ...files } = feedbackPackage('');
   await fixture(files, async (f) => {
     await change(f);
-    expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [],
-    });
+    expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
     await writeFile(join(f.repo, '.feedback-loop.json'), '{}');
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
   });
@@ -225,12 +215,7 @@ test('.feedback-loop.jsonが無いrepoでは、check:feedbackを実行しない'
 
 test('作業ツリーに変更が無ければ、check:feedbackを実行しない', async () => {
   await fixture(feedbackPackage(''), async (f) => {
-    expect(runHook(f, 'git commit --allow-empty -m x', { exit: 1 })).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [],
-    });
+    expect(runHook(f, 'git commit --allow-empty -m x', { exit: 1 })).toEqual(noChecks);
     await change(f);
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
   });
@@ -354,28 +339,28 @@ function packageRunning(script: string) {
   };
 }
 
-test('check:feedbackの中のコマンドが見つからず終了127で終わると、commitを止めるdenyのJSONを1行だけ出す', async () => {
-  await fixture(packageRunning('feedback-loop-missing-command-for-test'), async (f) => {
-    await change(f);
-    const result = runHook(f, 'git commit -m x');
-    expect(result.code).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(denyOutput(result.stdout)).toContain('.: check:feedbackが失敗しました');
-  });
-});
-
-test('check:feedbackの出力が64MBを超えると、commitを止め、denyの理由にENOBUFSを含める', async () => {
-  await fixture(
-    packageRunning(`node -e "process.stdout.write('x'.repeat(65 * 1024 * 1024))"`),
-    async (f) => {
+for (const [name, script, diagnostic] of [
+  [
+    'check:feedbackの中のコマンドが見つからず終了127で終わると、commitを止めるdenyのJSONを1行だけ出す',
+    'feedback-loop-missing-command-for-test',
+    '.: check:feedbackが失敗しました',
+  ],
+  [
+    'check:feedbackの出力が64MBを超えると、commitを止め、denyの理由にENOBUFSを含める',
+    `node -e "process.stdout.write('x'.repeat(65 * 1024 * 1024))"`,
+    'ENOBUFS',
+  ],
+] as const) {
+  test(name, async () => {
+    await fixture(packageRunning(script), async (f) => {
       await change(f);
       const result = runHook(f, 'git commit -m x');
       expect(result.code).toBe(0);
       expect(result.stderr).toBe('');
-      expect(denyOutput(result.stdout)).toContain('ENOBUFS');
-    },
-  );
-});
+      expect(denyOutput(result.stdout)).toContain(diagnostic);
+    });
+  });
+}
 
 test('名前にグロブの文字を含むディレクトリと、それに一致する名前のディレクトリでは、変更のあるpackageでだけcheck:feedbackを実行する', async () => {
   await fixture({ ...feedbackPackage('app*'), ...feedbackPackage('apps') }, async (f) => {
@@ -391,12 +376,7 @@ test('Gitの外の作業ディレクトリでは、何も出さずに通す', as
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
-    expect(runHook(f, 'git commit -m x', { cwd: f.signals })).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [],
-    });
+    expect(runHook(f, 'git commit -m x', { cwd: f.signals })).toEqual(noChecks);
   });
 });
 

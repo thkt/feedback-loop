@@ -1,3 +1,4 @@
+import { expectPartialQuality } from './support/quality-records.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
@@ -52,6 +53,12 @@ function apply(f: Fixture, manager: string, directory = 'workspace') {
   expect(result.code, result.output).toBe(0);
 }
 
+function configuredWorkspace(f: Fixture, manager: string, directory = 'workspace') {
+  apply(f, manager, directory);
+  commitFixture(f.repo, 'configured');
+  return inWorkspace(f, directory);
+}
+
 test('inspectはGitのルートより下のpackageを調べ、設定ファイルとCI定義をGitのルートからも返す', async () => {
   await fixture(nested(cliFiles), async (f) => {
     const before = await snapshot(f.repo);
@@ -95,15 +102,7 @@ test('applyは補助ファイルをpackageのディレクトリへ、エージ�
 test('空白と引用符を含むディレクトリは、節のcdで引用する', async () => {
   const directory = "web app's";
   await fixture(nested(cliFiles, directory), async (f) => {
-    const result = run(f, [
-      setup,
-      'apply',
-      '--repo',
-      join(f.repo, directory),
-      '--feedback-command',
-      'bun run check:affected',
-    ]);
-    expect(result.code, result.output).toBe(0);
+    apply(f, 'bun', directory);
     const agents = await readFile(join(f.repo, 'AGENTS.md'), 'utf8');
     expect(agents).toContain("`web app's/`のコードやテストを変更したら");
     expect(agents).toContain("`cd 'web app'\\''s' && bun run check:feedback`");
@@ -112,9 +111,7 @@ test('空白と引用符を含むディレクトリは、節のcdで引用する
 
 test('packageのディレクトリの中の変更で関連qualityを選び、外だけの変更は変更なしと扱う', async () => {
   await fixture(nested(cliFiles), async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
-    const workspace = inWorkspace(f);
+    const workspace = configuredWorkspace(f, 'bun');
     const classified = expectSuccess(run(workspace, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
@@ -126,10 +123,7 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
     expect(first.output).not.toContain('ASSURANCE_RAN');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 1.5;\n');
     const related = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(related.output).toContain('QUALITY_A');
-    expect(related.output).not.toContain('QUALITY_B');
-    expect(related.output).toContain('quality選択: 1');
-    expect(related.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(related, 1, ['QUALITY_A'], ['QUALITY_B']);
     expect(existsSync(join(f.repo, 'workspace/.feedback-loop-records/records.json'))).toBe(true);
     expect(existsSync(join(f.repo, '.feedback-loop-records'))).toBe(false);
   });
@@ -137,9 +131,7 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
 
 test('Bunは、packageの外の変更が同じブランチにあっても、中の変更が壊し方の記録ファイルだけなら、依存記録がなくてもテストを実行しない', async () => {
   await fixture(nested(cliFiles), async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
-    const workspace = inWorkspace(f);
+    const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
     await writeFile(
       join(f.repo, 'workspace/mutator.accepted.json'),
@@ -155,8 +147,7 @@ test('Bunは、packageの外の変更が同じブランチにあっても、中�
 
 test('gitのdiff.relativeが有効でも、packageのディレクトリの中の変更を数える', async () => {
   await fixture(nested(cliFiles), async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
+    configuredWorkspace(f, 'bun');
     git(f.repo, 'config', 'diff.relative', 'true');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
@@ -179,70 +170,71 @@ test('apply --updateはpackageのディレクトリの生成物をgitの状態�
   });
 });
 
-test('Vitestはpackageの外の変更を、importでつながるテストにだけ反映する', async () => {
-  const files = {
+function vitestFiles(packageManager: string | undefined, testB: string) {
+  return {
     ...cliFiles,
     'package.json': JSON.stringify({
       private: true,
       type: 'module',
-      packageManager: 'npm@11.0.0',
+      packageManager,
       scripts: { check: 'vitest run' },
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
     '.feedback-loop.json': JSON.stringify(vitestConfig(cliConfig)),
     '.gitignore': 'node_modules\n',
     'test/a.test.ts': `${vitestHeader}import { value } from '../src/input.ts';\ntest('a', () => { console.log('QUALITY_A'); expect(value).toBeLessThan(3); });\n`,
-    'test/b.test.ts': `${vitestHeader}import { shared } from '../../shared/util.ts';\ntest('b', () => { console.log('QUALITY_B'); expect(shared).toBeLessThan(3); });\n`,
+    'test/b.test.ts': testB,
     'test/assurance.test.ts': `${vitestHeader}test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n`,
   };
+}
+
+function npmAffected(f: Fixture) {
+  const result = spawnSync('npm', ['run', 'check:affected'], {
+    cwd: join(f.repo, 'workspace'),
+    encoding: 'utf8',
+    timeout: 60000,
+    env: baseEnv(f),
+  });
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
+test('Vitestはpackageの外の変更を、importでつながるテストにだけ反映する', async () => {
+  const files = vitestFiles(
+    'npm@11.0.0',
+    `${vitestHeader}import { shared } from '../../shared/util.ts';\ntest('b', () => { console.log('QUALITY_B'); expect(shared).toBeLessThan(3); });\n`,
+  );
   await fixture({ ...nested(files), 'shared/util.ts': 'export const shared = 1;\n' }, async (f) => {
     await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
-    apply(f, 'npm');
-    commitFixture(f.repo, 'configured');
+    configuredWorkspace(f, 'npm');
     expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toContain(
       '`cd workspace && npm run check:feedback`',
     );
-    const affected = () => {
-      const result = spawnSync('npm', ['run', 'check:affected'], {
-        cwd: join(f.repo, 'workspace'),
-        encoding: 'utf8',
-        timeout: 60000,
-        env: baseEnv(f),
-      });
-      return { code: result.status, output: result.stdout + result.stderr };
-    };
 
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
-    const unrelated = expectFailure(affected());
+    const unrelated = expectFailure(npmAffected(f));
     expect(unrelated.output).toContain('変更なし: テストを実行しません');
 
     await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
-    const outsideOnly = expectSuccess(affected());
-    expect(outsideOnly.output).toContain('QUALITY_B');
-    expect(outsideOnly.output).not.toContain('QUALITY_A');
-    expect(outsideOnly.output).toContain('quality選択: 1');
-    expect(outsideOnly.output).not.toContain('quality全件の理由:');
+    const outsideOnly = expectSuccess(npmAffected(f));
+    expectPartialQuality(outsideOnly, 1, ['QUALITY_B'], ['QUALITY_A']);
 
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
-    const both = expectSuccess(affected());
+    const both = expectSuccess(npmAffected(f));
     expectOutputToContain(both, 'QUALITY_A', 'QUALITY_B');
     expectOutputNotToContain(both, 'ASSURANCE_RAN', 'quality全件の理由:');
 
     // 外の共有コードが壊れたら、中の変更と同時でも失敗として返す。
     await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 3;\n');
-    const broken = expectFailure(affected());
+    const broken = expectFailure(npmAffected(f));
     expect(broken.output).toContain('QUALITY_B');
 
     await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 1;\n');
-    const insideOnly = expectSuccess(affected());
-    expect(insideOnly.output).toContain('QUALITY_A');
-    expect(insideOnly.output).not.toContain('QUALITY_B');
-    expect(insideOnly.output).toContain('quality選択: 1');
-    expect(insideOnly.output).not.toContain('quality全件の理由:');
+    const insideOnly = expectSuccess(npmAffected(f));
+    expectPartialQuality(insideOnly, 1, ['QUALITY_A'], ['QUALITY_B']);
 
     // 外の共有コードを削除しても、importしているテストを選んで失敗として返す。
     await rm(join(f.repo, 'shared/util.ts'));
-    const deleted = expectFailure(affected());
+    const deleted = expectFailure(npmAffected(f));
     expect(deleted.output).toContain('test/b.test.ts');
     expect(deleted.output).not.toContain('quality全件の理由:');
   });
@@ -377,9 +369,7 @@ test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判�
 
 test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内容が違う時点の依存記録を使わない', async () => {
   await fixture({ ...nested(cliFiles), 'bun.lock': '{}\n' }, async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
-    const workspace = inWorkspace(f);
+    const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     expect(run(workspace, ['run', 'check:affected']).code).toBe(0);
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 1;\n');
@@ -399,9 +389,7 @@ test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内
 
 test('Gitのルートより近い祖先のlockfileの変更と削除でも、全qualityを実行する', async () => {
   await fixture({ ...nested(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n' }, async (f) => {
-    apply(f, 'bun', 'apps/web');
-    commitFixture(f.repo, 'configured');
-    const workspace = inWorkspace(f, 'apps/web');
+    const workspace = configuredWorkspace(f, 'bun', 'apps/web');
     await writeFile(join(f.repo, 'apps/bun.lock'), '{"changed":true}\n');
     const changed = expectSuccess(run(workspace, ['run', 'check:affected']));
     expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
@@ -415,8 +403,7 @@ test('Gitのルートより近い祖先のlockfileの変更と削除でも、全
 test('未追跡の祖先のlockfileでも全qualityを実行し、いちばん近いlockfileより遠い祖先のlockfileは外の変更として扱う', async () => {
   // cliFilesのpackage.jsonはpackageManagerにbunを指定している。
   await fixture(nested(cliFiles), async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
+    configuredWorkspace(f, 'bun');
     // workspaceのルートに、はじめてlockfileができた。git addする前である。
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
@@ -425,8 +412,7 @@ test('未追跡の祖先のlockfileでも全qualityを実行し、いちばん�
   await fixture(
     { ...nested(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n', 'bun.lock': '{}\n' },
     async (f) => {
-      apply(f, 'bun', 'apps/web');
-      commitFixture(f.repo, 'configured');
+      configuredWorkspace(f, 'bun', 'apps/web');
       // apps/webが使うのはapps/bun.lockである。Gitのルートのlockfileは別のworkspaceのものである。
       await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
       const result = expectFailure(run(inWorkspace(f, 'apps/web'), ['run', 'check:affected']));
@@ -440,8 +426,7 @@ test('導入時に判定したpackage managerと違うlockfileが祖先にあっ
   await fixture(
     { ...nested(cliFiles), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" },
     async (f) => {
-      apply(f, 'bun');
-      commitFixture(f.repo, 'configured');
+      configuredWorkspace(f, 'bun');
       await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.1'\n");
       const result = expectFailure(run(inWorkspace(f), ['run', 'check:affected']));
       expect(result.output).toContain('変更なし: テストを実行しません');
@@ -452,8 +437,7 @@ test('導入時に判定したpackage managerと違うlockfileが祖先にあっ
 test('worktreeでも、祖先のlockfileから判定し、その変更で全qualityを実行する', async () => {
   const files = { ...cliFiles, 'package.json': unmanagedPackage };
   await fixture({ ...nested(files), 'bun.lock': '{}\n' }, async (f) => {
-    apply(f, 'bun');
-    commitFixture(f.repo, 'configured');
+    configuredWorkspace(f, 'bun');
     // worktreeでは、.gitはディレクトリではなくファイルである。
     const tree = join(f.repo, '..', 'tree');
     git(f.repo, 'worktree', 'add', '-q', '-b', 'tree', tree);
@@ -469,8 +453,7 @@ test('packageにlockfileがあれば、同じpackage managerの祖先のlockfile
   await fixture(
     { ...nested({ ...cliFiles, 'bun.lock': '{}\n' }), 'bun.lock': '{}\n' },
     async (f) => {
-      apply(f, 'bun');
-      commitFixture(f.repo, 'configured');
+      configuredWorkspace(f, 'bun');
       await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
       const result = expectFailure(run(inWorkspace(f), ['run', 'check:affected']));
       expect(result.output).toContain('変更なし: テストを実行しません');
@@ -479,33 +462,15 @@ test('packageにlockfileがあれば、同じpackage managerの祖先のlockfile
 });
 
 test('Vitestは祖先のlockfileの変更で全qualityを実行する', async () => {
-  const files = {
-    ...cliFiles,
-    'package.json': JSON.stringify({
-      private: true,
-      type: 'module',
-      scripts: { check: 'vitest run' },
-      devDependencies: { '@mizchi/mutator': mutatorVersion },
-    }),
-    '.feedback-loop.json': JSON.stringify(vitestConfig(cliConfig)),
-    '.gitignore': 'node_modules\n',
-    'test/a.test.ts': `${vitestHeader}import { value } from '../src/input.ts';\ntest('a', () => { console.log('QUALITY_A'); expect(value).toBeLessThan(3); });\n`,
-    'test/b.test.ts': `${vitestHeader}test('b', () => { console.log('QUALITY_B'); expect(1).toBe(1); });\n`,
-    'test/assurance.test.ts': `${vitestHeader}test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n`,
-  };
+  const files = vitestFiles(
+    undefined,
+    `${vitestHeader}test('b', () => { console.log('QUALITY_B'); expect(1).toBe(1); });\n`,
+  );
   await fixture({ ...nested(files), 'package-lock.json': '{}\n' }, async (f) => {
     await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
-    apply(f, 'npm');
-    commitFixture(f.repo, 'configured');
+    configuredWorkspace(f, 'npm');
     await writeFile(join(f.repo, 'package-lock.json'), '{"changed":true}\n');
-    const result = spawnSync('npm', ['run', 'check:affected'], {
-      cwd: join(f.repo, 'workspace'),
-      encoding: 'utf8',
-      timeout: 60000,
-      env: baseEnv(f),
-    });
-    const output = result.stdout + result.stderr;
-    expect(result.status, output).toBe(0);
+    const { output } = expectSuccess(npmAffected(f));
     expect(output).toContain('quality全件の理由: 全件の入力: ../package-lock.json');
     expect(output).toContain('QUALITY_A');
     expect(output).toContain('QUALITY_B');

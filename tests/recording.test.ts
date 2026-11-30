@@ -1,6 +1,7 @@
+import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
-import { appendFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   config,
@@ -11,7 +12,6 @@ import {
   installedFixture,
   run,
 } from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const base = {
@@ -19,14 +19,6 @@ const base = {
   '.feedback-loop.json': files['.feedback-loop.json'],
   'scripts/collect.ts': files['scripts/collect.ts'],
 };
-
-/** 影響先のない一時ファイルで全qualityを実行して依存記録を作り、変更のない状態へ戻す。 */
-async function recordEveryQuality(f: Fixture, selected: string) {
-  await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const result = expectSuccess(run(f, ['run', 'check:affected']));
-  expect(result.output).toContain(selected);
-  await rm(join(f.repo, 'seed.txt'));
-}
 
 // 比較先をASCIIエスケープで書き、実値と期待値が同時に文字化けして通ることを防ぐ。
 const expectJapanese = "expect(value).toBe('\\u65e5\\u672c\\u8a9e\\ud83c\\udf38');";
@@ -72,10 +64,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
 
       await writeFile(join(f.repo, 'data/settings.toml'), 'name = "feedback"\n\n');
       const tomlChanged = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(tomlChanged.output).toContain('RAN_TOML');
-      expect(tomlChanged.output).not.toContain('RAN_TEXT');
-      expect(tomlChanged.output).toContain('quality選択: 5');
-      expect(tomlChanged.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(tomlChanged, 5, ['RAN_TOML'], ['RAN_TEXT']);
 
       // JSONの変更は残したまま、もう1つのファイルを変える。戻すと記録のhashと食い違い、全件になる。
       await writeFile(
@@ -174,10 +163,7 @@ test('spawns', () => {
 
       await writeFile(join(f.repo, 'src/child-data.json'), '{"value":2}\n\n');
       const result = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(result.output).toContain('RAN_SPAWN');
-      expect(result.output).not.toContain('RAN_OTHER');
-      expect(result.output).toContain('quality選択: 1');
-      expect(result.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(result, 1, ['RAN_SPAWN'], ['RAN_OTHER']);
     },
   );
 });
@@ -262,10 +248,7 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
 
       await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assurance}// changed\n`);
       const changed = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(changed.output).toContain('RAN_USES');
-      expect(changed.output).not.toContain('RAN_OTHER');
-      expect(changed.output).toContain('quality選択: 1');
-      expect(changed.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(changed, 1, ['RAN_USES'], ['RAN_OTHER']);
     },
   );
 });
@@ -286,10 +269,7 @@ test('qualityが別のqualityのテストファイルをimportしていても、
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
     const changed = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(changed.output).toContain('RAN_USER');
-    expect(changed.output).not.toContain('RAN_PLAIN');
-    expect(changed.output).toContain('quality選択: 1');
-    expect(changed.output).not.toContain('quality全件の理由:');
+    expectPartialQuality(changed, 1, ['RAN_USER'], ['RAN_PLAIN']);
   });
 });
 
@@ -300,10 +280,7 @@ for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
       const both = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(both.output).toContain('RAN_USER');
-      expect(both.output).not.toContain('RAN_PLAIN');
-      expect(both.output).toContain('quality選択: 2');
-      expect(both.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(both, 2, ['RAN_USER'], ['RAN_PLAIN']);
     });
   });
 }
@@ -324,10 +301,7 @@ test('名前がテストの規則に合わないテストファイルも、依�
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n// changed\n');
       const changed = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(changed.output).toContain('RAN_LOGIN');
-      expect(changed.output).not.toContain('RAN_OTHER');
-      expect(changed.output).toContain('quality選択: 1');
-      expect(changed.output).not.toContain('quality全件の理由:');
+      expectPartialQuality(changed, 1, ['RAN_LOGIN'], ['RAN_OTHER']);
     },
   );
 });

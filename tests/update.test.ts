@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setup, snapshot } from './support/feedback-loop-batch.ts';
+import { writeConfig, setup, snapshot } from './support/feedback-loop-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { mutatorVersion, pluginManifest } from './support/feedback-loop-skill.ts';
@@ -55,15 +55,17 @@ async function contents(f: Fixture) {
   return Object.fromEntries(entries);
 }
 
-async function installedFromOlderVersion(f: Fixture) {
-  expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
-  const current = await contents(f);
-  for (const path of [runtimePath, recorderPath]) {
-    const older = `${current[path] ?? ''}// older version\n`;
-    await writeFile(join(f.repo, path), older);
-  }
-  commitFixture(f.repo, 'installed from an older version');
-  return current;
+function olderInstallFixture(body: (f: Fixture, current: Record<string, string>) => Promise<void>) {
+  return fixture(files, async (f) => {
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+    const current = await contents(f);
+    for (const path of [runtimePath, recorderPath]) {
+      const older = `${current[path] ?? ''}// older version\n`;
+      await writeFile(join(f.repo, path), older);
+    }
+    commitFixture(f.repo, 'installed from an older version');
+    await body(f, current);
+  });
 }
 
 test('applyは関連実行をcheck:affectedの名前で接続し、test:affectedを接続しない', async () => {
@@ -83,8 +85,7 @@ test('applyは関連実行をcheck:affectedの名前で接続し、test:affected
 });
 
 test('apply --updateはコミット済みの古い生成物を最新へ置き換え、再実行では変更しない', async () => {
-  await fixture(files, async (f) => {
-    const current = await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f, current) => {
     const before = await contents(f);
 
     const conflict = expectFailure(
@@ -123,12 +124,8 @@ for (const { name, runner, eol } of [
   { name: '改行がCRLFでも、', runner: 'bun', eol: '\r\n' },
 ]) {
   test(`apply --updateは、${name}配置済みのバージョンがプラグインのバージョンより新しければ、どのファイルも書き換えず、プラグインの更新を案内して非ゼロ終了する`, async () => {
-    await fixture(files, async (f) => {
-      const current = await installedFromOlderVersion(f);
-      await writeFile(
-        join(f.repo, '.feedback-loop.json'),
-        JSON.stringify({ ...feedbackConfig, runner }),
-      );
+    await olderInstallFixture(async (f, current) => {
+      await writeConfig(f, { ...feedbackConfig, runner });
       const newer = (current[runtimePath] ?? '')
         .replace(
           versionLinePattern,
@@ -184,8 +181,7 @@ for (const { name, rewrite } of [
 }
 
 test('applyは内容が食い違う生成物を拒否し、不足する生成物もpackage.jsonも変更しない', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     await unlink(join(f.repo, runtimePath));
     await writeFile(join(f.repo, 'package.json'), files['package.json']);
     const before = await snapshot(f.repo);
@@ -198,8 +194,7 @@ test('applyは内容が食い違う生成物を拒否し、不足する生成物
 });
 
 test('apply --updateは未コミットの変更がある生成物があれば、どのファイルも変更せず対象を示す', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     await writeFile(join(f.repo, runtimePath), '// edited by hand\n');
     const before = await contents(f);
 
@@ -211,8 +206,7 @@ test('apply --updateは未コミットの変更がある生成物があれば、
 });
 
 test('apply --updateは未追跡の生成物があれば全体を止め、存在しなければ配置する', async () => {
-  await fixture(files, async (f) => {
-    const current = await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f, current) => {
     git(f.repo, 'rm', '--cached', recorderPath);
     const before = await contents(f);
     const result = expectFailure(run(f, ['apply', '--update']));
@@ -225,8 +219,7 @@ test('apply --updateは未追跡の生成物があれば全体を止め、存在
 });
 
 test('apply --updateはpackage scriptsを変更せず差分だけを表示する', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     const changedPackage = await withScripts(f, {
       check: 'bun test test',
       'check:affected': 'echo custom',
@@ -263,8 +256,7 @@ for (const { wrapping, affected } of [
   },
 ]) {
   test(`apply --updateは${wrapping}改名前のtest:affectedを変更せず、check:affectedへ移す差分を表示する`, async () => {
-    await fixture(files, async (f) => {
-      await installedFromOlderVersion(f);
+    await olderInstallFixture(async (f) => {
       const legacyPackage = await withScripts(f, { ...legacyScripts, 'test:affected': affected });
 
       const result = expectSuccess(run(f, ['apply', '--update']));
@@ -285,8 +277,7 @@ for (const { wrapping, affected } of [
 }
 
 test('apply --updateは、test:affectedを呼ぶscriptをすべて示し、名前の一部が重なるだけの呼出しは示さない', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     await withScripts(f, {
       check: 'bun test test',
       'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
@@ -306,8 +297,7 @@ test('apply --updateは、test:affectedを呼ぶscriptをすべて示し、名�
 });
 
 test('apply --updateは、生成するコマンドを含まないcheck:affectedがあっても、包んだ改名前の値を移す先に示す', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     const wrapped = 'dotenv -e .env.sample -- bun scripts/feedback-loop/runtime.mjs affected';
     await withScripts(f, {
       ...legacyScripts,
@@ -347,8 +337,7 @@ test('applyは、包んだ改名前のtest:affectedの値をcheck:affectedへ接
 });
 
 test('apply --updateは、test:affectedを呼ぶだけのcheck:affectedを書き換えの差分に出さず、前後のhookの改名を示す', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     const affected = 'bun scripts/feedback-loop/runtime.mjs affected';
     await withScripts(f, {
       check: 'bun test test',
@@ -386,8 +375,7 @@ test('applyは、--feedback-commandがtest:affectedを呼んでいれば、書�
 });
 
 test('apply --updateは生成するコマンドを含まないtest:affectedを、改名の差分に出さない', async () => {
-  await fixture(files, async (f) => {
-    await installedFromOlderVersion(f);
+  await olderInstallFixture(async (f) => {
     const ownPackage = await withScripts(f, {
       check: 'bun test test',
       'check:affected': 'bun scripts/feedback-loop/runtime.mjs affected',
@@ -407,10 +395,7 @@ test('runnerをBunからVitestへ変えて更新しても配置済みの記録�
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     const recorder = await readFile(join(f.repo, recorderPath), 'utf8');
     commitFixture(f.repo, 'Bun runner installed');
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({ ...feedbackConfig, runner: 'vitest' }),
-    );
+    await writeConfig(f, { ...feedbackConfig, runner: 'vitest' });
     expectSuccess(run(f, ['apply', '--update']));
     expect(await readFile(join(f.repo, recorderPath), 'utf8')).toBe(recorder);
   });

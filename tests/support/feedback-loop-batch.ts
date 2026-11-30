@@ -1,6 +1,7 @@
+import { vitestModules } from './vitest.ts';
 import { expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, header, recordFile } from './runner-affected.ts';
 import type { Fixture } from './runner-affected.ts';
@@ -42,6 +43,10 @@ export const files = {
   'test/b.test.ts': header + "test('b', () => expect(1).toBe(1));\n",
 };
 
+export function writeConfig(f: Fixture, value: unknown) {
+  return writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(value));
+}
+
 export function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}, timeoutMs = 15000) {
   const result = spawnSync(process.execPath, args, {
     cwd: f.repo,
@@ -64,6 +69,17 @@ export function installed(f: Fixture) {
   expect(applied.code, applied.output).toBe(0);
   commitFixture(f.repo, 'configured');
 }
+
+export async function linkModules(directory: string) {
+  await symlink(vitestModules, join(directory, 'node_modules'));
+}
+
+export const installedFixtureWithModules: typeof fixture = (initialFiles, body) =>
+  fixture(initialFiles, async (f) => {
+    await linkModules(f.repo);
+    installed(f);
+    return body(f);
+  });
 
 export const installedFixture: typeof fixture = (initialFiles, body) =>
   fixture(initialFiles, (f) => {

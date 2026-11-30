@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
+  writeConfig,
   applyFeedback,
   config,
   files,
@@ -111,10 +112,7 @@ for (const { workers, limit } of [
 test('bunArgsのnullは配置前に拒否する', async () => {
   await fixture(files, async (f) => {
     const originalPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({ ...config, bunArgs: null }),
-    );
+    await writeConfig(f, { ...config, bunArgs: null });
     const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
     expect(rejected.output).toContain('bunArgsは空でない文字列の配列で指定してください');
     expect(existsSync(join(f.repo, 'scripts/feedback-loop'))).toBe(false);
@@ -182,7 +180,7 @@ for (const { name, value, diagnostic } of [
   test(`${name}設定は配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
       const originalPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(value));
+      await writeConfig(f, value);
       const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
       expect(rejected.output).toContain(`setup-feedback-loop未完了: ${diagnostic}`);
       expect(existsSync(join(f.repo, 'scripts/feedback-loop'))).toBe(false);
@@ -409,10 +407,7 @@ test('収集と分岐点の取得の両方が失敗したら、完了の順に�
     git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
     commitFixture(f.repo, 'unrelated');
     git(f.repo, 'checkout', '-q', 'main');
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({ ...config, base: 'unrelated' }),
-    );
+    await writeConfig(f, { ...config, base: 'unrelated' });
     await writeFile(join(f.repo, 'scripts/collect.ts'), 'console.log("[]");\n');
     const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません');

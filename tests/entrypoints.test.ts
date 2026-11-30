@@ -20,41 +20,17 @@ import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
-for (const { manager, otherManager, runner, packageManager, runnerConfig, testHeader } of [
-  {
-    manager: 'bun',
-    otherManager: 'npm',
-    runner: 'bun',
-    packageManager: 'bun@1.4.4',
-    runnerConfig: config,
-    testHeader: header,
-  },
-  {
-    manager: 'npm',
-    otherManager: 'bun',
-    runner: 'vitest',
-    packageManager: 'npm@11.0.0',
-    runnerConfig: createVitestConfig(config),
-    testHeader: vitestHeader,
-  },
-  {
-    manager: 'npm',
-    otherManager: 'bun',
-    runner: 'bun',
-    packageManager: 'npm@11.0.0',
-    runnerConfig: config,
-    testHeader: header,
-  },
-  {
-    manager: 'bun',
-    otherManager: 'npm',
-    runner: 'vitest',
-    packageManager: 'bun@1.4.4',
-    runnerConfig: createVitestConfig(config),
-    testHeader: vitestHeader,
-  },
-]) {
+for (const [manager, runner] of [
+  ['bun', 'bun'],
+  ['npm', 'vitest'],
+  ['npm', 'bun'],
+  ['bun', 'vitest'],
+] as const) {
   test(`生成入口は${manager}管理・${runner} runnerに対応する再実行方法を案内する`, async () => {
+    const otherManager = manager === 'bun' ? 'npm' : 'bun';
+    const packageManager = manager === 'bun' ? 'bun@1.4.4' : 'npm@11.0.0';
+    const runnerConfig = runner === 'bun' ? config : createVitestConfig(config);
+    const testHeader = runner === 'bun' ? header : vitestHeader;
     const targetConfig = {
       ...runnerConfig,
       runner,
@@ -301,65 +277,37 @@ for (const { scenario, command, source, diagnostic } of [
   });
 }
 
-const skipped = header + "test.skip('unexecuted', () => expect(1).toBe(2));\n";
-const todo = header + "test.todo('unexecuted', () => expect(1).toBe(2));\n";
-
 // allowSkippedの既定はtrueである。全件が未実行なら、許可していても成功にしない。
-for (const { allowSkipped, kind, unexecuted, mixedCode, mixedDiagnostic, noneDiagnostic } of [
-  {
-    allowSkipped: undefined,
-    kind: 'skip',
-    unexecuted: skipped,
-    mixedCode: 0,
-    mixedDiagnostic: '選択したqualityが成功しました',
-    noneDiagnostic: '未実行: 選択したテストがすべてskipされています',
-  },
-  {
-    allowSkipped: undefined,
-    kind: 'todo',
-    unexecuted: todo,
-    mixedCode: 0,
-    mixedDiagnostic: '選択したqualityが成功しました',
-    noneDiagnostic: '未実行: 選択したテストがすべてskipされています',
-  },
-  {
-    allowSkipped: false,
-    kind: 'skip',
-    unexecuted: skipped,
-    mixedCode: 1,
-    mixedDiagnostic: '許可されていないskipがあります',
-    noneDiagnostic: '許可されていないskipがあります',
-  },
-  {
-    allowSkipped: false,
-    kind: 'todo',
-    unexecuted: todo,
-    mixedCode: 1,
-    mixedDiagnostic: '許可されていないskipがあります',
-    noneDiagnostic: '許可されていないskipがあります',
-  },
-]) {
-  test(`Bun生成入口はallowSkipped=${String(allowSkipped)}で、${kind}を含む実行と全件の未実行を区別する`, async () => {
-    await fixture(
-      {
-        ...files,
-        '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped }),
-      },
-      async (f) => {
-        apply(f);
-        await writeFile(join(f.repo, 'test/b.test.ts'), unexecuted);
-        const mixed = run(f, ['run', 'check:feedback']);
-        expect(mixed.output).toContain('QUALITY_A');
-        expect(mixed.code, mixed.output).toBe(mixedCode);
-        expect(mixed.output).toContain(mixedDiagnostic);
+for (const allowSkipped of [undefined, false]) {
+  const mixedCode = allowSkipped === false ? 1 : 0;
+  const forbidden = '許可されていないskipがあります';
+  const mixedDiagnostic = allowSkipped === false ? forbidden : '選択したqualityが成功しました';
+  const noneDiagnostic =
+    allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
+  for (const kind of ['skip', 'todo']) {
+    const unexecuted = header + `test.${kind}('unexecuted', () => expect(1).toBe(2));\n`;
+    test(`Bun生成入口はallowSkipped=${String(allowSkipped)}で、${kind}を含む実行と全件の未実行を区別する`, async () => {
+      await fixture(
+        {
+          ...files,
+          '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped }),
+        },
+        async (f) => {
+          apply(f);
+          await writeFile(join(f.repo, 'test/b.test.ts'), unexecuted);
+          const mixed = run(f, ['run', 'check:feedback']);
+          expect(mixed.output).toContain('QUALITY_A');
+          expect(mixed.code, mixed.output).toBe(mixedCode);
+          expect(mixed.output).toContain(mixedDiagnostic);
 
-        await writeFile(join(f.repo, 'test/a.test.ts'), unexecuted);
-        const none = expectFailure(run(f, ['run', 'check:feedback']));
-        expect(none.output).toContain(noneDiagnostic);
-        expectOutputNotToContain(none, 'QUALITY_A', 'ASSURANCE_RAN');
-      },
-    );
-  });
+          await writeFile(join(f.repo, 'test/a.test.ts'), unexecuted);
+          const none = expectFailure(run(f, ['run', 'check:feedback']));
+          expect(none.output).toContain(noneDiagnostic);
+          expectOutputNotToContain(none, 'QUALITY_A', 'ASSURANCE_RAN');
+        },
+      );
+    });
+  }
 }
 
 test('明示依存の入力とquality自身を同時に変更しても、変更したテストを実行する', async () => {
@@ -416,45 +364,35 @@ const oldPathFiles = {
     "import { existsSync } from 'node:fs'; test('required input', () => { console.log('OLD_PATH_QUALITY'); expect(existsSync('data/value.json')).toBe(true); });\n",
 };
 
-test('入力を削除すると、削除したパスに対応するqualityも実行して失敗を返す', async () => {
-  await fixture(oldPathFiles, async (f) => {
-    apply(f);
-    commitFixture(f.repo, '旧パスの依存を設定');
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = expectSuccess(run(f, ['run', 'check:affected']));
-    expectOutputToContain(recorded, 'QUALITY_A', 'OLD_PATH_QUALITY');
+for (const [action, oldPath] of [
+  ['削除', '削除した'],
+  ['改名', '改名前の'],
+] as const) {
+  test(`入力を${action}すると、${oldPath}パスに対応するqualityも実行して失敗を返す`, async () => {
+    await fixture(oldPathFiles, async (f) => {
+      apply(f);
+      commitFixture(f.repo, '旧パスの依存を設定');
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const recorded = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(recorded, 'QUALITY_A', 'OLD_PATH_QUALITY');
 
-    await unlink(join(f.repo, 'data/value.json'));
-    const affected = run(f, ['run', 'check:feedback']);
-    expectOutputToContain(affected, 'QUALITY_A', 'OLD_PATH_QUALITY');
-    expect(affected.output).not.toContain('ASSURANCE_RAN');
-    expect(affected.code, affected.output).toBe(1);
+      if (action === '削除') {
+        await unlink(join(f.repo, 'data/value.json'));
+      } else {
+        await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
+        // 改名先も既知の入力にし、未知入力による全件実行で旧パスの欠落を隠さない。
+        git(f.repo, 'add', 'data/value.json', 'data/moved.json');
+      }
+      const affected = run(f, ['run', 'check:feedback']);
+      expectOutputToContain(affected, 'QUALITY_A', 'OLD_PATH_QUALITY');
+      expect(affected.output).not.toContain('ASSURANCE_RAN');
+      expect(affected.code, affected.output).toBe(1);
 
-    await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
-    expectSuccess(run(f, ['run', 'check:feedback']));
-  });
-}, 60000);
-
-test('入力を改名すると、改名前のパスに対応するqualityも実行して失敗を返す', async () => {
-  await fixture(oldPathFiles, async (f) => {
-    apply(f);
-    commitFixture(f.repo, '旧パスの依存を設定');
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = expectSuccess(run(f, ['run', 'check:affected']));
-    expectOutputToContain(recorded, 'QUALITY_A', 'OLD_PATH_QUALITY');
-
-    await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
-    // 改名先も既知の入力にし、未知入力による全件実行で旧パスの欠落を隠さない。
-    git(f.repo, 'add', 'data/value.json', 'data/moved.json');
-    const affected = run(f, ['run', 'check:feedback']);
-    expectOutputToContain(affected, 'QUALITY_A', 'OLD_PATH_QUALITY');
-    expect(affected.output).not.toContain('ASSURANCE_RAN');
-    expect(affected.code, affected.output).toBe(1);
-
-    await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
-    expectSuccess(run(f, ['run', 'check:feedback']));
-  });
-}, 60000);
+      await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
+      expectSuccess(run(f, ['run', 'check:feedback']));
+    });
+  }, 60000);
+}
 
 test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選択の根拠にしない', async () => {
   await fixture(files, async (f) => {
@@ -515,15 +453,12 @@ test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる
       );
       expect(classified.output).not.toContain('COLLECT_ENV_LEAK');
 
-      const affected = expectSuccess(run(f, ['--no-env-file', 'run', 'check:affected'], env));
-      expect(affected.output).not.toContain('COLLECT_ENV_LEAK');
-      expectOutputToContain(affected, 'QUALITY_A', 'ENV_QUALITY');
-      expect(affected.output).not.toContain('ASSURANCE_RAN');
-
-      const feedback = expectSuccess(run(f, ['--no-env-file', 'run', 'check:feedback'], env));
-      expect(feedback.output).not.toContain('COLLECT_ENV_LEAK');
-      expectOutputToContain(feedback, 'QUALITY_A', 'ENV_QUALITY');
-      expect(feedback.output).not.toContain('ASSURANCE_RAN');
+      for (const command of ['check:affected', 'check:feedback']) {
+        const result = expectSuccess(run(f, ['--no-env-file', 'run', command], env));
+        expect(result.output).not.toContain('COLLECT_ENV_LEAK');
+        expectOutputToContain(result, 'QUALITY_A', 'ENV_QUALITY');
+        expect(result.output).not.toContain('ASSURANCE_RAN');
+      }
     },
   );
 }, 60000);
