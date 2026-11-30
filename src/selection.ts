@@ -54,8 +54,15 @@ export type Selection =
       files: string[];
       assuranceReach: string[];
       verified: string[];
+      ignoredButUsed: string[];
     }
-  | { kind: 'some'; files: string[]; assuranceReach: string[]; verified: string[] }
+  | {
+      kind: 'some';
+      files: string[];
+      assuranceReach: string[];
+      verified: string[];
+      ignoredButUsed: string[];
+    }
   // qualityに届かない変更が、すべてignoredChangesの宣言か、壊し方の記録ファイルか、assuranceのテストファイルか、assuranceにしか届かない変更である。
   | ({ kind: 'exempt' } & Exempt)
   // 実行するテストがなく、宣言された変更もassuranceの変更もない。
@@ -84,6 +91,20 @@ function unreachedReason(
     return path === mutantsRecordFile ? 'mutantsRecord' : 'ignored';
   }
   return !mapped && reachesAssurance.has(path) ? 'assuranceReach' : 'unreached';
+}
+
+function ignoredButUsedPaths(
+  changes: Change[],
+  config: FeedbackConfig,
+  declared: Set<string>,
+  reachability: Reachability | undefined,
+) {
+  const reachesTests = (path: string) => (reachability?.reached.get(path)?.length ?? 0) > 0;
+  return changes
+    .filter(
+      ({ path }) => ignoresChange(path, config) && (!declared.has(path) || reachesTests(path)),
+    )
+    .map(({ path }) => path);
 }
 
 function onlyMutantsRecord(
@@ -164,6 +185,7 @@ export async function selectQuality(
     }
     reached.forEach((file) => selected.add(file));
   }
+  const ignoredButUsed = ignoredButUsedPaths(changes, config, declared, reachability);
   const record = source.fullRunReason;
   if (fullRun.length + unreached.length > 0 || record !== undefined) {
     const untracked = new Set(affected.untracked);
@@ -181,6 +203,7 @@ export async function selectQuality(
       files: quality,
       assuranceReach: exempt.assuranceReach,
       verified: exempt.verified,
+      ignoredButUsed,
     };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -190,6 +213,7 @@ export async function selectQuality(
       files,
       assuranceReach: exempt.assuranceReach,
       verified: exempt.verified,
+      ignoredButUsed,
     };
   }
   return Object.values(exempt).some((paths) => paths.length > 0)
@@ -203,6 +227,10 @@ export function isFullRunInput(
   config: FeedbackConfig,
 ) {
   return lockfileChanges.includes(path) || requiresFullRun(path, config);
+}
+
+export function ignoredButUsedReport(paths: string[]) {
+  return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${paths.map(shownPath).join(', ')}`;
 }
 
 export function verifiedReport(paths: string[]) {

@@ -278,7 +278,48 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
       expect(ignored.output).toContain(
         '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません',
       );
-      expectOutputNotToContain(ignored, '(pass)', '選択したqualityが成功しました');
+      expectOutputNotToContain(
+        ignored,
+        '(pass)',
+        '選択したqualityが成功しました',
+        'ignoredChangesの指定を見直してください',
+      );
+    },
+  );
+});
+
+function reviewIgnoredLine(path: string) {
+  return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${path}`;
+}
+
+test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、宣言の見直しを案内する', async () => {
+  await installedFixture(
+    { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+    async (f) => {
+      await recordEveryQuality(f);
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const result = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(result, 1, [passedLine('a')], [passedLine('b')]);
+      expect(result.stdout.split('\n')).toContain(reviewIgnoredLine('src/input.ts'));
+    },
+  );
+});
+
+test('BunはignoredChangesに当たる変更をqualityがreadFileSyncで読むなら、そのテストを実行し、宣言の見直しを案内する', async () => {
+  await installedFixture(
+    {
+      ...files,
+      '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['public/**'] }),
+      'public/manifest.json': '{"value":1}\n',
+      'test/b.test.ts': `${header}import { readFileSync } from 'node:fs';
+test('b', () => expect(readFileSync('public/manifest.json', 'utf8')).toContain('value'));\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f);
+      await writeFile(join(f.repo, 'public/manifest.json'), '{"value":2}\n');
+      const result = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(result, 1, [passedLine('b')], [passedLine('a')]);
+      expect(result.stdout.split('\n')).toContain(reviewIgnoredLine('public/manifest.json'));
     },
   );
 });

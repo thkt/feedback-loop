@@ -613,6 +613,10 @@ function unreachedReason(path, config, declared, reachesAssurance) {
   }
   return !mapped && reachesAssurance.has(path) ? "assuranceReach" : "unreached";
 }
+function ignoredButUsedPaths(changes, config, declared, reachability) {
+  const reachesTests = (path) => (reachability?.reached.get(path)?.length ?? 0) > 0;
+  return changes.filter(({ path }) => ignoresChange(path, config) && (!declared.has(path) || reachesTests(path))).map(({ path }) => path);
+}
 function onlyMutantsRecord({ changed, outside }, declared, runner) {
   const outsideMayReachTests = runner === "vitest" && outside.length > 0;
   return changed.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReachTests;
@@ -659,6 +663,7 @@ async function selectQuality({ root, config, quality, changes: affected, verifie
     }
     reached.forEach((file) => selected.add(file));
   }
+  const ignoredButUsed = ignoredButUsedPaths(changes, config, declared, reachability);
   const record = source.fullRunReason;
   if (fullRun.length + unreached.length > 0 || record !== undefined) {
     const untracked = new Set(affected.untracked);
@@ -675,7 +680,8 @@ async function selectQuality({ root, config, quality, changes: affected, verifie
       reasons,
       files: quality,
       assuranceReach: exempt.assuranceReach,
-      verified: exempt.verified
+      verified: exempt.verified,
+      ignoredButUsed
     };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -684,13 +690,17 @@ async function selectQuality({ root, config, quality, changes: affected, verifie
       kind: "some",
       files,
       assuranceReach: exempt.assuranceReach,
-      verified: exempt.verified
+      verified: exempt.verified,
+      ignoredButUsed
     };
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
 }
 function isFullRunInput(path, { lockfileChanges }, config) {
   return lockfileChanges.includes(path) || requiresFullRun(path, config);
+}
+function ignoredButUsedReport(paths) {
+  return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${paths.map(shownPath).join(", ")}`;
 }
 function verifiedReport(paths) {
   return `全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: ${paths.map(shownPath).join(", ")}`;
@@ -1309,6 +1319,9 @@ async function runBunTests(ctx) {
   if (selected.kind === "exempt" || selected.kind === "none") {
     return selected;
   }
+  if (selected.ignoredButUsed.length > 0) {
+    console.log(ignoredButUsedReport(selected.ignoredButUsed));
+  }
   if (selected.kind === "all") {
     fullRunReport(selected.reasons).forEach((line) => console.log(line));
   }
@@ -1525,6 +1538,9 @@ async function runVitestTests(ctx) {
   }
   if (selected.kind === "exempt" || selected.kind === "none") {
     return selected;
+  }
+  if (selected.ignoredButUsed.length > 0) {
+    console.log(ignoredButUsedReport(selected.ignoredButUsed));
   }
   const selection = selected.kind === "all" ? ["run", ...quality] : ["related", ...selected.files, "--run"];
   if (selected.kind === "all") {

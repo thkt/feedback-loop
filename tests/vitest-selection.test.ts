@@ -236,6 +236,11 @@ function withConfig(extra: Record<string, unknown>) {
 }
 
 const ignoredOnly = '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません';
+const reviewIgnored = 'ignoredChangesの指定を見直してください';
+
+function reviewIgnoredLine(...paths: string[]) {
+  return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${paths.join(', ')}`;
+}
 
 test('VitestはignoredChangesに当たる届かない変更だけなら、テストを実行せず終了0で終える', async () => {
   await configuredFixture(withConfig({ ignoredChanges: ['docs/**', '*.md'] }), async (f) => {
@@ -246,8 +251,31 @@ test('VitestはignoredChangesに当たる届かない変更だけなら、テス
     expect(output).toContain(ignoredOnly);
     expect(output).not.toContain('quality全件の理由:');
     expect(output).not.toContain('選択したqualityが成功しました');
+    expect(output).not.toContain(reviewIgnored);
     expect(ran).toEqual([]);
   });
+}, 120000);
+
+test('VitestはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、実行の前に宣言の見直しを案内する', async () => {
+  await configuredFixture(
+    {
+      ...withConfig({ ignoredChanges: ['public/**'] }),
+      'public/asset.ts': 'export const asset = 1;\n',
+      'test/asset.test.ts': quality('asset', "import '../public/asset.ts';"),
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'public/asset.ts'), 'export const asset = 2;\n');
+      const { output, ran } = await affected(f);
+      expect(ran, output).toEqual(['asset']);
+      expect(output).not.toContain('quality全件の理由:');
+      const lines = output.split('\n');
+      const notice = lines.indexOf(reviewIgnoredLine('public/asset.ts'));
+      expect(notice, output).toBeGreaterThanOrEqual(0);
+      expect(notice, output).toBeLessThan(
+        lines.findIndex((line) => line.includes('test/asset.test.ts')),
+      );
+    },
+  );
 }, 120000);
 
 test('Vitestは壊し方の記録ファイルだけの変更なら、ignoredChangesに書かなくても、テストを実行せず終了0で終える', async () => {
@@ -283,11 +311,15 @@ test('VitestはignoredChangesに当たっても、globalChangesと明示依存�
     const mapped = await affected(f);
     expect(mapped.ran, mapped.output).toEqual(['data']);
     expect(mapped.output).not.toContain('quality全件の理由:');
+    expect(mapped.output.split('\n')).toContain(reviewIgnoredLine('data/mapped.json'));
     await mkdir(join(f.repo, 'docs'));
     await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
     const global = await affected(f);
     expect(global.ran, global.output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
     expect(global.output).toContain('docs/note.md');
+    expect(global.output.split('\n')).toContain(
+      reviewIgnoredLine('data/mapped.json', 'docs/note.md'),
+    );
   });
 }, 120000);
 
