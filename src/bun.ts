@@ -163,6 +163,7 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
           inputsByTest.set(test, new Set([...(inputsByTest.get(test) ?? []), path]));
         }
       }
+      const unrecorded = quality.filter((file) => !inputsByTest.has(file));
       return {
         reached: new Map(
           changed.map((path) => [
@@ -171,7 +172,8 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
           ]),
         ),
         // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
-        always: quality.filter((file) => !inputsByTest.has(file)),
+        always: unrecorded,
+        unrecorded,
       };
     },
   });

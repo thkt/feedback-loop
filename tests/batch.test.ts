@@ -426,6 +426,18 @@ const mappedToEveryQuality = {
   }),
 };
 
+test('Bunは依存記録が無いとき、変更が明示依存で全qualityへ届いても、どのテストにも届かない未追跡のファイルの扱い方を案内しない', async () => {
+  await installedFixture(mappedToEveryQuality, async (f) => {
+    await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
+    await writeFile(join(f.repo, 'debug.har'), '{}\n');
+    const result = expectSuccess(run(f, ['run', 'check:affected']));
+    expect(result.stdout.split('\n'), result.output).toContain(
+      'quality全件の理由: 未追跡: debug.har; 依存記録がありません',
+    );
+    expect(result.output).not.toContain(untrackedGuidance);
+  });
+});
+
 test('依存記録がなければ、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る', async () => {
   await installedFixture(mappedToEveryQuality, async (f) => {
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');

@@ -74,7 +74,8 @@ async function reachByVitest(
   // 依存記録の照会は、記録のないテストをどの変更にも届くテストとして返します。
   // 記録のないqualityは、変更に届いた先とせず、変更によらず選びます。届く先のない変更を全件へ広げる判定を残すためです。
   const unrecorded = new Set(records ? await query([runtimePath], true) : []);
-  always.push(...quality.filter((file) => unrecorded.has(file)));
+  const unrecordedQuality = quality.filter((file) => unrecorded.has(file));
+  always.push(...unrecordedQuality);
   const reachOf = async (...paths: string[]) => {
     const graph = await query(paths, false);
     const recorded = records
@@ -118,7 +119,7 @@ async function reachByVitest(
   if (outside.length > 0) {
     always.push(...(await reachOf(...outside)).targets);
   }
-  return { reached, always, reachesAssurance };
+  return { reached, always, unrecorded: unrecordedQuality, reachesAssurance };
 }
 
 async function selectVitest(ctx: TestContext, apiPath: string) {
@@ -131,7 +132,12 @@ async function selectVitest(ctx: TestContext, apiPath: string) {
       const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path));
       const pending = [...inside, ...ctx.changes.outside];
       if (pending.length === 0) {
-        return { reached: new Map<string, string[]>(), always: [], reachesAssurance: new Set() };
+        return {
+          reached: new Map<string, string[]>(),
+          always: [],
+          unrecorded: [],
+          reachesAssurance: new Set(),
+        };
       }
       const api: unknown = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);
