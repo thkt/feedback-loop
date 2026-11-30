@@ -1,9 +1,10 @@
 import { vitestConfig as createVitestConfig, vitestHeader } from './support/vitest.ts';
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, run, installedFixtureWithModules } from './support/feedback-loop-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { verifiedPath } from '../src/records.ts';
 
 // DROP_Bを設定すると、Vitestの設定がtest/b.test.tsを除外する。収集のコマンドはbを一覧に含めたままである。
 const vitestFiles = {
@@ -41,6 +42,7 @@ for (const { title, changedPath, dependencies, selected } of [
         await writeFile(join(f.repo, changedPath), 'export const value = 2;\n');
         const control = expectSuccess(run(f, ['run', 'check:affected'], {}, 60000));
         expect(control.output).toContain(`quality選択: ${selected}`);
+        await rm(verifiedPath(f.repo), { force: true });
         const missing = expectFailure(run(f, ['run', 'check:affected'], { DROP_B: '1' }, 60000));
         expect(missing.output).toContain('Vitestの選択したテストの結果が欠落しています');
         expect(missing.output).not.toContain('選択したqualityが成功しました');

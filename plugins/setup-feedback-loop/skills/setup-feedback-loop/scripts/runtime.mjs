@@ -643,7 +643,7 @@ async function selectQuality({ root, config, quality, changes: affected, verifie
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: "exempt", ...exempt };
   }
-  const inputs = changed.filter(forcesFullRun);
+  const inputs = changed.filter((path) => forcesFullRun(path) && !verified.has(path));
   const removed = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
   const deleted = removed.filter((path) => !verified.has(path));
   const fullRun = [...inputs, ...deleted];
@@ -1484,7 +1484,7 @@ async function selectVitest(ctx, apiPath) {
       if (fullRunKnown) {
         return;
       }
-      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path));
+      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
       const pending = [...inside, ...ctx.changes.outside];
       if (pending.length === 0) {
         return {
@@ -2603,7 +2603,7 @@ async function affected(root, config, run, specified) {
   assert12(outcome.kind !== "none", "変更なし: テストを実行しません");
   if (outcome.kind === "ran") {
     if (outcome.full) {
-      saveVerified(verified, changed.filter((path) => !isFullRunInput(path, compared.value, config)));
+      saveVerified(verified, changed);
     }
     console.log("選択したqualityが成功しました。全体checkの成功ではありません");
     return;

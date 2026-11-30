@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { commandRunner } from '../src/command.ts';
+import { verifiedPath } from '../src/records.ts';
 import {
   config,
   files,
@@ -93,6 +94,7 @@ test('a', async () => {
         await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
         const control = expectSuccess(run(f, ['run', 'check:affected']));
         expect(control.output).toContain('quality選択: 2');
+        await rm(verifiedPath(f.repo), { force: true });
         const cancelled = await cancelWithoutLeftovers(f, nodeRuntime, how);
         expect(cancelled.aliveBefore).toEqual([true, true]);
         expect(cancelled.code, cancelled.output).toBe(code);

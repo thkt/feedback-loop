@@ -11,6 +11,7 @@ import { runtimePath } from './installed.ts';
 import {
   fullRunReport,
   ignoredButUsedReport,
+  isFullRunInput,
   selectQuality,
   verifiedReport,
   type TestContext,
@@ -130,7 +131,9 @@ async function selectVitest(ctx: TestContext, apiPath: string) {
       if (fullRunKnown) {
         return undefined;
       }
-      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path));
+      const inside = changes
+        .map(({ path }) => path)
+        .filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
       const pending = [...inside, ...ctx.changes.outside];
       if (pending.length === 0) {
         return {

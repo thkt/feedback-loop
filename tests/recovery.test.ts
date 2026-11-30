@@ -530,3 +530,24 @@ test('Bunは依存記録のある状態で全件の実行で確かめた中身�
     );
   });
 });
+
+test('Bunは依存記録のある状態で全件の実行で確かめた中身のままのpackage.jsonの変更を、次の実行で全件の理由にしない', async () => {
+  await installedFixture(files, async (f) => {
+    await recordEveryQuality(f);
+    git(f.repo, 'checkout', '-b', 'feature');
+    const path = join(f.repo, 'package.json');
+    const manifest: unknown = JSON.parse(await readFile(path, 'utf8'));
+    assertObject(manifest);
+    await writeFile(path, JSON.stringify({ ...manifest, description: 'changed' }, null, 2));
+    commitFixture(f.repo, 'package.jsonを変える');
+
+    const first = expectSuccess(run(f, ['run', 'check:affected']));
+    expect(first.output).toContain('quality全件の理由: 全件の入力: package.json');
+
+    const second = expectSuccess(run(f, ['run', 'check:affected']));
+    expectOutputNotToContain(second, 'quality全件の理由:');
+    expect(second.output).toContain(
+      '全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: package.json',
+    );
+  });
+});

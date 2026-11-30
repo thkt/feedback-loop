@@ -248,6 +248,19 @@ test('契約で取消として受けるシグナルを並べた文は1つだけ�
   expect(String(sentences[0]).split('・')).toEqual([...cancellationSignals]);
 });
 
+test('契約のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
+  const contract = await bundledReference('contract.md');
+  const paragraph = contract
+    .split('\n')
+    .find((line) =>
+      line.startsWith('導入したブランチで、対象が0件のときにコマンドを実行しないこと'),
+    );
+  expect(paragraph).toBeDefined();
+  expect(paragraph).toContain('導入の変更をcommit');
+  expect(paragraph).toContain('`--base HEAD`を足して直接実行');
+  expect(paragraph).not.toContain('](#');
+});
+
 test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkには分類検査を残す', async () => {
   const root = join(import.meta.dir, '..');
   const pkg: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));

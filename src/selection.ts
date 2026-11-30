@@ -156,7 +156,7 @@ export async function selectQuality(
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: 'exempt', ...exempt };
   }
-  const inputs = changed.filter(forcesFullRun);
+  const inputs = changed.filter((path) => forcesFullRun(path) && !verified.has(path));
   const removed =
     config.runner === 'vitest'
       ? changed.filter(

@@ -15,9 +15,10 @@ import {
 } from './support/feedback-loop-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
+import { verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 for (const [manager, runner] of [
@@ -137,6 +138,7 @@ test('prepared', () => {
       const feedback = async (prepareFail: string) => {
         await writeFile(log, '');
         await writeFile(ready, 'not ready');
+        await rm(verifiedPath(f.repo), { force: true });
         return run(f, ['run', 'check:feedback'], { ...env, PREPARE_FAIL: prepareFail });
       };
 
@@ -454,6 +456,7 @@ test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる
       expect(classified.output).not.toContain('COLLECT_ENV_LEAK');
 
       for (const command of ['check:affected', 'check:feedback']) {
+        await rm(verifiedPath(f.repo), { force: true });
         const result = expectSuccess(run(f, ['--no-env-file', 'run', command], env));
         expect(result.output).not.toContain('COLLECT_ENV_LEAK');
         expectOutputToContain(result, 'QUALITY_A', 'ENV_QUALITY');
