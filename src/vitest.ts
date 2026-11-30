@@ -8,7 +8,13 @@ import { pathToFileURL } from 'node:url';
 import { assertObject } from './values.ts';
 import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
-import { fullRunReport, selectQuality, type TestContext, type TestOutcome } from './selection.ts';
+import {
+  fullRunReport,
+  selectQuality,
+  verifiedReport,
+  type TestContext,
+  type TestOutcome,
+} from './selection.ts';
 
 type VitestAPI = {
   parseCLI: (args: string[]) => { options: Record<string, unknown> };
@@ -184,6 +190,9 @@ export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
       `assuranceのテストにしか届かない変更は、このコマンドでは確かめません。全体checkとCIで実行します: ${selected.assuranceReach.join(', ')}`,
     );
   }
+  if (selected.kind !== 'none' && selected.verified.length > 0) {
+    console.log(verifiedReport(selected.verified));
+  }
   if (selected.kind === 'exempt' || selected.kind === 'none') {
     return selected;
   }
@@ -245,5 +254,5 @@ export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  return { kind: 'ran' };
+  return { kind: 'ran', full: selected.kind === 'all' };
 }

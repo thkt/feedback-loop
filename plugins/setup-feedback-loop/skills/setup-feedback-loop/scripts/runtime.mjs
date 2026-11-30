@@ -2,8 +2,8 @@
 // バージョン: 0.5.6
 // src/runtime.ts
 import assert12 from "node:assert/strict";
-import { readFileSync as readFileSync5 } from "node:fs";
-import { basename, join as join11 } from "node:path";
+import { readFileSync as readFileSync6 } from "node:fs";
+import { basename, join as join12 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -617,9 +617,9 @@ function onlyMutantsRecord({ changed, outside }, declared, runner) {
   const outsideMayReachTests = runner === "vitest" && outside.length > 0;
   return changed.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReachTests;
 }
-async function selectQuality({ root, config, quality, changes: affected }, source) {
-  const { changed, lockfileChanges } = affected;
-  const forcesFullRun = (path) => lockfileChanges.includes(path) || requiresFullRun(path, config);
+async function selectQuality({ root, config, quality, changes: affected, verified }, source) {
+  const { changed } = affected;
+  const forcesFullRun = (path) => isFullRunInput(path, affected, config);
   const declared = new Set;
   const changes = changed.map((path) => {
     const targets = [...quality.includes(path) ? [path] : [], ...mappedTests(path, config)];
@@ -628,23 +628,34 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
-  const exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
+  const exempt = {
+    ignored: [],
+    mutantsRecord: [],
+    assurance: [],
+    assuranceReach: [],
+    verified: []
+  };
   if (onlyMutantsRecord(affected, declared, config.runner)) {
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: "exempt", ...exempt };
   }
   const inputs = changed.filter(forcesFullRun);
-  const deleted = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
+  const removed = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
+  const deleted = removed.filter((path) => !verified.has(path));
   const fullRun = [...inputs, ...deleted];
-  const reachability = await source.reach(changes, fullRun.length > 0);
+  const reachability = await source.reach(changes.filter(({ path }) => !removed.includes(path) || !verified.has(path)), fullRun.length > 0);
   const selected = new Set(reachability?.always);
   const unreached = [];
   const byReason = { ...exempt, unreached };
   const reachesAssurance = reachability?.reachesAssurance ?? new Set;
+  const reasonOf = (path) => {
+    const reason = unreachedReason(path, config, declared, reachesAssurance);
+    return reason === "unreached" && verified.has(path) ? "verified" : reason;
+  };
   for (const { path, targets } of changes) {
     const reached = [...targets, ...reachability?.reached.get(path) ?? []];
     if (reached.length === 0 && reachability !== undefined && !fullRun.includes(path)) {
-      byReason[unreachedReason(path, config, declared, reachesAssurance)].push(path);
+      byReason[reasonOf(path)].push(path);
     }
     reached.forEach((file) => selected.add(file));
   }
@@ -659,13 +670,30 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
       ...record === undefined ? {} : { record },
       reachConfirmed: record === undefined && reachability?.always.length === 0
     };
-    return { kind: "all", reasons, files: quality, assuranceReach: exempt.assuranceReach };
+    return {
+      kind: "all",
+      reasons,
+      files: quality,
+      assuranceReach: exempt.assuranceReach,
+      verified: exempt.verified
+    };
   }
   const files = quality.filter((file) => selected.has(file));
   if (files.length > 0) {
-    return { kind: "some", files, assuranceReach: exempt.assuranceReach };
+    return {
+      kind: "some",
+      files,
+      assuranceReach: exempt.assuranceReach,
+      verified: exempt.verified
+    };
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
+}
+function isFullRunInput(path, { lockfileChanges }, config) {
+  return lockfileChanges.includes(path) || requiresFullRun(path, config);
+}
+function verifiedReport(paths) {
+  return `全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: ${paths.map(shownPath).join(", ")}`;
 }
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
@@ -1011,6 +1039,15 @@ function changedInput(during, key) {
   const { path, kind } = parsedKey(key);
   return during.paths.has(path) || kind !== undefined && during.parents.has(path) || kind === "tree" && during.ancestors.has(path);
 }
+function treeState(root, paths, ancestorLockfiles) {
+  const workspace = workspaceOf(root);
+  const hash = memoized((file) => inputHash(workspace, file));
+  const contents = diffHashes(workspace, paths);
+  return {
+    basis: sourceBasis(hash, ancestorLockfiles),
+    hashes: new Map(paths.map((path) => [path, contents.get(inputKey(root, path)) ?? "unreadable"]))
+  };
+}
 function openRecords(root, current, testFiles) {
   const path = recordsPath(root);
   const loaded = readDependencyRecords(path);
@@ -1264,6 +1301,9 @@ async function runBunTests(ctx) {
       };
     }
   });
+  if (selected.kind !== "none" && selected.verified.length > 0) {
+    console.log(verifiedReport(selected.verified));
+  }
   if (selected.kind === "exempt" || selected.kind === "none") {
     return selected;
   }
@@ -1352,7 +1392,7 @@ async function runBunTests(ctx) {
       await rm(dir, { recursive: true, force: true });
     }
   }
-  return { kind: "ran" };
+  return { kind: "ran", full: selected.kind === "all" };
 }
 
 // src/vitest.ts
@@ -1472,6 +1512,9 @@ async function runVitestTests(ctx) {
   if (selected.kind !== "none" && selected.assuranceReach.length > 0) {
     console.log(`assuranceのテストにしか届かない変更は、このコマンドでは確かめません。全体checkとCIで実行します: ${selected.assuranceReach.join(", ")}`);
   }
+  if (selected.kind !== "none" && selected.verified.length > 0) {
+    console.log(verifiedReport(selected.verified));
+  }
   if (selected.kind === "exempt" || selected.kind === "none") {
     return selected;
   }
@@ -1512,7 +1555,7 @@ async function runVitestTests(ctx) {
   } finally {
     await rm2(dir, { recursive: true, force: true });
   }
-  return { kind: "ran" };
+  return { kind: "ran", full: selected.kind === "all" };
 }
 
 // src/command.ts
@@ -1876,25 +1919,82 @@ async function changesOutsideImprovement(root, config) {
   });
 }
 
+// src/verified.ts
+import { readFileSync as readFileSync4 } from "node:fs";
+import { join as join9 } from "node:path";
+var verifiedVersion = 1;
+var verifiedFileName = "verified.json";
+function readVerified(root) {
+  try {
+    const parsed = JSON.parse(readFileSync4(join9(root, ".feedback-loop-records", verifiedFileName), "utf8"));
+    if (!isRecord(parsed) || parsed.version !== verifiedVersion || typeof parsed.comparison !== "string" || typeof parsed.basis !== "string") {
+      return;
+    }
+    return {
+      comparison: parsed.comparison,
+      basis: parsed.basis,
+      files: stringRecord(parsed.files)
+    };
+  } catch {
+    return;
+  }
+}
+function currentState(root, changes) {
+  try {
+    return treeState(root, changes.changed, changes.ancestorLockfiles);
+  } catch {
+    return;
+  }
+}
+function openVerified(root, changes) {
+  const state = currentState(root, changes);
+  if (state === undefined) {
+    return { unchanged: new Set, save: () => {} };
+  }
+  const recorded = readVerified(root);
+  const recordedHashes = recorded?.comparison === changes.comparison && recorded.basis === state.basis ? recorded.files : {};
+  const unchanged = new Set(changes.changed.filter((path) => {
+    const hash = state.hashes.get(path);
+    return hash !== "unreadable" && hash === recordedHashes[path];
+  }));
+  return {
+    unchanged,
+    save: (paths) => {
+      const files = Object.fromEntries(paths.flatMap((path) => {
+        const hash = state.hashes.get(path);
+        return hash === undefined || hash === "unreadable" ? [] : [[path, hash]];
+      }));
+      const content = {
+        version: verifiedVersion,
+        comparison: changes.comparison,
+        basis: state.basis,
+        files
+      };
+      writeAtomically(join9(recordsDirectory(root), verifiedFileName), `${JSON.stringify(content, null, 2)}
+`);
+    }
+  };
+}
+
 // src/mutator.ts
 import assert11 from "node:assert/strict";
 import {
   existsSync as existsSync7,
   readdirSync as readdirSync3,
   mkdirSync as mkdirSync2,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync5,
   realpathSync as realpathSync3,
   rmSync as rmSync2,
   writeFileSync as writeFileSync3
 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
-import { dirname as dirname4, join as join10 } from "node:path";
+import { dirname as dirname4, join as join11 } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 
 // src/mutator-vitest.ts
 import assert10 from "node:assert/strict";
 import { existsSync as existsSync6, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join9, resolve as resolve5 } from "node:path";
+import { join as join10, resolve as resolve5 } from "node:path";
 var projectsMessage = "test.projects を持つ Vitest の設定では、mutation を使えません";
 var includeSourceMessage = "test.includeSource を持つ Vitest の設定では、mutation を使えません";
 var configFlags = ["--config", "-c"];
@@ -1913,7 +2013,7 @@ function configFromTestArgs(testArgs) {
   return value;
 }
 function foundVitestConfig(root) {
-  return configNames.flatMap((name) => configExtensions.map((extension) => join9(root, `${name}.${extension}`))).find((path) => existsSync6(path));
+  return configNames.flatMap((name) => configExtensions.map((extension) => join10(root, `${name}.${extension}`))).find((path) => existsSync6(path));
 }
 function generatedConfig(repoConfig, include) {
   const load = repoConfig === undefined ? `const loaded = {};
@@ -1934,7 +2034,7 @@ function generatedConfig(repoConfig, include) {
 function vitestRunnerArgs(root, config) {
   const given = configFromTestArgs(config.testArgs);
   return (tests, directory) => {
-    const file = join9(directory, "vitest.config.mjs");
+    const file = join10(directory, "vitest.config.mjs");
     writeFileSync2(file, generatedConfig(given === undefined ? foundVitestConfig(root) : resolve5(root, given), tests.map((path) => excludePattern(root, path))));
     return ["--runner", "vitest", "--config", file];
   };
@@ -1956,7 +2056,7 @@ var wrappingGuide = "references/contract.mdの「ファイルの配置と接続�
 function moduleFile(root, path) {
   const local = repoPath(root, path);
   assertRepoRelativePath(local);
-  assert11(isFile(join10(root, local)), `対象のモジュールがrepoの中のファイルではありません: ${path}`);
+  assert11(isFile(join11(root, local)), `対象のモジュールがrepoの中のファイルではありません: ${path}`);
   return local;
 }
 function escapeGlob(path) {
@@ -1984,12 +2084,12 @@ function testBunArgs(bunArgs) {
   return bunArgs;
 }
 function assertInstallOnlyBunfig(root) {
-  const path = join10(root, "bunfig.toml");
+  const path = join11(root, "bunfig.toml");
   if (!existsSync7(path)) {
     return;
   }
   let table = "";
-  for (const raw of readFileSync4(path, "utf8").split(/\r?\n/)) {
+  for (const raw of readFileSync5(path, "utf8").split(/\r?\n/)) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
@@ -2001,9 +2101,9 @@ function assertInstallOnlyBunfig(root) {
 }
 function resolveMutator(root) {
   for (let directory = root;; directory = dirname4(directory)) {
-    const manifest = join10(directory, "node_modules", "@mizchi", "mutator", "package.json");
+    const manifest = join11(directory, "node_modules", "@mizchi", "mutator", "package.json");
     if (existsSync7(manifest)) {
-      return join10(dirname4(realpathSync3(manifest)), "dist", "index.js");
+      return join11(dirname4(realpathSync3(manifest)), "dist", "index.js");
     }
     if (dirname4(directory) === directory) {
       return assert11.fail(`@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`);
@@ -2011,7 +2111,7 @@ function resolveMutator(root) {
   }
 }
 function bunTestFiles(root, directory = "") {
-  return readdirSync3(join10(root, directory), { withFileTypes: true }).flatMap((entry) => {
+  return readdirSync3(join11(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = directory === "" ? entry.name : `${directory}/${entry.name}`;
     if (entry.isDirectory()) {
       return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : bunTestFiles(root, path);
@@ -2020,22 +2120,22 @@ function bunTestFiles(root, directory = "") {
   });
 }
 function mutatorFiles(root) {
-  const directory = join10(recordsDirectory(root), "mutator");
+  const directory = join11(recordsDirectory(root), "mutator");
   mkdirSync2(directory, { recursive: true });
-  const config = join10(directory, "mutator.config.json");
+  const config = join11(directory, "mutator.config.json");
   writeFileSync3(config, `{}
 `);
-  const report = join10(directory, "report");
+  const report = join11(directory, "report");
   rmSync2(report, { recursive: true, force: true });
-  mkdirSync2(join10(root, ".mutator"), { recursive: true });
-  writeFileSync3(join10(root, ".mutator", ".gitignore"), `*
+  mkdirSync2(join11(root, ".mutator"), { recursive: true });
+  writeFileSync3(join11(root, ".mutator", ".gitignore"), `*
 `);
   return { directory, config, report };
 }
 function bunRunnerArgs(root, config, tests, directory) {
   const testSet = new Set(tests);
   const ignored = bunTestFiles(root).filter((file) => !testSet.has(file)).toSorted();
-  const bunfig = join10(directory, "bunfig.toml");
+  const bunfig = join11(directory, "bunfig.toml");
   writeFileSync3(bunfig, `[test]
 pathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(", ")}]
 `);
@@ -2084,9 +2184,9 @@ function lineStartsOf(source) {
   return starts;
 }
 function readJudged({ report: directory, path }) {
-  const file = join10(directory, "mutation.json");
+  const file = join11(directory, "mutation.json");
   assert11(existsSync7(file), "mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）");
-  const report = JSON.parse(readFileSync4(file, "utf8"));
+  const report = JSON.parse(readFileSync5(file, "utf8"));
   assertObject(report);
   assertObject(report.files);
   const entry = report.files[path];
@@ -2155,7 +2255,7 @@ function isCallable(value) {
 }
 async function loadBunChecker(mutatorEntry) {
   const typecheckEntry = realpathSync3(createRequire2(mutatorEntry).resolve("@mizchi/mutator-typecheck"));
-  const module = await import(pathToFileURL3(join10(dirname4(typecheckEntry), "bun.js")).href);
+  const module = await import(pathToFileURL3(join11(dirname4(typecheckEntry), "bun.js")).href);
   assert11(isRecord(module) && isCallable(module.createBunChecker), "@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください");
   return module.createBunChecker;
 }
@@ -2169,7 +2269,7 @@ function stringMap(value) {
   return new Map(value);
 }
 async function typeErrors(root, mutatorEntry, candidates) {
-  const tsconfig = join10(root, "tsconfig.json");
+  const tsconfig = join11(root, "tsconfig.json");
   if (candidates.length === 0 || !existsSync7(tsconfig)) {
     return new Map;
   }
@@ -2181,7 +2281,7 @@ async function typeErrors(root, mutatorEntry, candidates) {
   try {
     return stringMap(method(checker, "check")(candidates.map(({ item, range }) => ({
       key: item.key,
-      file: join10(root, item.path),
+      file: join11(root, item.path),
       range,
       replacement: item.replacement
     }))));
@@ -2193,9 +2293,9 @@ function bunSetup(root, config) {
   const env = bunTestEnvironment(config);
   assertInstallOnlyBunfig(root);
   const mutatorEntry = resolveMutator(root);
-  assert11(isFile(join10(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`);
+  assert11(isFile(join11(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`);
   return {
-    command: join10(dirname4(mutatorEntry), "cli.js"),
+    command: join11(dirname4(mutatorEntry), "cli.js"),
     env,
     args: (tests, directory) => bunRunnerArgs(root, config, tests, directory),
     typeErrors: async (candidates) => typeErrors(root, mutatorEntry, candidates)
@@ -2204,7 +2304,7 @@ function bunSetup(root, config) {
 function vitestSetup(root, config) {
   const mutatorEntry = resolveMutator(root);
   return {
-    command: join10(dirname4(mutatorEntry), "cli.js"),
+    command: join11(dirname4(mutatorEntry), "cli.js"),
     env: inheritedEnvironment(),
     args: vitestRunnerArgs(root, config),
     typeErrors: async () => new Map
@@ -2250,14 +2350,14 @@ function unreadableRecords(detail) {
   return `${mutantsRecordFile}を読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください（${detail}）`;
 }
 function recordedReasons(root) {
-  const file = join10(root, mutantsRecordFile);
+  const file = join11(root, mutantsRecordFile);
   const reasons = new Map;
   if (!existsSync7(file)) {
     return reasons;
   }
   let records;
   try {
-    records = JSON.parse(readFileSync4(file, "utf8"));
+    records = JSON.parse(readFileSync5(file, "utf8"));
   } catch {
     return assert11.fail(unreadableRecords("JSONとして読めません"));
   }
@@ -2313,7 +2413,7 @@ async function mutationByKey(root, config, run, request) {
 // src/runtime.ts
 function packageScripts(root) {
   try {
-    const pkg = JSON.parse(readFileSync5(join11(root, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync6(join12(root, "package.json"), "utf8"));
     return isRecord(pkg) && isRecord(pkg.scripts) ? pkg.scripts : {};
   } catch {
     return {};
@@ -2418,7 +2518,7 @@ function changedRequest(args) {
 }
 async function runOnChanged(root, config, run, { extensions, command }, specified) {
   const comparison = comparisonBase(root, config, specified);
-  const files = (await existingChanges(root, comparison)).filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join11(root, path))).sort().map((path) => path.startsWith("-") ? `./${path}` : path);
+  const files = (await existingChanges(root, comparison)).filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join12(root, path))).sort().map((path) => path.startsWith("-") ? `./${path}` : path);
   showBase(comparison, files.length === 0);
   if (files.length === 0) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(" ")}`);
@@ -2457,10 +2557,21 @@ async function affected(root, config, run, specified) {
   if (assurance.length > 0) {
     console.log(`assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(", ")}`);
   }
-  const ctx = { root, config, quality: classes.quality, changes: compared.value, run };
+  const verified = openVerified(root, compared.value);
+  const ctx = {
+    root,
+    config,
+    quality: classes.quality,
+    changes: compared.value,
+    run,
+    verified: verified.unchanged
+  };
   const outcome = await (config.runner === "bun" ? runBunTests : runVitestTests)(ctx);
   assert12(outcome.kind !== "none", "変更なし: テストを実行しません");
   if (outcome.kind === "ran") {
+    if (outcome.full) {
+      verified.save(changed.filter((path) => !isFullRunInput(path, compared.value, config)));
+    }
     console.log("選択したqualityが成功しました。全体checkの成功ではありません");
     return;
   }
@@ -2468,7 +2579,8 @@ async function affected(root, config, run, specified) {
     ...outcome.ignored.length > 0 ? ["ignoredChangesに当たる変更"] : [],
     ...outcome.mutantsRecord.length > 0 ? ["壊し方の記録ファイルの変更"] : [],
     ...outcome.assurance.length > 0 ? ["assuranceのテストファイルの変更"] : [],
-    ...outcome.assuranceReach.length > 0 ? ["assuranceのテストにしか届かない変更"] : []
+    ...outcome.assuranceReach.length > 0 ? ["assuranceのテストにしか届かない変更"] : [],
+    ...outcome.verified.length > 0 ? ["全件で確かめた中身のままの変更"] : []
   ];
   console.log(`変更なし: ${subjects.join("と")}だけのため、テストを実行していません`);
 }
