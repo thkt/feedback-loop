@@ -1746,12 +1746,14 @@ function commandResult(result, failure, state, output, allowFailure, childReport
   if (failure !== undefined) {
     assert9.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
   }
-  const outcome = judgeResult(state, result, { allowFailure, childReports });
-  if (outcome.kind === "reported") {
-    throw new ReportedFailure("監視プロセスが診断を表示しました");
-  }
-  if (outcome.kind === "failed") {
-    assert9.fail(outcome.message);
+  const userCancelled = state.phase === "finished" && state.cancelled;
+  const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
+  if (userCancelled || failed) {
+    if (childReports && result.code === reportedExitCode) {
+      throw new ReportedFailure("監視プロセスが診断を表示しました");
+    }
+    const reason = (userCancelled ? state.signal : undefined) ?? result.signal ?? result.code;
+    assert9.fail(`検査失敗または取消: ${reason}`);
   }
   if (result.signal !== null) {
     console.error(`コマンドが${result.signal}で終わりました`);
@@ -1761,26 +1763,6 @@ function commandResult(result, failure, state, output, allowFailure, childReport
   }
   assert9(reported, "監視プロセスからコマンドの終わり方が届きません");
   return { ...output, ...reported };
-}
-function judgeResult(state, exit, settings) {
-  const userCancelled = state.phase === "finished" && state.cancelled;
-  const failed = settings.allowFailure ? isCancellationSignal(exit.signal) : exit.code !== 0;
-  if (userCancelled || failed) {
-    return failedOutcome(exit, settings.childReports, userCancelled ? state.signal : undefined);
-  }
-  return { kind: "success" };
-}
-function isCancellationSignal(signal) {
-  return cancellationSignals.some((cancellation) => cancellation === signal);
-}
-function failedOutcome(exit, childReports, cancelledBy) {
-  if (childReports && exit.code === reportedExitCode) {
-    return { kind: "reported" };
-  }
-  return {
-    kind: "failed",
-    message: `検査失敗または取消: ${cancelledBy ?? exit.signal ?? exit.code}`
-  };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
   try {

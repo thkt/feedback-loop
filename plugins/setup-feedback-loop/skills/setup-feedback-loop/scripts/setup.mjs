@@ -712,12 +712,14 @@ function commandResult(result, failure, state, output, allowFailure, childReport
   if (failure !== undefined) {
     assert6.fail(`\u5B50\u30D7\u30ED\u30BB\u30B9\u306E\u7D42\u4E86\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093: ${String(failure.error)}`);
   }
-  const outcome = judgeResult(state, result, { allowFailure, childReports });
-  if (outcome.kind === "reported") {
-    throw new ReportedFailure("\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304C\u8A3A\u65AD\u3092\u8868\u793A\u3057\u307E\u3057\u305F");
-  }
-  if (outcome.kind === "failed") {
-    assert6.fail(outcome.message);
+  const userCancelled = state.phase === "finished" && state.cancelled;
+  const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
+  if (userCancelled || failed) {
+    if (childReports && result.code === reportedExitCode) {
+      throw new ReportedFailure("\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304C\u8A3A\u65AD\u3092\u8868\u793A\u3057\u307E\u3057\u305F");
+    }
+    const reason = (userCancelled ? state.signal : undefined) ?? result.signal ?? result.code;
+    assert6.fail(`\u691C\u67FB\u5931\u6557\u307E\u305F\u306F\u53D6\u6D88: ${reason}`);
   }
   if (result.signal !== null) {
     console.error(`\u30B3\u30DE\u30F3\u30C9\u304C${result.signal}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F`);
@@ -727,26 +729,6 @@ function commandResult(result, failure, state, output, allowFailure, childReport
   }
   assert6(reported, "\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304B\u3089\u30B3\u30DE\u30F3\u30C9\u306E\u7D42\u308F\u308A\u65B9\u304C\u5C4A\u304D\u307E\u305B\u3093");
   return { ...output, ...reported };
-}
-function judgeResult(state, exit, settings) {
-  const userCancelled = state.phase === "finished" && state.cancelled;
-  const failed = settings.allowFailure ? isCancellationSignal(exit.signal) : exit.code !== 0;
-  if (userCancelled || failed) {
-    return failedOutcome(exit, settings.childReports, userCancelled ? state.signal : undefined);
-  }
-  return { kind: "success" };
-}
-function isCancellationSignal(signal) {
-  return cancellationSignals.some((cancellation) => cancellation === signal);
-}
-function failedOutcome(exit, childReports, cancelledBy) {
-  if (childReports && exit.code === reportedExitCode) {
-    return { kind: "reported" };
-  }
-  return {
-    kind: "failed",
-    message: `\u691C\u67FB\u5931\u6557\u307E\u305F\u306F\u53D6\u6D88: ${cancelledBy ?? exit.signal ?? exit.code}`
-  };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
   try {
