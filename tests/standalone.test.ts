@@ -590,7 +590,6 @@ async function buildCheckout(body: (root: string) => Promise<void>) {
       .filter((path) => path !== '' && !path.endsWith('/') && existsSync(join(repoRoot, path)));
     await Promise.all(paths.map((path) => cp(join(repoRoot, path), join(root, path))));
     git(root, 'init', '-b', 'main');
-    // apply --updateは、gitが変更なしと見るファイルだけを置き換える。
     commitFixture(root, 'copy');
     await body(root);
   } finally {
@@ -607,8 +606,7 @@ function build(root: string, ...args: string[]) {
   return { code: result.status, stderr: result.stderr };
 }
 
-// AGENTS.mdの手順で、生成物と導入版を作る。
-function generateAndInstall(root: string) {
+function buildGenerated(root: string) {
   const built = build(root);
   expect(built.code, built.stderr).toBe(0);
 }
@@ -617,7 +615,7 @@ const skillPath = 'plugins/setup-feedback-loop/skills/setup-feedback-loop';
 
 test('生成物が正本と食い違うと、checkは書き換えずに食い違いと余分なファイルを示して失敗する', async () => {
   await buildCheckout(async (root) => {
-    generateAndInstall(root);
+    buildGenerated(root);
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
@@ -653,9 +651,9 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
   });
 });
 
-test('導入版が生成物と食い違うと、checkは食い違うパスと再生成のコマンドを示して失敗する', async () => {
+test('導入版が生成物と食い違うと、checkは導入版を書かずに、食い違うパスと再生成のコマンドを示して失敗する', async () => {
   await buildCheckout(async (root) => {
-    generateAndInstall(root);
+    buildGenerated(root);
     await writeFile(join(root, 'scripts/feedback-loop/runtime.mjs'), '// 手で編集した\n');
     await rm(join(root, 'scripts/feedback-loop/record-modules.ts'));
     const checked = build(root, '--check');
@@ -666,12 +664,28 @@ test('導入版が生成物と食い違うと、checkは食い違うパスと再
       '生成物と食い違う導入版: scripts/feedback-loop/record-modules.ts',
     );
     expect(checkedLines).toContain('導入版を更新してください: bun run build:feedback-loop');
+    expect(await readFile(join(root, 'scripts/feedback-loop/runtime.mjs'), 'utf8')).toBe(
+      '// 手で編集した\n',
+    );
+    expect(existsSync(join(root, 'scripts/feedback-loop/record-modules.ts'))).toBe(false);
+  });
+});
+
+test('生成物に無い導入版のファイルを、checkなしの再生成は消さずに残す', async () => {
+  await buildCheckout(async (root) => {
+    buildGenerated(root);
+    const extra = join(root, 'scripts/feedback-loop/extra.mjs');
+    await writeFile(extra, '// 生成物に無い\n');
+
+    const regenerated = build(root);
+    expect(regenerated.code, regenerated.stderr).toBe(0);
+    expect(await readFile(extra, 'utf8')).toBe('// 生成物に無い\n');
   });
 });
 
 test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
   await buildCheckout(async (root) => {
-    generateAndInstall(root);
+    buildGenerated(root);
     const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
     const recordModules = join(root, 'scripts/feedback-loop/record-modules.ts');
     const expectedRuntime = await readFile(runtime, 'utf8');
@@ -692,7 +706,7 @@ test('checkなしの再生成は、食い違う導入版と消えた導入版を
 
 test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
   await buildCheckout(async (root) => {
-    generateAndInstall(root);
+    buildGenerated(root);
     const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
     const expectedRuntime = await readFile(runtime, 'utf8');
     await writeFile(runtime, '// 未commitの変更\n');
