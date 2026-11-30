@@ -982,32 +982,21 @@ function writeFiles(root, updates) {
     writeFileSync(join6(root, path), body);
   }
 }
-function placement(root, path, body, mode) {
-  const target = join6(root, path);
-  if (!existsSync5(target)) {
-    return "place";
-  }
-  if (readFileSync4(target, "utf8") === body) {
-    return "same";
-  }
-  const committed = mode === "update" && gitOutput(root, ["status", "--porcelain", "--untracked-files=all", "--", path]) === "";
-  return committed ? "replace" : "conflict";
-}
 function planGeneratedFiles(root, generated, mode) {
   const updates = new Map;
   const conflicts = [];
   for (const [path, body] of generated) {
-    switch (placement(root, path, body, mode)) {
-      case "same":
-        break;
-      case "place":
-      case "replace":
-        updates.set(path, body);
-        break;
-      case "conflict":
+    const target = join6(root, path);
+    if (existsSync5(target)) {
+      if (readFileSync4(target, "utf8") === body) {
+        continue;
+      }
+      if (mode === "apply" || gitOutput(root, ["status", "--porcelain", "--untracked-files=all", "--", path]) !== "") {
         conflicts.push(path);
-        break;
+        continue;
+      }
     }
+    updates.set(path, body);
   }
   return { updates, conflicts };
 }
