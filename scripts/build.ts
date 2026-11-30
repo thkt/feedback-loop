@@ -172,9 +172,10 @@ async function sync(root: string, check: boolean) {
 
 /**
  * rootへapplyで配置した導入版のうち、生成物から作る内容と食い違うパスを返す。
+ * checkでなければ、食い違うファイルを生成物から書く。生成物に無い導入版のファイルは残す。
  * このrepoのpackage managerとrunnerはBunである。
  */
-async function staleInstalled(root: string) {
+async function staleInstalled(root: string, check: boolean) {
   const files = await generate();
   const expected = installedFiles(
     (path) => {
@@ -187,7 +188,7 @@ async function staleInstalled(root: string) {
     readConfig(root).mutation,
   );
   return [...expected]
-    .filter(([path, body]) => syncFile(join(root, path), body, true))
+    .filter(([path, body]) => syncFile(join(root, path), body, check))
     .map(([path]) => path);
 }
 
@@ -217,16 +218,12 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   }
-  const installed = await staleInstalled(repoRoot);
+  const installed = await staleInstalled(repoRoot, check);
   for (const path of installed) {
-    console.error(`生成物と食い違う導入版: ${path}`);
+    console.error(`${check ? '生成物と食い違う導入版' : '生成'}: ${path}`);
   }
-  if (installed.length > 0) {
-    console.error(
-      `導入版を更新してください: bun ${skill}/scripts/setup.mjs apply --update --repo ${repoRoot}`,
-    );
-    if (check) {
-      process.exitCode = 1;
-    }
+  if (check && installed.length > 0) {
+    console.error('導入版を更新してください: bun run build:feedback-loop');
+    process.exitCode = 1;
   }
 }
