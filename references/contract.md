@@ -356,6 +356,24 @@ Bunの記録付きテストは、記録器のパスに空白があると停止�
 
 取消として受けるシグナルは、SIGINT・SIGTERM・SIGHUPです。実行部は、受けたシグナルを子のコマンドのプロセスグループへ送って止め、非ゼロ終了します。SIGHUPは、SIGTERMとして送ります。テストのコードが`detached`などで別のプロセスグループに起動したプロセスには、このシグナルは届きません。取消の後も、そのプロセスは残ります。取消の診断は、実行部が受けたシグナルを示します。端末を閉じたときと、`nohup`で起動したときに届くSIGHUPも取消になります。ログアウトの後も続けるには、`setsid`やtmuxで端末から切り離して起動します。
 
+監視する側は、子を起動してから `close` が届くまで取消を転送します。取消の理由には最初に受けたシグナルを記録します。監視プロセスは最初の取消で1秒のタイマーを開始し、時間切れになると子のプロセスグループに `SIGKILL` を送ります。
+
+```mermaid
+stateDiagram-v2
+    state "起動前" as Starting
+    state "実行中" as Running
+    state "取消中" as Cancelling
+    state "終了" as Closed
+    [*] --> Starting
+    Starting --> Running: 子の起動
+    Running --> Cancelling: 最初の取消を記録して転送
+    Cancelling --> Cancelling: 次の取消も転送
+    Running --> Closed: close
+    Cancelling --> Closed: close でタイマー解除
+```
+
+起動前と `close` 後に受けた取消は転送しません。取消中に別のシグナルを受けても、最初の理由とタイマーの期限を保ちます。`exit` では残ったグループに `SIGKILL` を送り、出力のパイプが閉じるのを待ちます。この間も取消を受け付けます。
+
 `bun run check:affected`の外側のプロセスだけをSIGKILLすると、`runtime.mjs`本体とその子孫が残ることがあります。その場合は、残った`runtime.mjs`とテストのプロセスを終了させてから、次の実行に進みます。
 
 ### 導入したブランチでの関連選択の確認

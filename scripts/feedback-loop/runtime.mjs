@@ -1681,48 +1681,19 @@ async function runMonitor() {
     }
   });
 }
-function nextState(state, event, killAfter) {
-  if (event.type === "started") {
-    return { state: { phase: "running" }, effects: [] };
-  }
-  if (event.type === "close") {
-    return closeState(state);
-  }
-  return cancelState(state, event, killAfter);
-}
-function closeState(state) {
-  return state.phase === "cancelling" ? {
-    state: { phase: "finished", cancelled: true, signal: state.signal },
-    effects: [{ type: "clearKill" }]
-  } : { state: { phase: "finished", cancelled: false, signal: undefined }, effects: [] };
-}
-function cancelState(state, event, killAfter) {
-  if (state.phase === "cancelling") {
-    return { state, effects: [{ type: "signal", signal: event.signal }] };
-  }
-  if (state.phase !== "running") {
-    return { state, effects: [] };
-  }
-  const effects = [{ type: "signal", signal: event.signal }];
-  if (killAfter !== undefined) {
-    effects.push({ type: "armKill", afterMs: killAfter });
-  }
-  return { state: { phase: "cancelling", signal: event.signal }, effects };
-}
-function commandResult(result, failure, state, output, allowFailure, childReports, reported) {
+function commandResult(result, failure, cancelledBy, output, allowFailure, childReports, reported) {
   if ("error" in result) {
     throw result.error;
   }
   if (failure !== undefined) {
     assert9.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
   }
-  const userCancelled = state.phase === "finished" && state.cancelled;
   const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
-  if (userCancelled || failed) {
+  if (cancelledBy !== undefined || failed) {
     if (childReports && result.code === reportedExitCode) {
       throw new ReportedFailure("監視プロセスが診断を表示しました");
     }
-    const reason = (userCancelled ? state.signal : undefined) ?? result.signal ?? result.code;
+    const reason = cancelledBy ?? result.signal ?? result.code;
     assert9.fail(`検査失敗または取消: ${reason}`);
   }
   if (result.signal !== null) {
@@ -1799,7 +1770,6 @@ function drainRelay(output) {
 }
 async function superviseCommand(command) {
   assert9(!command.monitorParent || process.connected, "検査の開始前に親との接続が切れました");
-  let state = { phase: "starting" };
   let failure;
   const stop = (child, signal) => {
     if (child.pid === undefined) {
@@ -1810,46 +1780,33 @@ async function superviseCommand(command) {
     failure ??= signalFailure;
   };
   let active;
+  let cancelledBy;
   let killTimer;
-  const perform = (effect) => {
-    switch (effect.type) {
-      case "clearKill":
-        clearTimeout(killTimer);
-        return;
-      case "signal":
-        if (active !== undefined) {
-          stop(active, effect.signal);
-        }
-        return;
-      case "armKill": {
-        const target = active;
-        if (target !== undefined) {
-          killTimer = setTimeout(() => stop(target, "SIGKILL"), effect.afterMs);
-          killTimer.unref();
-        }
-      }
-    }
-  };
-  const transition = (event) => {
-    const next = nextState(state, event, command.killAfterMs);
-    state = next.state;
-    for (const effect of next.effects) {
-      perform(effect);
-    }
-  };
   let pipeWait;
   let stdout = "";
   let stdoutBytes = 0;
   let stderr = "";
   let reported;
   let reportFailure;
-  const cancel = (signal) => transition({ type: "cancel", signal });
+  const cancel = (signal) => {
+    const child = active;
+    if (child === undefined) {
+      return;
+    }
+    const first = cancelledBy === undefined;
+    cancelledBy ??= signal;
+    stop(child, signal);
+    if (first && command.killAfterMs !== undefined) {
+      killTimer = setTimeout(() => stop(child, "SIGKILL"), command.killAfterMs);
+      killTimer.unref();
+    }
+  };
   const terminate = () => cancel("SIGTERM");
   const collect = (chunk) => {
     stdoutBytes += Buffer.byteLength(chunk);
     if (stdoutBytes > 64 * 1024 * 1024) {
       failure ??= { error: new Error("テスト収集の出力が64MiBを超えました") };
-      transition({ type: "cancel", signal: "SIGTERM" });
+      cancel("SIGTERM");
     } else {
       stdout += chunk;
     }
@@ -1857,7 +1814,7 @@ async function superviseCommand(command) {
   const sent = (error) => {
     if (error) {
       failure ??= { error };
-      transition({ type: "cancel", signal: "SIGKILL" });
+      cancel("SIGKILL");
     }
   };
   for (const signal of cancellationSignals) {
@@ -1872,7 +1829,10 @@ async function superviseCommand(command) {
       const relayed = command.relayStdout === true ? child.stdout : null;
       child.once("error", (error) => done({ error }));
       child.once("close", (code, signal) => {
-        transition({ type: "close" });
+        active = undefined;
+        if (cancelledBy !== undefined) {
+          clearTimeout(killTimer);
+        }
         done({ code, signal });
       });
       child.once("exit", () => {
@@ -1916,12 +1876,11 @@ async function superviseCommand(command) {
         });
       }
       active = child;
-      transition({ type: "started" });
       if (command.message !== undefined) {
         child.send(command.message, sent);
       }
     });
-    const output = commandResult(result, failure ?? reportFailure, state, { stdout, stderr }, command.allowFailure ?? false, command.childReports, reported);
+    const output = commandResult(result, failure ?? reportFailure, cancelledBy, { stdout, stderr }, command.allowFailure ?? false, command.childReports, reported);
     await command.beforeDisconnect?.({ code: output.code, signal: output.signal });
     return output;
   } finally {
