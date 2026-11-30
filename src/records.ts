@@ -59,6 +59,10 @@ function recordsPath(root: string): string {
   return join(root, recordsDirectoryName, 'records.json');
 }
 
+export function verifiedPath(root: string): string {
+  return join(root, recordsDirectoryName, 'verified.json');
+}
+
 /**
  * 実行部が作業ツリーに置くファイルの置き場を作り、そのパスを返す。
  * Codexの既定サンドボックスではGitのディレクトリへ書けないため、worktreeの下に置き、中身をGitの追跡から外す。

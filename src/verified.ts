@@ -1,19 +1,15 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { AffectedChanges } from './changes.ts';
-import { recordsDirectory, treeState, writeAtomically } from './records.ts';
+import { recordsDirectory, treeState, verifiedPath, writeAtomically } from './records.ts';
 import { isRecord, stringRecord } from './values.ts';
 
 const verifiedVersion = 1;
-const verifiedFileName = 'verified.json';
 
 type VerifiedRecord = { comparison: string; basis: string; files: Record<string, string> };
 
 function readVerified(root: string): VerifiedRecord | undefined {
   try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(join(root, '.feedback-loop-records', verifiedFileName), 'utf8'),
-    );
+    const parsed: unknown = JSON.parse(readFileSync(verifiedPath(root), 'utf8'));
     if (
       !isRecord(parsed) ||
       parsed.version !== verifiedVersion ||
@@ -76,10 +72,8 @@ export function openVerified(root: string, changes: AffectedChanges): VerifiedCh
         basis: state.basis,
         files,
       };
-      writeAtomically(
-        join(recordsDirectory(root), verifiedFileName),
-        `${JSON.stringify(content, null, 2)}\n`,
-      );
+      recordsDirectory(root);
+      writeAtomically(verifiedPath(root), `${JSON.stringify(content, null, 2)}\n`);
     },
   };
 }

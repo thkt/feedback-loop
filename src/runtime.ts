@@ -23,6 +23,7 @@ import type { Run } from './command.ts';
 import { changesOutsideImprovement } from './mutation.ts';
 import { isFullRunInput } from './selection.ts';
 import { openVerified } from './verified.ts';
+import type { VerifiedChanges } from './verified.ts';
 import { mutation, mutationByKey } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
 import { errorMessage, isRecord, shellQuote } from './values.ts';
@@ -125,6 +126,16 @@ function baseOverride(args: string[]) {
   const base = option === '--base' ? args[index + 1] : option.slice('--base='.length);
   assert(base, `--baseには参照を指定してください: ${args.join(' ')}`);
   return base;
+}
+
+function saveVerified(verified: VerifiedChanges, paths: string[]) {
+  try {
+    verified.save(paths);
+  } catch (error) {
+    console.log(
+      `全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`,
+    );
+  }
 }
 
 // classificationの引数から、件数の代わりにパスの一覧をJSONで出す指定を読む。
@@ -299,7 +310,10 @@ async function affected(
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
     if (outcome.full) {
-      verified.save(changed.filter((path) => !isFullRunInput(path, compared.value, config)));
+      saveVerified(
+        verified,
+        changed.filter((path) => !isFullRunInput(path, compared.value, config)),
+      );
     }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
