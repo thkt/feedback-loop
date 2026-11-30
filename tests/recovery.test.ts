@@ -1,6 +1,8 @@
 import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -17,7 +19,7 @@ import {
 } from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { assertObject } from '../src/values.ts';
-import { commitFixture, failedLine, git, passedLine } from './support/runner-affected.ts';
+import { baseEnv, commitFixture, failedLine, git, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
@@ -301,6 +303,31 @@ test('BunはignoredChangesに当たる変更がimportでqualityに届くなら�
       const result = expectSuccess(run(f, ['run', 'check:affected']));
       expectPartialQuality(result, 1, [passedLine('a')], [passedLine('b')]);
       expect(result.stdout.split('\n')).toContain(reviewIgnoredLine('src/input.ts'));
+    },
+  );
+});
+
+test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、宣言の見直しをテストの出力より前に案内する', async () => {
+  await installedFixture(
+    { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+    async (f) => {
+      await recordEveryQuality(f);
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const merged = join(f.signals, 'merged.log');
+      const descriptor = openSync(merged, 'w');
+      const result = spawnSync(process.execPath, ['run', 'check:affected'], {
+        cwd: f.repo,
+        timeout: 15000,
+        env: baseEnv(f),
+        stdio: ['ignore', descriptor, descriptor],
+      });
+      closeSync(descriptor);
+      const output = await readFile(merged, 'utf8');
+      expect(result.status, output).toBe(0);
+      const lines = output.split('\n');
+      const notice = lines.indexOf(reviewIgnoredLine('src/input.ts'));
+      expect(notice, output).toBeGreaterThanOrEqual(0);
+      expect(notice, output).toBeLessThan(lines.findIndex((line) => line.startsWith('bun test ')));
     },
   );
 });

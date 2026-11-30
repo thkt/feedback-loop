@@ -6,6 +6,7 @@ import { mutatorVersion, skillSetup } from './support/feedback-loop-skill.ts';
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { assertObject } from '../src/values.ts';
 
 // 偽のVitestでは依存グラフの到達先を確かめられないため、固定バージョンのVitestを実行する。
 const setup = await skillSetup();
@@ -693,6 +694,18 @@ test('Vitestの依存記録にないqualityがあっても、届く先のない�
   });
 });
 
+test('Vitestの依存記録にないqualityがあれば、どのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方は案内しない', async () => {
+  await recorded(async (f) => {
+    await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
+    commitFixture(f.repo, '記録のないqualityが増える');
+    await writeFile(join(f.repo, 'debug.har'), '{}\n');
+    const result = await affected(f);
+    expect(result.output.split('\n')).toContain('quality全件の理由: 未追跡: debug.har');
+    expect(result.output).not.toContain(untrackedGuidance);
+    expect(result.ran, result.output).toContain('new');
+  });
+});
+
 test('Vitestの依存記録にないqualityがあっても、壊し方の記録ファイルだけの変更なら、テストを実行せず終了0で終える', async () => {
   await recorded(async (f) => {
     await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
@@ -854,6 +867,62 @@ test('Vitestは全件の実行の後に比較元との分岐点が変わった�
     const second = await affected(f);
     expect(second.ran, second.output).toEqual(allQuality);
     expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+  });
+}, 120000);
+
+const verifiedFile = (f: Fixture) => join(f.repo, '.feedback-loop-records/verified.json');
+const passedSelection = '選択したqualityが成功しました。全体checkの成功ではありません';
+
+test('Vitestは全件の実行が成功した後に確かめた中身を記録できなくても、警告の行と成功の行を出して終了0で終える', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    await mkdir(verifiedFile(f), { recursive: true });
+    const result = await affected(f);
+    expect(result.ran, result.output).toEqual(allQuality);
+    const lines = result.output.split('\n');
+    const warning = lines.findIndex((line) =>
+      line.startsWith(
+        '全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ',
+      ),
+    );
+    expect(warning, result.output).toBeGreaterThanOrEqual(0);
+    expect(warning, result.output).toBeLessThan(lines.indexOf(passedSelection));
+  });
+}, 120000);
+
+test('Vitestは一部のqualityを選んだ実行の後には中身を覚えず、届かなくなった同じ中身の変更を全件の理由にする', async () => {
+  await configuredFixture(
+    {
+      ...files,
+      'src/leaf.ts': 'export const leaf = 1;\n',
+      'test/leaf.test.ts': quality('leaf', "import '../src/leaf.ts';"),
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/leaf.ts'), 'export const leaf = 2;\n');
+      const partial = await affected(f);
+      expect(partial.ran, partial.output).toEqual(['leaf']);
+
+      await writeFile(join(f.repo, 'test/leaf.test.ts'), quality('leaf'));
+      const second = await affected(f);
+      expect(second.ran, second.output).toEqual([...allQuality, 'leaf'].toSorted());
+      expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/leaf.ts');
+      expect(second.output).not.toContain(verifiedNotice);
+    },
+  );
+}, 120000);
+
+test('Vitestは確かめた中身の記録の基点が今と違えば、同じ中身の届かない変更を全件の理由にする', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    expect((await affected(f)).ran).toEqual(allQuality);
+    const saved: unknown = JSON.parse(await Bun.file(verifiedFile(f)).text());
+    assertObject(saved);
+    await writeFile(verifiedFile(f), JSON.stringify({ ...saved, basis: 'other' }));
+
+    const second = await affected(f);
+    expect(second.ran, second.output).toEqual(allQuality);
+    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+    expect(second.output).not.toContain(verifiedNotice);
   });
 }, 120000);
 

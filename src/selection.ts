@@ -165,10 +165,7 @@ export async function selectQuality(
       : [];
   const deleted = removed.filter((path) => !verified.has(path));
   const fullRun = [...inputs, ...deleted];
-  const reachability = await source.reach(
-    changes.filter(({ path }) => !removed.includes(path) || !verified.has(path)),
-    fullRun.length > 0,
-  );
+  const reachability = await source.reach(changes, fullRun.length > 0);
   const selected = new Set(reachability?.always);
   // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
   const unreached: string[] = [];
