@@ -1,4 +1,6 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
+  cliClassification,
   applyFeedback,
   applyWithProbe as apply,
   fakeManager,
@@ -252,15 +254,10 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
       files['.feedback-loop.json'],
     );
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
-    expect(JSON.parse(classified.stdout)).toEqual({
-      all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-      quality: ['test/a.test.ts', 'test/b.test.ts'],
-      assurance: ['test/assurance.test.ts'],
-    });
+    expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const feedback = expectSuccess(run(f, ['run', 'check:feedback']));
-    expect(feedback.output).toContain('QUALITY_A');
-    expect(feedback.output).toContain('QUALITY_B');
+    expectOutputToContain(feedback, 'QUALITY_A', 'QUALITY_B');
     expect(feedback.output).not.toContain('ASSURANCE_RAN');
     expect(await readFile(join(f.repo, 'local.txt'), 'utf8')).toBe('keep local changes');
   });
@@ -285,11 +282,7 @@ for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
       const listed = expectSuccess(
         run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]),
       );
-      expect(JSON.parse(listed.stdout)).toEqual({
-        all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-        quality: ['test/a.test.ts', 'test/b.test.ts'],
-        assurance: ['test/assurance.test.ts'],
-      });
+      expect(JSON.parse(listed.stdout)).toEqual(cliClassification);
       expect(listed.stderr).toContain('再実行: bun run check:classification --json\n');
     });
   });
@@ -306,8 +299,7 @@ for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
       );
       expect(result.stderr).toContain(`classificationの指定は--jsonだけです: ${args.join(' ')}`);
       expect(result.stdout).toBe('');
-      expect(result.output).not.toContain('COLLECT_RAN');
-      expect(result.output).not.toContain('QUALITY_A');
+      expectOutputNotToContain(result, 'COLLECT_RAN', 'QUALITY_A');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -366,8 +358,7 @@ for (const { scenario, command, changed, diagnostic } of [
       const before = await snapshot(f.repo);
       const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
-      expect(result.output).not.toContain('QUALITY_A');
-      expect(result.output).not.toContain('ASSURANCE_RAN');
+      expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -533,8 +524,7 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
       expect(applied.output).toContain(JSON.stringify(wrapped['check:affected']));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(affected.output).toContain('QUALITY_B');
-      expect(affected.output).toContain('再実行: bun run check:affected');
+      expectOutputToContain(affected, 'QUALITY_B', '再実行: bun run check:affected');
       expectFailure(run(f, direct('affected')));
       const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
       expect(updated.output).not.toContain('差分: check:affected');

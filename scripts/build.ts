@@ -135,19 +135,25 @@ function listGenerated(dir: string, prefix = ''): string[] {
   );
 }
 
+// 内容が違うときだけtrueを返す。検査中は書き込まない。
+function syncFile(target: string, body: string, check: boolean) {
+  if (existsSync(target) && readFileSync(target, 'utf8') === body) {
+    return false;
+  }
+  if (!check) {
+    mkdirSync(join(target, '..'), { recursive: true });
+    writeFileSync(target, body);
+  }
+  return true;
+}
+
 /** 生成物を書き出す。checkでは書かずに、正本との食い違いを返す。 */
 async function sync(root: string, check: boolean) {
   const files = await generate();
   const stale: string[] = [];
   for (const [path, body] of files) {
-    const target = join(root, path);
-    if (existsSync(target) && readFileSync(target, 'utf8') === body) {
-      continue;
-    }
-    stale.push(path);
-    if (!check) {
-      mkdirSync(join(target, '..'), { recursive: true });
-      writeFileSync(target, body);
+    if (syncFile(join(root, path), body, check)) {
+      stale.push(path);
     }
   }
   // scripts/の余分なファイルは報告し、正本から外れたreferences/は再生成時に削除します。
@@ -181,10 +187,7 @@ async function staleInstalled(root: string) {
     readConfig(root).mutation,
   );
   return [...expected]
-    .filter(([path, body]) => {
-      const target = join(root, path);
-      return !existsSync(target) || readFileSync(target, 'utf8') !== body;
-    })
+    .filter(([path, body]) => syncFile(join(root, path), body, true))
     .map(([path]) => path);
 }
 
@@ -196,14 +199,9 @@ if (import.meta.main) {
     `未対応の引数: ${args.join(' ')}`,
   );
   const { stale, extra } = await sync(join(repoRoot, skill), check);
-  const hook = join(repoRoot, pluginDirectory, commitHookPath);
-  const hookBody = await generateCommitHook();
-  if (!existsSync(hook) || readFileSync(hook, 'utf8') !== hookBody) {
-    stale.push(`${pluginDirectory}/${commitHookPath}`);
-    if (!check) {
-      mkdirSync(join(hook, '..'), { recursive: true });
-      writeFileSync(hook, hookBody);
-    }
+  const hook = `${pluginDirectory}/${commitHookPath}`;
+  if (syncFile(join(repoRoot, hook), await generateCommitHook(), check)) {
+    stale.push(hook);
   }
   for (const path of stale) {
     console.error(`${check ? '正本と食い違う生成物' : '生成'}: ${path}`);

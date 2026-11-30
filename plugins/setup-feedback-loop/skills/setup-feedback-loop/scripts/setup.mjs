@@ -246,25 +246,15 @@ function readConfig(root) {
     dependencies
   };
 }
+var globTokens = {
+  "**/": "(?:.*/)?",
+  "**": ".*",
+  "*": "[^/]*",
+  "?": "[^/]"
+};
 function matches(path, glob) {
-  let pattern = "^";
-  for (let i = 0;i < glob.length; i++) {
-    const char = glob[i] ?? "";
-    if (glob.slice(i, i + 3) === "**/") {
-      pattern += "(?:.*/)?";
-      i += 2;
-    } else if (glob.slice(i, i + 2) === "**") {
-      pattern += ".*";
-      i++;
-    } else if (char === "*") {
-      pattern += "[^/]*";
-    } else if (char === "?") {
-      pattern += "[^/]";
-    } else {
-      pattern += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`${pattern}$`).test(path);
+  const pattern = glob.replace(/\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g, (token) => globTokens[token] ?? `\\${token}`);
+  return new RegExp(`^${pattern}$`).test(path);
 }
 var fullRunGlobs = [
   "package.json",
@@ -284,10 +274,13 @@ function repoPath(root, path) {
 }
 
 // src/classification.ts
+function excluded(name, hiddenDirectory) {
+  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
+}
 function filesUnder(root, prefix, excludeHidden) {
   return readdirSync(join3(root, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = prefix + entry.name;
-    if (entry.name === ".git" || entry.name === "node_modules" || excludeHidden && entry.isDirectory() && entry.name.startsWith(".")) {
+    if (excluded(entry.name, excludeHidden && entry.isDirectory())) {
       return [];
     }
     return entry.isDirectory() ? filesUnder(root, `${path}/`, excludeHidden) : entry.isFile() ? [path] : [];
@@ -371,19 +364,20 @@ async function collectedTests(root, command, run) {
   return collected;
 }
 async function classification(root, config, run) {
-  const collection = config.collect === undefined ? { kind: "builtin" } : { kind: "command", command: config.collect };
+  const { collect } = config;
+  const builtin = collect === undefined;
   const prefixes = config.testGlobs.map((glob) => {
     const fixed = glob.split(/[*?]/, 1)[0] ?? "";
     return fixed.slice(0, fixed.lastIndexOf("/") + 1);
   });
   const roots = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)));
-  const files = roots.filter((prefix) => !prefix.split("/").some((part) => part === ".git" || part === "node_modules" || collection.kind === "builtin" && part.startsWith("."))).filter((prefix) => {
+  const files = roots.filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
     const found = statSync2(join3(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
-    assert3(found || collection.kind === "command", `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
+    assert3(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
     return found;
-  }).flatMap((prefix) => filesUnder(root, prefix, collection.kind === "builtin"));
+  }).flatMap((prefix) => filesUnder(root, prefix, builtin));
   const expected = files.filter((path) => isTestFile(path, config)).sort();
-  const actual = collection.kind === "builtin" ? builtinTests(files) : await collectedTests(root, collection.command, run);
+  const actual = builtin ? builtinTests(files) : await collectedTests(root, collect, run);
   if (JSON.stringify([...actual].sort()) !== JSON.stringify(expected)) {
     assert3.fail(mismatchDiagnostic(root, config, actual, expected));
   }
@@ -1154,8 +1148,9 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
 \u5171\u901A:
   --repo <\u30D1\u30B9>   Git checkout\u306E\u4E2D\u3067\u3001\u5BFE\u8C61\u306Epackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9
   -h, --help      \u3053\u306E\u4E00\u89A7\u3092\u8868\u793A\u3057\u307E\u3059`;
-var flagOptions = new Set(["--update"]);
-var repeatableOptions = new Set(["--package"]);
+function setupOperation(run, ...options) {
+  return { run, options };
+}
 function splitArgv(argv) {
   const separator = argv.indexOf("--");
   return separator < 0 ? { options: argv, testArgv: [], separated: false } : { options: argv.slice(0, separator), testArgv: argv.slice(separator + 1), separated: true };
@@ -1165,10 +1160,10 @@ function parseOptions(args) {
   for (let i = 0;i < args.length; i += 1) {
     const key = args[i];
     assert7(key, "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
-    assert7(repeatableOptions.has(key) || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
+    assert7(key === "--package" || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
-    if (flagOptions.has(key)) {
+    if (key === "--update") {
       supplied.push("true");
     } else {
       supplied.push(args[i + 1]?.startsWith("-") ? "" : args[++i] ?? "");
@@ -1189,40 +1184,24 @@ async function setup({
     "--package": packages = []
   } = Object.fromEntries(values);
   const operations = {
-    inspect: {
-      options: ["--repo"],
-      run: (repo) => {
-        const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
-        console.log(JSON.stringify(report, null, 2));
-      }
-    },
-    install: {
-      options: ["--repo", "--package"],
-      run: (repo) => install(repo, inspectManaged(repo), packages)
-    },
-    apply: {
-      options: ["--repo", "--feedback-command", "--check-command"],
-      run: (repo) => apply(repo, inspectManaged(repo), feedback, checkCommand)
-    },
-    "apply --update": {
-      options: ["--repo"],
-      run: (repo) => update(repo, inspectManaged(repo))
-    },
-    "compare-tests": {
-      options: ["--repo"],
-      testArgv: true,
-      run: (repo) => compareTests(repo, testArgv)
-    }
+    inspect: setupOperation((repo) => {
+      const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
+      console.log(JSON.stringify(report, null, 2));
+    }),
+    install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), "--package"),
+    apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback, checkCommand), "--feedback-command", "--check-command"),
+    "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
+    "compare-tests": setupOperation((repo) => compareTests(repo, testArgv), "--")
   };
   const operation = name === "apply" && values.delete("--update") ? "apply --update" : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
   assert7(definition, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u3067\u3059");
   for (const [key, supplied] of values) {
-    assert7(definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+    assert7(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
     assert7(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);
   }
   assert7(isAbsolute3(root), "--repo\u306Bpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059");
-  assert7(!separated || definition.testArgv, `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+  assert7(!separated || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
   gitRoot(root);
   const repo = realpathSync3(root);
   assert7(existsSync5(join6(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");

@@ -15,6 +15,7 @@ import {
   parseReport,
   prepareCount,
   withoutKeys,
+  mutationFixture,
 } from './support/mutator.ts';
 import { baseEnv, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
@@ -95,10 +96,7 @@ const sumItem = {
 };
 
 test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設定のexcludeだけで外したテストを走らせずに壊し方を判定し、Bunの導入先と同じ形のJSONと--keyの結果を書く', async () => {
-  await fixture(vitestFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
-
+  await mutationFixture(vitestFiles, async (f) => {
     const result = expectSuccess(mutation(f, ['src/rules.ts']));
     expect(prepareCount(f)).toBe(1);
     expect(listed(result.report, 'errors')).toEqual([]);
@@ -141,10 +139,7 @@ test('sum', () => expect(sum(2, 1)).toBe(3));
 };
 
 test('Vitestの導入先で、--with-assuranceを渡すと、assuranceのテストだけが拾う壊し方を一覧でも--keyでもassuranceのテストで判定し、設定のexcludeに当たるassuranceは走らせない', async () => {
-  await fixture(assuranceFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
-
+  await mutationFixture(assuranceFiles, async (f) => {
     const qualityOnly = expectSuccess(mutation(f, ['src/rules.ts']));
     const uncovered = listed(qualityOnly.report, 'uncovered');
     expect(withoutKeys(uncovered)).toContainEqual(sumItem);
@@ -166,7 +161,7 @@ test('Vitestの導入先で、--with-assuranceを渡すと、assuranceのテス�
 }, 300000);
 
 test('Vitestの導入先で、tsconfig.jsonがあれば型検査に通らない壊し方を一覧から外し、--keyではerrorと型検査に通らないことを書く', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'tsconfig.json': JSON.stringify({
@@ -175,8 +170,6 @@ test('Vitestの導入先で、tsconfig.jsonがあれば型検査に通らない�
       }),
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectSuccess(mutation(f, ['src/rules.ts']));
       expect(withoutKeys(listed(result.report, 'survived'))).not.toContainEqual(narrowingItem);
       expect(withoutKeys(listed(result.report, 'uncovered'))).toContainEqual(sumItem);
@@ -231,7 +224,7 @@ const knownNarrowingKey = '27of6fwbp8o';
 const survivedNarrowing = { key: knownNarrowingKey, ...narrowingItem, verdict: 'survived' };
 
 test('Vitestの導入先の設定が関数なら、Vitestが渡すenvで呼んだ結果を使い、外側のmutatorが起こしたテストの中から起こしても、外側の壊し方の環境変数をテストのプロセスへ渡さない', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'vitest.config.ts': `import { defineConfig } from 'vitest/config';
@@ -243,8 +236,6 @@ export default defineConfig(async (env) => ({
       'test/env.test.ts': outerVariablesProbe,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectSuccess(mutation(f, ['src/rules.ts'], outerMutatorVariables));
       const survived = listed(result.report, 'survived');
       expect(withoutKeys(survived)).toContainEqual(narrowingItem);
@@ -257,7 +248,7 @@ export default defineConfig(async (env) => ({
 }, 300000);
 
 test('Vitestの導入先のtestArgsが--config <パス>、--config=<パス>、-c <パス>、-c=<パス>で設定を指せば、最後に指した設定でqualityだけを走らせる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'vitest.config.ts': "export default { test: { setupFiles: ['./missing-setup.ts'] } };\n",
@@ -267,8 +258,6 @@ export default defineConfig({ test: { exclude: ['other/**'], env: { SEEN_MODE: '
       'test/mode.test.ts': modeProbe,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       for (const testArgs of [
         ['--config', 'configs/mutation.config.ts', '--pool', 'forks'],
         ['--config=configs/mutation.config.ts'],
@@ -288,9 +277,7 @@ export default defineConfig({ test: { exclude: ['other/**'], env: { SEEN_MODE: '
 }, 300000);
 
 test('Vitestの導入先のtestArgsの--configか-cにパスが無ければ、prepareの前に理由を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(vitestFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(vitestFiles, async (f) => {
     for (const [testArgs, flag] of [
       [['--pool', 'forks', '--config'], '--config'],
       [['--config='], '--config'],
@@ -312,11 +299,9 @@ test('Vitestの導入先のtestArgsの--configか-cにパスが無ければ、pr
 }, 120000);
 
 test('Vitestの導入先にVitestの設定ファイルが無ければ、Vitestが既定で集めるテストのうちqualityだけを走らせる', async () => {
-  await fixture(
+  await mutationFixture(
     Object.fromEntries(Object.entries(vitestFiles).filter(([path]) => path !== 'vitest.config.ts')),
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = mutation(f, ['src/rules.ts', '--key', knownNarrowingKey]);
       expect(result.report, result.output).toEqual(survivedNarrowing);
       expect(result.stderr).not.toContain('must-not-run');
@@ -325,7 +310,7 @@ test('Vitestの導入先にVitestの設定ファイルが無ければ、Vitest�
 }, 120000);
 
 test('Vitestの導入先の設定がtest.projectsを持てば、理由を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'vitest.config.ts': `import { defineConfig } from 'vitest/config';
@@ -333,8 +318,6 @@ export default defineConfig({ test: { projects: [{ test: { name: 'unit', include
 `,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(
@@ -345,7 +328,7 @@ export default defineConfig({ test: { projects: [{ test: { name: 'unit', include
 }, 120000);
 
 test('Vitestの導入先の設定がtest.includeSourceを持てば、理由を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'vitest.config.ts': `import { defineConfig } from 'vitest/config';
@@ -353,8 +336,6 @@ export default defineConfig({ test: { exclude: ['other/**'], includeSource: ['sr
 `,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(
@@ -365,14 +346,12 @@ export default defineConfig({ test: { exclude: ['other/**'], includeSource: ['sr
 }, 120000);
 
 test('Vitestの導入先で壊す前のテストが落ちると、落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       'test/broken.test.ts': `${vitestHeader}import { isAdult } from '../src/rules.ts';\ntest('broken-baseline', () => expect(isAdult(1)).toBe(true));\n`,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('broken-baseline');
@@ -382,7 +361,7 @@ test('Vitestの導入先で壊す前のテストが落ちると、落ちたテ�
 }, 120000);
 
 test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、標準出力に何も書かず非ゼロで終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...vitestFiles,
       '.feedback-loop.json': JSON.stringify({
@@ -394,8 +373,6 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
       }),
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('候補0件');

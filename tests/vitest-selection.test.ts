@@ -97,9 +97,14 @@ async function configured(f: Fixture) {
   commitFixture(f.repo, 'configured');
 }
 
-test('Vitestは--baseで指定した比較元からの変更で、届くqualityを選ぶ', async () => {
-  await fixture(files, async (f) => {
+const configuredFixture: typeof fixture = (initialFiles, body) =>
+  fixture(initialFiles, async (f) => {
     await configured(f);
+    return body(f);
+  });
+
+test('Vitestは--baseで指定した比較元からの変更で、届くqualityを選ぶ', async () => {
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'sharedを変える');
     // 比較元のmainは今のコミットを指すため、指定がなければ変更がない。
@@ -138,8 +143,7 @@ test('node-env', () => {
   expect(process.env.NODE_ENV).toBe('test');
 });
 `;
-  await fixture({ ...files, 'test/node-env.test.ts': nodeEnv }, async (f) => {
-    await configured(f);
+  await configuredFixture({ ...files, 'test/node-env.test.ts': nodeEnv }, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     // bun testがNODE_ENV=testを設定するので、利用者の端末と同じ未設定に戻す。
     const env = baseEnv(f);
@@ -160,8 +164,7 @@ test('Vitestの設定ファイルが除外したテストファイルを、testA
     // 除外したテストが変更したソースをimportしていても、照会の到達先に現れない。
     'excluded/other.test.ts': quality('excluded', "import '../src/shared.ts';"),
   };
-  await fixture(excludedFiles, async (f) => {
-    await configured(f);
+  await configuredFixture(excludedFiles, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['assurance', 'explicit', 'imported']);
@@ -198,8 +201,7 @@ test('repoとassuranceのパスにglobの記号があっても、そのassurance
 }, 120000);
 
 test('Vitestの到達先が0件でも、対応付けのある入力は全qualityへ広げない', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'data/mapped.json'), '{"value":2}\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data']);
@@ -208,8 +210,7 @@ test('Vitestの到達先が0件でも、対応付けのある入力は全quality
 }, 120000);
 
 test('Vitestの到達先が0件で対応付けのない入力は全qualityへ広げる', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -218,10 +219,9 @@ test('Vitestの到達先が0件で対応付けのない入力は全qualityへ広
 }, 120000);
 
 test('Vitestの到達先にcollect外のテストがあれば、未実行を成功にせず止める', async () => {
-  await fixture(
+  await configuredFixture(
     { ...files, 'other/outside.test.ts': quality('outside', "import '../src/shared.ts';") },
     async (f) => {
-      await configured(f);
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
       const { code, output, ran } = await runAffected(f);
       expect(code, output).not.toBe(0);
@@ -238,8 +238,7 @@ function withConfig(extra: Record<string, unknown>) {
 const ignoredOnly = '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません';
 
 test('VitestはignoredChangesに当たる届かない変更だけなら、テストを実行せず終了0で終える', async () => {
-  await fixture(withConfig({ ignoredChanges: ['docs/**', '*.md'] }), async (f) => {
-    await configured(f);
+  await configuredFixture(withConfig({ ignoredChanges: ['docs/**', '*.md'] }), async (f) => {
     await mkdir(join(f.repo, 'docs'));
     await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
     await writeFile(join(f.repo, 'README.md'), 'readme\n');
@@ -252,8 +251,7 @@ test('VitestはignoredChangesに当たる届かない変更だけなら、テス
 }, 120000);
 
 test('Vitestは壊し方の記録ファイルだけの変更なら、ignoredChangesに書かなくても、テストを実行せず終了0で終える', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
       JSON.stringify({ k1x2y3: { reason: '理由' } }),
@@ -268,8 +266,7 @@ test('Vitestは壊し方の記録ファイルだけの変更なら、ignoredChan
 }, 120000);
 
 test('VitestはignoredChangesに当たる変更と届くソースを同時に変えたら、届くテストだけを実行する', async () => {
-  await fixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
-    await configured(f);
+  await configuredFixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
     await mkdir(join(f.repo, 'docs'));
     await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
@@ -281,8 +278,7 @@ test('VitestはignoredChangesに当たる変更と届くソースを同時に変
 
 test('VitestはignoredChangesに当たっても、globalChangesと明示依存の対応を優先する', async () => {
   const overlapping = { ignoredChanges: ['docs/**', 'data/**'], globalChanges: ['docs/**'] };
-  await fixture(withConfig(overlapping), async (f) => {
-    await configured(f);
+  await configuredFixture(withConfig(overlapping), async (f) => {
     await writeFile(join(f.repo, 'data/mapped.json'), '{"value":2}\n');
     const mapped = await affected(f);
     expect(mapped.ran, mapped.output).toEqual(['data']);
@@ -300,8 +296,7 @@ test('VitestはignoredChangesに当たっても、明示依存の先がassurance
     ignoredChanges: ['docs/**'],
     dependencies: [...dependencies, { inputs: ['docs/**'], tests: ['test/assurance.test.ts'] }],
   };
-  await fixture(withConfig(assuranceOnly), async (f) => {
-    await configured(f);
+  await configuredFixture(withConfig(assuranceOnly), async (f) => {
     await mkdir(join(f.repo, 'docs'));
     await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
     const { output, ran } = await affected(f);
@@ -311,10 +306,9 @@ test('VitestはignoredChangesに当たっても、明示依存の先がassurance
 }, 120000);
 
 test('VitestはignoredChangesに当たる追跡済みファイルの削除も、全qualityへ広げない', async () => {
-  await fixture(
+  await configuredFixture(
     { ...withConfig({ ignoredChanges: ['docs/**'] }), 'docs/old.md': 'old\n' },
     async (f) => {
-      await configured(f);
       await rm(join(f.repo, 'docs/old.md'));
       const { output, ran } = await affected(f);
       expect(output).toContain(ignoredOnly);
@@ -327,8 +321,7 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
   const lockfileMapped = {
     dependencies: [...dependencies, { inputs: ['pnpm-lock.yaml'], tests: ['test/data.test.ts'] }],
   };
-  await fixture(withConfig(lockfileMapped), async (f) => {
-    await configured(f);
+  await configuredFixture(withConfig(lockfileMapped), async (f) => {
     // 導入時の判定をnpmに保つため、lockfileは導入後に置く。
     await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
     commitFixture(f.repo, 'lockfile');
@@ -340,8 +333,7 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
 }, 120000);
 
 test('Vitestは明示依存で届く入力でも、削除されていれば全qualityへ広げる', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await rm(join(f.repo, 'data/mapped.json'));
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -356,8 +348,7 @@ const assuranceNotice =
   'assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: test/assurance.test.ts';
 
 test('Vitestはassuranceのテストファイルの変更を全qualityへ広げず、届かない他の変更だけを全件の理由にする', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'test/assurance.test.ts'), `${files['test/assurance.test.ts']}\n`);
     const only = await affected(f);
     expect(only.ran, only.output).toEqual([]);
@@ -383,8 +374,7 @@ test('Vitestはassuranceのテストファイルの変更を全qualityへ広げ�
 }, 120000);
 
 test('Vitestはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
-  await fixture(files, async (f) => {
-    await configured(f);
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -418,8 +408,7 @@ test('Vitestはassuranceのテストにしか届かない変更を全qualityへ�
     ),
     'test/both.test.ts': quality('both', "import '../src/both.ts';"),
   };
-  await fixture(guarded, async (f) => {
-    await configured(f);
+  await configuredFixture(guarded, async (f) => {
     // ignoredChangesで宣言した変更は、assuranceのテストがimportしていても、宣言した変更として表示する。
     await writeFile(join(f.repo, 'fixtures/sample.ts'), 'export const sample = 2;\n');
     const declared = await affected(f);
@@ -495,8 +484,7 @@ for (const { state, broken } of [
       'test/guard.test.ts': quality('guard', `import '../src/guard-helper.ts';\n${broken}`),
       'test/healthy.test.ts': quality('healthy', "import '../src/healthy-helper.ts';"),
     };
-    await fixture(brokenAssurance, async (f) => {
-      await configured(f);
+    await configuredFixture(brokenAssurance, async (f) => {
       await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
       const { output, ran } = await affected(f);
       expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -531,8 +519,7 @@ test('Vitestはqualityがimportするassuranceのテストファイルの変更�
       "import { expect, test } from 'vitest';\nexport const resource = 1;\ntest('resource', () => expect(resource).toBe(1));\n",
     'test/resource-user.test.ts': quality('resource-user', "import './resource.test.ts';"),
   };
-  await fixture(importedAssurance, async (f) => {
-    await configured(f);
+  await configuredFixture(importedAssurance, async (f) => {
     await writeFile(
       join(f.repo, 'test/resource.test.ts'),
       `${importedAssurance['test/resource.test.ts']}\n`,
@@ -573,8 +560,7 @@ async function vitestRecords(f: Fixture) {
 
 // experimental.recordDependenciesを有効にしたrepoで、全テストを実行して依存を記録させる。
 async function recorded(run: (f: Fixture) => Promise<void>, seeded = recordedFiles) {
-  await fixture(seeded, async (f) => {
-    await configured(f);
+  await configuredFixture(seeded, async (f) => {
     const full = spawnSync('node', [join(installed, 'vitest/vitest.mjs'), 'run'], {
       cwd: f.repo,
       encoding: 'utf8',
@@ -692,8 +678,7 @@ test('Vitestの依存記録にないqualityがあっても、壊し方の記録�
 });
 
 test('Vitestの依存記録がまだなければ全qualityを実行して記録し、assuranceに記録がなくても次からはimportで見分ける', async () => {
-  await fixture(recordedFiles, async (f) => {
-    await configured(f);
+  await configuredFixture(recordedFiles, async (f) => {
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
     // 記録のないテストは、Vitestの決まりのとおり変更によらず選ぶ。
     const first = await affected(f);

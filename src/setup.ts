@@ -402,15 +402,9 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   --repo <パス>   Git checkoutの中で、対象のpackage.jsonがあるディレクトリの絶対パス
   -h, --help      この一覧を表示します`;
 
-type Operation = {
-  options: string[];
-  testArgv?: boolean;
-  run: (repo: string) => void | Promise<void>;
-};
-
-// 値を取らない引数と、複数回指定できる引数。ここにない引数は値を1つ取り、1回だけ指定できる。
-const flagOptions = new Set(['--update']);
-const repeatableOptions = new Set(['--package']);
+function setupOperation(run: (repo: string) => void | Promise<void>, ...options: string[]) {
+  return { run, options };
+}
 
 /** `--`より前を操作と引数、後をテストのargvとして分ける。 */
 function splitArgv(argv: string[]) {
@@ -425,10 +419,10 @@ function parseOptions(args: string[]) {
   for (let i = 0; i < args.length; i += 1) {
     const key = args[i];
     assert(key, '空の引数は指定できません');
-    assert(repeatableOptions.has(key) || !values.has(key), `${key}が重複しています`);
+    assert(key === '--package' || !values.has(key), `${key}が重複しています`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
-    if (flagOptions.has(key)) {
+    if (key === '--update') {
       supplied.push('true');
     } else {
       // コマンド・パッケージ名・絶対パスは-で始まらないため、-で始まる次の語は値ではなく次の引数として読む。
@@ -450,44 +444,35 @@ async function setup({
     '--check-command': [checkCommand] = [],
     '--package': packages = [],
   } = Object.fromEntries(values);
-  const operations: Record<string, Operation> = {
-    inspect: {
-      options: ['--repo'],
-      run: (repo) => {
-        const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
-        console.log(JSON.stringify(report, null, 2));
-      },
-    },
-    install: {
-      options: ['--repo', '--package'],
-      run: (repo) => install(repo, inspectManaged(repo), packages),
-    },
-    apply: {
-      options: ['--repo', '--feedback-command', '--check-command'],
-      run: (repo) => apply(repo, inspectManaged(repo), feedback, checkCommand),
-    },
-    'apply --update': {
-      options: ['--repo'],
-      run: (repo) => update(repo, inspectManaged(repo)),
-    },
-    'compare-tests': {
-      options: ['--repo'],
-      testArgv: true,
-      run: (repo) => compareTests(repo, testArgv),
-    },
+  const operations: Record<string, ReturnType<typeof setupOperation>> = {
+    inspect: setupOperation((repo) => {
+      const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
+      console.log(JSON.stringify(report, null, 2));
+    }),
+    install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), '--package'),
+    apply: setupOperation(
+      (repo) => apply(repo, inspectManaged(repo), feedback, checkCommand),
+      '--feedback-command',
+      '--check-command',
+    ),
+    'apply --update': setupOperation((repo) => update(repo, inspectManaged(repo))),
+    'compare-tests': setupOperation((repo) => compareTests(repo, testArgv), '--'),
   };
   const operation = name === 'apply' && values.delete('--update') ? 'apply --update' : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
   assert(definition, '操作はinspect・install・apply・compare-testsです');
   for (const [key, supplied] of values) {
-    assert(definition.options.includes(key), `${operation}では${key}を指定できません`);
+    assert(
+      key === '--repo' || definition.options.includes(key),
+      `${operation}では${key}を指定できません`,
+    );
     assert(
       supplied.every((value) => value.trim()),
       `${key}の値がありません`,
     );
   }
   assert(isAbsolute(root), '--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
-  assert(!separated || definition.testArgv, `${operation}では--を指定できません`);
+  assert(!separated || definition.options.includes('--'), `${operation}では--を指定できません`);
   gitRoot(root);
   // macOSの/tmpなどのリンクを含むパスも、gitが返すパスと同じ解決済みの形で扱う。
   const repo = realpathSync(root);

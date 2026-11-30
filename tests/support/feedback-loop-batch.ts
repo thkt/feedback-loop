@@ -121,6 +121,12 @@ export const cliFiles = {
     header + "test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n",
 };
 
+export const cliClassification = {
+  all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
+  quality: ['test/a.test.ts', 'test/b.test.ts'],
+  assurance: ['test/assurance.test.ts'],
+} as const;
+
 export async function snapshot(repo: string) {
   const entries = await readdir(repo, { recursive: true, withFileTypes: true });
   const tracked = entries.filter(

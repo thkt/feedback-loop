@@ -56,8 +56,8 @@ export type Selection =
 // ranはテストを実行して成功した。exemptとnoneは、選択の結果として実行するテストがなかった。
 export type TestOutcome = { kind: 'ran' } | Extract<Selection, { kind: 'exempt' | 'none' }>;
 
-// 届く先のない変更を全件へ広げない理由。理由がなければundefinedを返します。
-function exemption(
+// 届く先のない変更を、集計して表示する理由へ振り分けます。
+function unreachedReason(
   path: string,
   config: FeedbackConfig,
   declared: Set<string>,
@@ -73,7 +73,7 @@ function exemption(
   if (declared.has(path)) {
     return path === mutantsRecordFile ? 'mutantsRecord' : 'ignored';
   }
-  return !mapped && reachesAssurance.has(path) ? 'assuranceReach' : undefined;
+  return !mapped && reachesAssurance.has(path) ? 'assuranceReach' : 'unreached';
 }
 
 function onlyMutantsRecord(
@@ -110,14 +110,12 @@ export async function selectQuality(
     // 明示依存の先がassuranceだけの変更は、届くqualityがない変更として全件へ広げます。
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
+  // qualityに届かなかった変更に、宣言された変更、assuranceのテストファイル、assuranceにしか届かない変更があったか。
+  // qualityに届いた変更は、宣言やassuranceであっても選択に使います。
+  const exempt: Exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
   if (onlyMutantsRecord(affected, declared, config.runner)) {
-    return {
-      kind: 'exempt',
-      ignored: [],
-      mutantsRecord: [mutantsRecordFile],
-      assurance: [],
-      assuranceReach: [],
-    };
+    exempt.mutantsRecord.push(mutantsRecordFile);
+    return { kind: 'exempt', ...exempt };
   }
   const inputs = changed.filter(forcesFullRun);
   const deleted =
@@ -131,30 +129,26 @@ export async function selectQuality(
   const selected = new Set(reachability?.always);
   // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
   const unreached: string[] = [];
-  // qualityに届かなかった変更に、宣言された変更、assuranceのテストファイル、assuranceにしか届かない変更があったか。
-  // qualityに届いた変更は、宣言やassuranceであっても選択に使います。
-  const exempt: Exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
+  const byReason = { ...exempt, unreached };
   const reachesAssurance = reachability?.reachesAssurance ?? new Set<string>();
   for (const { path, targets } of changes) {
     const reached = [...targets, ...(reachability?.reached.get(path) ?? [])];
     if (reached.length === 0 && reachability !== undefined && !fullRun.includes(path)) {
-      const reason = exemption(path, config, declared, reachesAssurance);
-      if (reason === undefined) {
-        unreached.push(path);
-      } else {
-        exempt[reason].push(path);
-      }
+      byReason[unreachedReason(path, config, declared, reachesAssurance)].push(path);
     }
     reached.forEach((file) => selected.add(file));
   }
-  const reasons = fullRunReasons(
-    { inputs, deleted },
-    unreached,
-    new Set(affected.untracked),
-    source.fullRunReason,
-    reachability,
-  );
-  if (reasons !== undefined) {
+  const record = source.fullRunReason;
+  if (fullRun.length + unreached.length > 0 || record !== undefined) {
+    const untracked = new Set(affected.untracked);
+    const reasons: FullRunReasons = {
+      inputs,
+      deleted,
+      unreached: unreached.filter((path) => !untracked.has(path)),
+      untracked: unreached.filter((path) => untracked.has(path)),
+      ...(record === undefined ? {} : { record }),
+      reachConfirmed: record === undefined && reachability?.always.length === 0,
+    };
     return { kind: 'all', reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -164,26 +158,6 @@ export async function selectQuality(
   return Object.values(exempt).some((paths) => paths.length > 0)
     ? { kind: 'exempt', ...exempt }
     : { kind: 'none' };
-}
-
-function fullRunReasons(
-  changed: Pick<FullRunReasons, 'inputs' | 'deleted'>,
-  unreached: string[],
-  untracked: Set<string>,
-  record: string | undefined,
-  reachability: Reachability | undefined,
-): FullRunReasons | undefined {
-  const paths = [...changed.inputs, ...changed.deleted, ...unreached];
-  if (paths.length === 0 && record === undefined) {
-    return undefined;
-  }
-  return {
-    ...changed,
-    unreached: unreached.filter((path) => !untracked.has(path)),
-    untracked: unreached.filter((path) => untracked.has(path)),
-    ...(record === undefined ? {} : { record }),
-    reachConfirmed: record === undefined && reachability?.always.length === 0,
-  };
 }
 
 function shownPath(path: string) {

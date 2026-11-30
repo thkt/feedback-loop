@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { isRecord } from './support/json.ts';
 import {
+  cliClassification,
   cliConfig,
   cliFiles,
   fixture,
@@ -114,11 +116,7 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
     commitFixture(f.repo, 'configured');
     const workspace = inWorkspace(f);
     const classified = expectSuccess(run(workspace, ['run', 'check:classification', '--json']));
-    expect(JSON.parse(classified.stdout)).toEqual({
-      all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-      quality: ['test/a.test.ts', 'test/b.test.ts'],
-      assurance: ['test/assurance.test.ts'],
-    });
+    expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
     const outside = expectFailure(run(workspace, ['run', 'check:affected']));
     expect(outside.output).toContain('変更なし: テストを実行しません');
@@ -151,9 +149,7 @@ test('Bunは、packageの外の変更が同じブランチにあっても、中�
     expect(result.output).toContain(
       '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
     );
-    expect(result.output).not.toContain('quality全件の理由:');
-    expect(result.output).not.toContain('QUALITY_A');
-    expect(result.output).not.toContain('QUALITY_B');
+    expectOutputNotToContain(result, 'quality全件の理由:', 'QUALITY_A', 'QUALITY_B');
   });
 });
 
@@ -164,8 +160,7 @@ test('gitのdiff.relativeが有効でも、packageのディレクトリの中の
     git(f.repo, 'config', 'diff.relative', 'true');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
-    expect(result.output).toContain('QUALITY_A');
-    expect(result.output).toContain('quality選択: 2');
+    expectOutputToContain(result, 'QUALITY_A', 'quality選択: 2');
   });
 });
 
@@ -230,10 +225,8 @@ test('Vitestはpackageの外の変更を、importでつながるテストにだ�
 
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     const both = expectSuccess(affected());
-    expect(both.output).toContain('QUALITY_A');
-    expect(both.output).toContain('QUALITY_B');
-    expect(both.output).not.toContain('ASSURANCE_RAN');
-    expect(both.output).not.toContain('quality全件の理由:');
+    expectOutputToContain(both, 'QUALITY_A', 'QUALITY_B');
+    expectOutputNotToContain(both, 'ASSURANCE_RAN', 'quality全件の理由:');
 
     // 外の共有コードが壊れたら、中の変更と同時でも失敗として返す。
     await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 3;\n');
@@ -394,8 +387,7 @@ test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内
     // packageのpackage.jsonがpackageManagerを指定していても、使うlockfileは祖先にある。
     await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
     const changed = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
-    expect(changed.output).toContain('quality選択: 2');
+    expectOutputToContain(changed, 'quality全件の理由: 全件の入力: ../bun.lock', 'quality選択: 2');
 
     // lockfileを戻すと差分には出ない。記録した時点とlockfileの内容が違うため、記録を使わない。
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');

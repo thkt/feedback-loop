@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +62,14 @@ function recorded(output: string): string[] | undefined {
   return args;
 }
 
+const changedTypeScriptPaths = [
+  './-notes.ts',
+  'src/case.ts',
+  'src/input.ts',
+  'src/moved.ts',
+  'src/新しい file.ts',
+];
+
 function changed(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return run(
     f,
@@ -119,10 +128,8 @@ test('分岐点以降に変更した実在するファイルを、指定した�
       'src/新しい file.ts',
     ]);
     // package scriptを通さずに起動したら、起動したコマンドを再実行として案内する。
-    expect(result.output).toContain('再実行: bun ');
-    expect(result.output).toContain('runtime.mjs changed -- ');
-    expect(result.output).not.toContain('再実行: bun run');
-    expect(result.output).not.toContain('比較元:');
+    expectOutputToContain(result, '再実行: bun ', 'runtime.mjs changed -- ');
+    expectOutputNotToContain(result, '再実行: bun run', '比較元:');
   });
 }, 60000);
 
@@ -194,13 +201,7 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
     };
     const overridden = expectSuccess(node(['--base', 'HEAD', '--ext', '.ts']));
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    expect(recorded(overridden.output), overridden.output).toEqual([
-      './-notes.ts',
-      'src/case.ts',
-      'src/input.ts',
-      'src/moved.ts',
-      'src/新しい file.ts',
-    ]);
+    expect(recorded(overridden.output), overridden.output).toEqual(changedTypeScriptPaths);
     const valueless = expectFailure(node(['--base']));
     expect(valueless.output).toContain('--baseには参照を指定してください: --base');
     expect(recorded(valueless.output), valueless.output).toBeUndefined();
@@ -305,13 +306,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
     expect(recorded(last.output), last.output).toEqual(uncommitted);
 
     const narrowed = expectSuccess(changed(f, ['--ext', '.ts', '--base', 'HEAD']));
-    expect(recorded(narrowed.output), narrowed.output).toEqual([
-      './-notes.ts',
-      'src/case.ts',
-      'src/input.ts',
-      'src/moved.ts',
-      'src/新しい file.ts',
-    ]);
+    expect(recorded(narrowed.output), narrowed.output).toEqual(changedTypeScriptPaths);
 
     // scriptに書いた--baseは、script名の案内で再実行しても同じ比較元になる。
     const script = expectSuccess(run(f, ['run', 'lint:head']));
@@ -366,13 +361,7 @@ test('FEEDBACK_LOOP_BASEで比較元を指定すれば、changedはその参照�
     await worked(f);
     const specified = expectSuccess(changed(f, ['--ext', '.ts'], { FEEDBACK_LOOP_BASE: 'HEAD' }));
     // HEADを比較元にすると、作業ブランチでcommitした変更は渡さない。
-    expect(recorded(specified.output), specified.output).toEqual([
-      './-notes.ts',
-      'src/case.ts',
-      'src/input.ts',
-      'src/moved.ts',
-      'src/新しい file.ts',
-    ]);
+    expect(recorded(specified.output), specified.output).toEqual(changedTypeScriptPaths);
     expect(specified.output).toContain('比較元: HEAD（FEEDBACK_LOOP_BASEの指定）');
     // 案内のとおりに再実行すると、同じ比較元を使う。
     expect(specified.output).toMatch(

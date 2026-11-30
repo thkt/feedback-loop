@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -68,16 +69,13 @@ test('quality削除を比較元へ取り込んだ後も、現行全件の成功�
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const refreshed = expectSuccess(run(f, ['run', 'check:affected']));
       expect(refreshed.output).toContain('quality選択: 1');
-      expect(refreshed.output).not.toContain('UNRELATED_C');
-      expect(refreshed.output).not.toContain('quality全件の理由:');
+      expectOutputNotToContain(refreshed, 'UNRELATED_C', 'quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       expect(git(f.repo, 'diff', '--name-only', 'main')).toBe('src/input.ts');
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(affected.output).toContain('quality候補: 2');
-      expect(affected.output).toContain('quality選択: 1');
-      expect(affected.output).not.toContain('UNRELATED_C');
-      expect(affected.output).not.toContain('quality全件の理由:');
+      expectOutputToContain(affected, 'quality候補: 2', 'quality選択: 1');
+      expectOutputNotToContain(affected, 'UNRELATED_C', 'quality全件の理由:');
     },
   );
 });
@@ -215,8 +213,11 @@ test('選んだqualityがすべてskipなら失敗にし、skipだったquality�
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n\n');
     const result = run(f, ['run', 'check:affected'], { SKIP_A: '1' });
     expect(result.code, result.output).toBe(1);
-    expect(result.output).toContain('quality選択: 1');
-    expect(result.output).toContain('未実行: 選択したテストがすべてskipされています');
+    expectOutputToContain(
+      result,
+      'quality選択: 1',
+      '未実行: 選択したテストがすべてskipされています',
+    );
     // aの記録が外れていれば、src/input.tsを戻してもaは記録のないqualityとして選ばれる。
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
@@ -312,8 +313,7 @@ test('BunはignoredChangesに当たる届かない変更を全件の理由にせ
       expect(ignored.output).toContain(
         '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません',
       );
-      expect(ignored.output).not.toContain('(pass)');
-      expect(ignored.output).not.toContain('選択したqualityが成功しました');
+      expectOutputNotToContain(ignored, '(pass)', '選択したqualityが成功しました');
     },
   );
 });
@@ -333,8 +333,7 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
     expect(result.output).toContain(
       '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
     );
-    expect(result.output).not.toContain('quality全件の理由:');
-    expect(result.output).not.toContain('(pass)');
+    expectOutputNotToContain(result, 'quality全件の理由:', '(pass)');
     expect(await readFile(recordFile(f.repo), 'utf8')).toBe(records);
 
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -390,8 +389,7 @@ test('Bunで依存記録がなくても、壊し方の記録ファイルだけ�
     expect(result.output).toContain(
       '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
     );
-    expect(result.output).not.toContain('quality全件の理由:');
-    expect(result.output).not.toContain('(pass)');
+    expectOutputNotToContain(result, 'quality全件の理由:', '(pass)');
     expect(await Bun.file(recordFile(f.repo)).exists()).toBe(false);
   });
 });
@@ -448,8 +446,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
       expect(only.output).toContain(
         '変更なし: assuranceのテストファイルの変更だけのため、テストを実行していません',
       );
-      expect(only.output).not.toContain('(pass)');
-      expect(only.output).not.toContain('quality全件の理由:');
+      expectOutputNotToContain(only, '(pass)', 'quality全件の理由:');
 
       await mkdir(join(f.repo, 'docs'));
       await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
@@ -464,8 +461,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
       expect(reached.stdout.split('\n')).toContain(notice);
       expect(reached.output).toContain(passedLine('a'));
       expect(reached.output).not.toContain(passedLine('b'));
-      expect(reached.output).not.toContain('ASSURANCE_RAN');
-      expect(reached.output).not.toContain('quality全件の理由:');
+      expectOutputNotToContain(reached, 'ASSURANCE_RAN', 'quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
       const unreached = expectSuccess(run(f, ['run', 'check:affected']));

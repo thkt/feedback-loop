@@ -1,3 +1,4 @@
+import { expectOutputToContain } from './support/command-output.ts';
 import {
   applyFeedback,
   observations,
@@ -145,8 +146,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
         await writeFile(trace, '');
         const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(await observations(f)).toEqual([]);
-        expect(classified.output).toContain('test/quality.test.ts');
-        expect(classified.output).toContain('test/assurance.test.ts');
+        expectOutputToContain(classified, 'test/quality.test.ts', 'test/assurance.test.ts');
         commitFixture(f.repo, 'configured typecheck');
 
         const invalidSource = source.replace('Value = number', 'Value = string');
@@ -168,8 +168,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
 
         const invalid = await feedbackWith(invalidSource);
         expect(invalid.code, invalid.output).toBe(1);
-        expect(invalid.output).toContain('type-tests/contract.ts');
-        expect(invalid.output).toContain('TS2322');
+        expectOutputToContain(invalid, 'type-tests/contract.ts', 'TS2322');
         expect(await observations(f)).toEqual(failureTrace);
 
         expectSuccess(await feedbackWith(source + '// repaired\n'));

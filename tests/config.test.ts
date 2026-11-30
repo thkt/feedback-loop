@@ -1,8 +1,10 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  cliClassification,
   applyFeedback,
   cliFiles as files,
   cliConfig,
@@ -42,8 +44,7 @@ for (const collect of [undefined, cliConfig.collect]) {
           });
           await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
           const affected = expectSuccess(run(f, ['run', 'check:affected']));
-          expect(affected.output).toContain('QUALITY_A');
-          expect(affected.output).toContain('quality選択: 3件');
+          expectOutputToContain(affected, 'QUALITY_A', 'quality選択: 3件');
         } finally {
           await chmod(blocked, 0o755);
         }
@@ -270,11 +271,7 @@ test('collect指定では存在しない固定ディレクトリのglobを空集
       }),
     );
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
-    expect(JSON.parse(classified.stdout)).toEqual({
-      all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-      quality: ['test/a.test.ts', 'test/b.test.ts'],
-      assurance: ['test/assurance.test.ts'],
-    });
+    expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
   });
 });
 
@@ -304,8 +301,7 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
 
     const affected = expectFailure(run(f, ['run', 'check:affected']));
     expect(affected.output).toContain(`feedback-loop未完了: ${unknownKeys}`);
-    expect(affected.output).not.toContain('COLLECT_RAN');
-    expect(affected.output).not.toContain('QUALITY_A');
+    expectOutputNotToContain(affected, 'COLLECT_RAN', 'QUALITY_A');
 
     expect(await snapshot(f.repo)).toEqual(before);
   });

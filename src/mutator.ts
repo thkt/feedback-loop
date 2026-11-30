@@ -215,7 +215,7 @@ type MteMutant = {
   replacement: string;
   location: { start: { line: number; column: number }; end: { line: number; column: number } };
   status: string;
-  statusReason?: string;
+  statusReason?: unknown;
 };
 
 function offset(lineStarts: number[], { line, column }: { line: number; column: number }) {
@@ -232,8 +232,8 @@ function lineStartsOf(source: string) {
   return starts;
 }
 
-function readMteMutants(reportDirectory: string, path: string) {
-  const file = join(reportDirectory, 'mutation.json');
+function readJudged({ report: directory, path }: Prepared): Judged[] {
+  const file = join(directory, 'mutation.json');
   assert(
     existsSync(file),
     'mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）',
@@ -243,48 +243,37 @@ function readMteMutants(reportDirectory: string, path: string) {
   assertObject(report.files);
   const entry = report.files[path];
   if (entry === undefined) {
-    return { source: '', mutants: [] };
+    return [];
   }
   assertObject(entry);
   assert(typeof entry.source === 'string' && Array.isArray(entry.mutants));
-  return { source: entry.source, mutants: entry.mutants.map(mteMutant) };
-}
-
-function readJudged(prepared: Prepared) {
-  const { source, mutants } = readMteMutants(prepared.report, prepared.path);
+  const { source } = entry;
+  const mutants: unknown[] = entry.mutants;
+  assertMteMutants(mutants);
   const starts = lineStartsOf(source);
-  return mutants.map((mutant) => judge(prepared.path, source, starts, mutant));
+  return mutants.map((mutant) => judge(path, source, starts, mutant));
 }
 
-function mteMutant(value: unknown): MteMutant {
-  assertObject(value);
-  assert(
-    typeof value.id === 'string' &&
-      typeof value.mutatorName === 'string' &&
-      typeof value.replacement === 'string' &&
-      typeof value.status === 'string' &&
-      isRecord(value.location),
-    'mutatorの報告の壊し方の形が想定と違います',
-  );
-  const { start, end } = value.location;
-  assert(isRecord(start) && isRecord(end));
-  assert(
-    typeof start.line === 'number' &&
-      typeof start.column === 'number' &&
-      typeof end.line === 'number' &&
-      typeof end.column === 'number',
-  );
-  return {
-    id: value.id,
-    mutatorName: value.mutatorName,
-    replacement: value.replacement,
-    status: value.status,
-    location: {
-      start: { line: start.line, column: start.column },
-      end: { line: end.line, column: end.column },
-    },
-    ...(typeof value.statusReason === 'string' ? { statusReason: value.statusReason } : {}),
-  };
+function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
+  for (const value of mutants) {
+    assertObject(value);
+    assert(
+      typeof value.id === 'string' &&
+        typeof value.mutatorName === 'string' &&
+        typeof value.replacement === 'string' &&
+        typeof value.status === 'string' &&
+        isRecord(value.location),
+      'mutatorの報告の壊し方の形が想定と違います',
+    );
+    const { start, end } = value.location;
+    assert(isRecord(start) && isRecord(end));
+    assert(
+      typeof start.line === 'number' &&
+        typeof start.column === 'number' &&
+        typeof end.line === 'number' &&
+        typeof end.column === 'number',
+    );
+  }
 }
 
 function outcomeOf({ status, statusReason }: MteMutant): Judged['outcome'] {
@@ -305,7 +294,7 @@ function outcomeOf({ status, statusReason }: MteMutant): Judged['outcome'] {
     default:
       return {
         verdict: 'error',
-        reason: `mutatorが判定を返しませんでした（${status}${statusReason === undefined ? '' : `: ${statusReason}`}）`,
+        reason: `mutatorが判定を返しませんでした（${status}${typeof statusReason === 'string' ? `: ${statusReason}` : ''}）`,
       };
   }
 }
@@ -391,22 +380,9 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
   }
 }
 
-type Prepared = {
-  path: string;
-  argv: string[];
-  env: NodeJS.ProcessEnv;
-  report: string;
-  typeErrors: (candidates: Judged[]) => Promise<Map<string, string>>;
-};
+type Prepared = Awaited<ReturnType<typeof prepare>>;
 
-type RunnerSetup = {
-  command: string;
-  env: NodeJS.ProcessEnv;
-  args: (tests: string[], directory: string) => string[];
-  typeErrors: Prepared['typeErrors'];
-};
-
-function bunSetup(root: string, config: FeedbackConfig): RunnerSetup {
+function bunSetup(root: string, config: FeedbackConfig) {
   const env = bunTestEnvironment(config);
   assertInstallOnlyBunfig(root);
   const mutatorEntry = resolveMutator(root);
@@ -417,12 +393,12 @@ function bunSetup(root: string, config: FeedbackConfig): RunnerSetup {
   return {
     command: join(dirname(mutatorEntry), 'cli.js'),
     env,
-    args: (tests, directory) => bunRunnerArgs(root, config, tests, directory),
-    typeErrors: async (candidates) => typeErrors(root, mutatorEntry, candidates),
+    args: (tests: string[], directory: string) => bunRunnerArgs(root, config, tests, directory),
+    typeErrors: async (candidates: Judged[]) => typeErrors(root, mutatorEntry, candidates),
   };
 }
 
-function vitestSetup(root: string, config: FeedbackConfig): RunnerSetup {
+function vitestSetup(root: string, config: FeedbackConfig) {
   const mutatorEntry = resolveMutator(root);
   return {
     command: join(dirname(mutatorEntry), 'cli.js'),
@@ -432,12 +408,7 @@ function vitestSetup(root: string, config: FeedbackConfig): RunnerSetup {
   };
 }
 
-async function prepare(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  request: MutationRequest,
-): Promise<Prepared> {
+async function prepare(root: string, config: FeedbackConfig, run: Run, request: MutationRequest) {
   const path = moduleFile(root, request.module);
   const setup = config.runner === 'bun' ? bunSetup(root, config) : vitestSetup(root, config);
   const classes = await classification(root, config, run);

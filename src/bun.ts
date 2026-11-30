@@ -61,7 +61,7 @@ async function statesAfterSuccess(batch: BatchReport, stderr: string) {
       stripVTControlCharacters(stderr),
     );
   const results = noChangedTests
-    ? new Map<string, number>()
+    ? new Map<string, BunFileResult>()
     : readBunReport(await readFile(path, 'utf8'), root, candidates, allowSkipped);
   assert(
     recorded.size === results.size && [...recorded.keys()].every((file) => results.has(file)),
@@ -70,13 +70,13 @@ async function statesAfterSuccess(batch: BatchReport, stderr: string) {
   assert(partial || results.size === candidates.size, '指定したテストの結果が欠落しています');
   const states = new Map<string, BunTestState>();
   for (const file of candidates) {
-    const count = results.get(file);
-    if (count === undefined) {
+    const result = results.get(file);
+    if (result === undefined) {
       states.set(file, { status: 'excluded' });
     } else {
       const modules = recorded.get(file);
       assert(modules, `完了したテストの依存記録がありません: ${file}`);
-      states.set(file, count > 0 ? { status: 'passed', modules } : { status: 'skipped' });
+      states.set(file, result.passed > 0 ? { status: 'passed', modules } : { status: 'skipped' });
     }
   }
   return states;

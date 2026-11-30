@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
@@ -44,11 +45,9 @@ async function seedOriginal(f: Fixture) {
 
 function expectOnlyA(result: ReturnType<typeof run>) {
   expect(result.code, result.output).toBe(0);
-  expect(result.output).not.toContain('依存記録がありません');
-  expect(result.output).not.toContain('quality全件の理由:');
+  expectOutputNotToContain(result, '依存記録がありません', 'quality全件の理由:');
   expect(result.output).toContain('A_RAN');
-  expect(result.output).not.toContain('B_RAN');
-  expect(result.output).not.toContain('C_RAN');
+  expectOutputNotToContain(result, 'B_RAN', 'C_RAN');
   expect(result.output).toContain('quality選択: 1件');
 }
 
@@ -100,8 +99,7 @@ test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expec
 
       const result = expectSuccess(affected(second));
       expect(result.output).not.toContain('quality全件の理由:');
-      expect(result.output).toContain('A_RAN');
-      expect(result.output).toContain('C_RAN');
+      expectOutputToContain(result, 'A_RAN', 'C_RAN');
       expect(result.output).not.toContain('B_RAN');
       expect(result.output).toContain('quality選択: 2件');
     },
@@ -162,8 +160,7 @@ for (const { label, differs } of [
       const result = expectSuccess(affected(second));
       expect(result.output).not.toContain('quality全件の理由:');
       expect(result.output).toContain('A_RAN');
-      expect(result.output).not.toContain('B_RAN');
-      expect(result.output).not.toContain('C_RAN');
+      expectOutputNotToContain(result, 'B_RAN', 'C_RAN');
       if (differs) {
         expect(result.output).toContain('SHARED_RAN');
         expect(result.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');

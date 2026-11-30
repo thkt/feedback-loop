@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { appendFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -65,8 +66,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
       expect(jsonChanged.output).toContain('RAN_JSON_DYNAMIC');
       expect(jsonChanged.output).toContain('RAN_JSON_EXTENSIONLESS');
       expect(jsonChanged.output).toContain('RAN_JSON_DYNAMIC_EXTENSIONLESS');
-      expect(jsonChanged.output).not.toContain('RAN_TEXT');
-      expect(jsonChanged.output).not.toContain('RAN_TOML');
+      expectOutputNotToContain(jsonChanged, 'RAN_TEXT', 'RAN_TOML');
       expect(jsonChanged.output).toContain('quality選択: 4');
       expect(jsonChanged.output).not.toContain('quality全件の理由:');
 
@@ -83,8 +83,7 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
         "export const value = '日本語🌸';\n// changed\n",
       );
       const textChanged = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(textChanged.output).toContain('RAN_TEXT');
-      expect(textChanged.output).toContain('quality選択: 6');
+      expectOutputToContain(textChanged, 'RAN_TEXT', 'quality選択: 6');
       expect(textChanged.output).not.toContain('quality全件の理由:');
     },
   );
@@ -233,14 +232,11 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
       );
       const testChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(testChanged.output).toContain('RAN_SECOND');
-      expect(testChanged.output).not.toContain('RAN_FIRST');
-      expect(testChanged.output).not.toContain('RAN_THIRD');
-      expect(testChanged.output).not.toContain('quality全件の理由:');
+      expectOutputNotToContain(testChanged, 'RAN_FIRST', 'RAN_THIRD', 'quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n// changed\n');
       const moduleChanged = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(moduleChanged.output).toContain('RAN_FIRST');
-      expect(moduleChanged.output).toContain('RAN_SECOND');
+      expectOutputToContain(moduleChanged, 'RAN_FIRST', 'RAN_SECOND');
       expect(moduleChanged.output).not.toContain('RAN_THIRD');
       expect(moduleChanged.output).toContain('quality選択: 2');
       expect(moduleChanged.output).not.toContain('quality全件の理由:');

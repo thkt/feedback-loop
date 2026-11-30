@@ -26,6 +26,7 @@ import {
   parseReport,
   prepareCount,
   withoutKeys,
+  mutationFixture,
 } from './support/mutator.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
@@ -96,9 +97,7 @@ function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
 }
 
 test('モジュールの壊し方をqualityだけで判定して標準出力のJSONに分け、ログ出力だけの文も判定し、型検査に通らない壊し方と記録した鍵を一覧から外し、追跡ファイルを変えない', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(mutationFiles, async (f) => {
     const userOptions = '--preload=./scripts/user-preload.ts';
     const env = {
       BUN_OPTIONS: userOptions,
@@ -221,7 +220,7 @@ export function spawned(flag: boolean) {
 `;
 
 test('名前にglobの記号を含むモジュールで、終わらない壊し方はtimedOutに、テストが起こした子プロセスだけが実行する壊し方はuncoveredに入り、時間切れの--keyは終了0で終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...mutationFiles,
       'src/[id]/extra.ts': extraSource,
@@ -234,8 +233,6 @@ test('spawned', () => {
 `,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectSuccess(mutation(f, ['src/[id]/extra.ts']));
       expect(withoutKeys(listed(result.report, 'timedOut'))).toContainEqual({
         path: 'src/[id]/extra.ts',
@@ -310,9 +307,7 @@ function maxOverlap(log: string) {
 }
 
 test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの並列数を渡し、省略時はBunの既定の5000の3倍と4を渡し、外側のmutatorが起こしたテストの中から起こしても同じものを渡す', async () => {
-  await fixture(pacingFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(pacingFiles, async (f) => {
     const log = join(f.signals, 'workers.log');
     const pace = async (
       settings: { testArgs?: string[]; bunWorkers?: number },
@@ -361,15 +356,13 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
 }, 300000);
 
 test('壊す前のテストが落ちると、やり直さずに落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...mutationFiles,
       '.feedback-loop.json': JSON.stringify({ ...mutationConfig, testArgs: ['--timeout=100'] }),
       'test/slow.test.ts': `${header}test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(1);\n});\n`,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('slow-baseline');
@@ -423,10 +416,7 @@ test('sum', () => expect(sum(2, 1)).toBe(3));
 };
 
 test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し方を、一覧でも--keyでもassuranceのテストで判定し、渡さなければqualityだけで判定する', async () => {
-  await fixture(assuranceFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
-
+  await mutationFixture(assuranceFiles, async (f) => {
     const qualityOnly = expectSuccess(mutation(f, ['src/rules.ts']));
     const uncovered = listed(qualityOnly.report, 'uncovered');
     expect(withoutKeys(uncovered)).toContainEqual({
@@ -464,9 +454,7 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
 }, 300000);
 
 test('使えない呼び方と設定では、mutatorを起こさずに理由を示して非ゼロで終わる', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(mutationFiles, async (f) => {
     for (const [args, message] of [
       [['src/rules.ts', '--tests', 'test/rules.test.ts'], usage],
       [['--key', 'abc'], usage],
@@ -554,9 +542,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
 }, 120000);
 
 test('prepareが失敗するか、qualityが0件なら、mutatorを起こさずに、標準出力に何も書かず非ゼロで終わる', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(mutationFiles, async (f) => {
     await writeFile(
       join(f.repo, 'scripts/prepare.ts'),
       mutationFiles['scripts/prepare.ts'] + 'process.exit(1);\n',
@@ -585,15 +571,13 @@ test('prepareが失敗するか、qualityが0件なら、mutatorを起こさず�
 }, 120000);
 
 test('mutatorが壊し方を作らなかったモジュールは、空の一覧を書いて終了0で終わり、作らなかったことを示す', async () => {
-  await fixture(
+  await mutationFixture(
     {
       ...mutationFiles,
       'src/types.ts': 'export type Age = number;\nexport interface Person {\n  age: Age;\n}\n',
       'src/ambient.d.ts': 'declare const ambient: number;\n',
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       for (const module of ['src/types.ts', 'src/ambient.d.ts']) {
         const result = expectSuccess(mutation(f, [module]));
         expect(result.report).toEqual({ survived: [], uncovered: [], timedOut: [], errors: [] });
@@ -650,9 +634,7 @@ const reportingMutator = fixedReportMutator({
 });
 
 test('--keyの実行は、prepareが書いた後のmutator.accepted.jsonを読む', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await mutationFixture(mutationFiles, async (f) => {
     await writeFile(
       join(f.repo, 'scripts/prepare.ts'),
       "import { writeFileSync } from 'node:fs';\nwriteFileSync('mutator.accepted.json', '{');\n",

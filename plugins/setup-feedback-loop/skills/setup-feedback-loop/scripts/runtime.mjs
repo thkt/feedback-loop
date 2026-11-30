@@ -422,25 +422,15 @@ function readConfig(root) {
     dependencies
   };
 }
+var globTokens = {
+  "**/": "(?:.*/)?",
+  "**": ".*",
+  "*": "[^/]*",
+  "?": "[^/]"
+};
 function matches(path, glob) {
-  let pattern = "^";
-  for (let i = 0;i < glob.length; i++) {
-    const char = glob[i] ?? "";
-    if (glob.slice(i, i + 3) === "**/") {
-      pattern += "(?:.*/)?";
-      i += 2;
-    } else if (glob.slice(i, i + 2) === "**") {
-      pattern += ".*";
-      i++;
-    } else if (char === "*") {
-      pattern += "[^/]*";
-    } else if (char === "?") {
-      pattern += "[^/]";
-    } else {
-      pattern += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`${pattern}$`).test(path);
+  const pattern = glob.replace(/\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g, (token) => globTokens[token] ?? `\\${token}`);
+  return new RegExp(`^${pattern}$`).test(path);
 }
 var mutantsRecordFile = "mutator.accepted.json";
 var fullRunGlobs = [
@@ -483,10 +473,13 @@ function repoPath(root, path) {
 }
 
 // src/classification.ts
+function excluded(name, hiddenDirectory) {
+  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
+}
 function filesUnder(root, prefix, excludeHidden) {
   return readdirSync(join4(root, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = prefix + entry.name;
-    if (entry.name === ".git" || entry.name === "node_modules" || excludeHidden && entry.isDirectory() && entry.name.startsWith(".")) {
+    if (excluded(entry.name, excludeHidden && entry.isDirectory())) {
       return [];
     }
     return entry.isDirectory() ? filesUnder(root, `${path}/`, excludeHidden) : entry.isFile() ? [path] : [];
@@ -570,19 +563,20 @@ async function collectedTests(root, command, run) {
   return collected;
 }
 async function classification(root, config, run) {
-  const collection = config.collect === undefined ? { kind: "builtin" } : { kind: "command", command: config.collect };
+  const { collect } = config;
+  const builtin = collect === undefined;
   const prefixes = config.testGlobs.map((glob) => {
     const fixed = glob.split(/[*?]/, 1)[0] ?? "";
     return fixed.slice(0, fixed.lastIndexOf("/") + 1);
   });
   const roots = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)));
-  const files = roots.filter((prefix) => !prefix.split("/").some((part) => part === ".git" || part === "node_modules" || collection.kind === "builtin" && part.startsWith("."))).filter((prefix) => {
+  const files = roots.filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
     const found = statSync2(join4(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
-    assert5(found || collection.kind === "command", `testGlobsの探索場所がありません: ${prefix}`);
+    assert5(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
     return found;
-  }).flatMap((prefix) => filesUnder(root, prefix, collection.kind === "builtin"));
+  }).flatMap((prefix) => filesUnder(root, prefix, builtin));
   const expected = files.filter((path) => isTestFile(path, config)).sort();
-  const actual = collection.kind === "builtin" ? builtinTests(files) : await collectedTests(root, collection.command, run);
+  const actual = builtin ? builtinTests(files) : await collectedTests(root, collect, run);
   if (JSON.stringify([...actual].sort()) !== JSON.stringify(expected)) {
     assert5.fail(mismatchDiagnostic(root, config, actual, expected));
   }
@@ -609,7 +603,7 @@ import { stripVTControlCharacters } from "node:util";
 // src/selection.ts
 import { existsSync as existsSync4 } from "node:fs";
 import { join as join5 } from "node:path";
-function exemption(path, config, declared, reachesAssurance) {
+function unreachedReason(path, config, declared, reachesAssurance) {
   const mapped = mappedTests(path, config).length > 0;
   if (!mapped && isAssurance(path, config)) {
     return "assurance";
@@ -617,7 +611,7 @@ function exemption(path, config, declared, reachesAssurance) {
   if (declared.has(path)) {
     return path === mutantsRecordFile ? "mutantsRecord" : "ignored";
   }
-  return !mapped && reachesAssurance.has(path) ? "assuranceReach" : undefined;
+  return !mapped && reachesAssurance.has(path) ? "assuranceReach" : "unreached";
 }
 function onlyMutantsRecord({ changed, outside }, declared, runner) {
   const outsideMayReachTests = runner === "vitest" && outside.length > 0;
@@ -634,14 +628,10 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
+  const exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
   if (onlyMutantsRecord(affected, declared, config.runner)) {
-    return {
-      kind: "exempt",
-      ignored: [],
-      mutantsRecord: [mutantsRecordFile],
-      assurance: [],
-      assuranceReach: []
-    };
+    exempt.mutantsRecord.push(mutantsRecordFile);
+    return { kind: "exempt", ...exempt };
   }
   const inputs = changed.filter(forcesFullRun);
   const deleted = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
@@ -649,22 +639,26 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
   const reachability = await source.reach(changes, fullRun.length > 0);
   const selected = new Set(reachability?.always);
   const unreached = [];
-  const exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
+  const byReason = { ...exempt, unreached };
   const reachesAssurance = reachability?.reachesAssurance ?? new Set;
   for (const { path, targets } of changes) {
     const reached = [...targets, ...reachability?.reached.get(path) ?? []];
     if (reached.length === 0 && reachability !== undefined && !fullRun.includes(path)) {
-      const reason = exemption(path, config, declared, reachesAssurance);
-      if (reason === undefined) {
-        unreached.push(path);
-      } else {
-        exempt[reason].push(path);
-      }
+      byReason[unreachedReason(path, config, declared, reachesAssurance)].push(path);
     }
     reached.forEach((file) => selected.add(file));
   }
-  const reasons = fullRunReasons({ inputs, deleted }, unreached, new Set(affected.untracked), source.fullRunReason, reachability);
-  if (reasons !== undefined) {
+  const record = source.fullRunReason;
+  if (fullRun.length + unreached.length > 0 || record !== undefined) {
+    const untracked = new Set(affected.untracked);
+    const reasons = {
+      inputs,
+      deleted,
+      unreached: unreached.filter((path) => !untracked.has(path)),
+      untracked: unreached.filter((path) => untracked.has(path)),
+      ...record === undefined ? {} : { record },
+      reachConfirmed: record === undefined && reachability?.always.length === 0
+    };
     return { kind: "all", reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -672,19 +666,6 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     return { kind: "some", files, assuranceReach: exempt.assuranceReach };
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
-}
-function fullRunReasons(changed, unreached, untracked, record, reachability) {
-  const paths = [...changed.inputs, ...changed.deleted, ...unreached];
-  if (paths.length === 0 && record === undefined) {
-    return;
-  }
-  return {
-    ...changed,
-    unreached: unreached.filter((path) => !untracked.has(path)),
-    untracked: unreached.filter((path) => untracked.has(path)),
-    ...record === undefined ? {} : { record },
-    reachConfirmed: record === undefined && reachability?.always.length === 0
-  };
 }
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
@@ -756,26 +737,6 @@ function parsedKey(key) {
   const [path = key, kind] = key.split("\x00");
   return { path, kind: kind === "list" || kind === "tree" ? kind : undefined };
 }
-function stringRecord2(value) {
-  if (!isRecord(value)) {
-    return;
-  }
-  const strings = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item !== "string") {
-      return;
-    }
-    strings[key] = item;
-  }
-  return strings;
-}
-function entryFrom(value) {
-  if (!isRecord(value) || typeof value.basis !== "string") {
-    return;
-  }
-  const inputs = stringRecord2(value.inputs);
-  return inputs === undefined ? undefined : { basis: value.basis, inputs };
-}
 function recordsFrom(parsed) {
   if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
     return { kind: "outdated" };
@@ -785,11 +746,11 @@ function recordsFrom(parsed) {
   }
   const entries = new Map;
   for (const [file, value] of Object.entries(parsed.tests)) {
-    const entry = entryFrom(value);
-    if (entry === undefined) {
+    if (!isRecord(value) || typeof value.basis !== "string") {
       return { kind: "invalid" };
     }
-    entries.set(file, entry);
+    const inputs = stringRecord(value.inputs);
+    entries.set(file, { basis: value.basis, inputs });
   }
   return { kind: "valid", entries };
 }
@@ -1125,14 +1086,6 @@ function junitCount(node, name, fallback) {
   assert6(Number.isSafeInteger(result), `JUnitの${name}が不正です`);
   return result;
 }
-function counts(node, allowSkipped) {
-  const tests = junitCount(node, "tests");
-  const skipped = junitCount(node, "skipped");
-  assert6(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
-  assert6(allowSkipped || skipped === 0, "許可されていないskipがあります");
-  assert6(junitCount(node, "failures") === 0 && junitCount(node, "errors", "0") === 0, "JUnitに失敗が記録されています");
-  return { tests, skipped };
-}
 function readBunSuites(text, root) {
   const report = Bun.XML.parse(text, { compact: false });
   assert6(report.name === "testsuites", "Bun JUnitのrootがありません");
@@ -1187,16 +1140,18 @@ function readBunFileResults(text, root, candidates) {
 }
 function readBunReport(text, root, candidates, allowSkipped) {
   const { report, suites } = readBunSuites(text, root);
-  counts(report, allowSkipped);
-  const completed = new Map;
-  for (const [owner, result] of fileResults(report, suites, root, candidates)) {
-    assert6(result.tests > 0 && result.skipped <= result.tests, "JUnitの完了件数が不正または0件です");
-    assert6(allowSkipped || result.skipped === 0, "許可されていないskipがあります");
+  const tests = junitCount(report, "tests");
+  const skipped = junitCount(report, "skipped");
+  assert6(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
+  assert6(allowSkipped || skipped === 0, "許可されていないskipがあります");
+  assert6(junitCount(report, "failures") === 0 && junitCount(report, "errors", "0") === 0, "JUnitに失敗が記録されています");
+  const results = fileResults(report, suites, root, candidates);
+  for (const [owner, result] of results) {
+    assert6(result.tests > 0, "JUnitの完了件数が不正または0件です");
     assert6(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
     assert6(!result.failed, "JUnitに失敗が記録されています");
-    completed.set(owner, result.passed);
   }
-  return completed;
+  return results;
 }
 
 // src/bun.ts
@@ -1224,13 +1179,13 @@ async function statesAfterSuccess(batch, stderr) {
   assert7(partial || results.size === candidates.size, "指定したテストの結果が欠落しています");
   const states = new Map;
   for (const file of candidates) {
-    const count = results.get(file);
-    if (count === undefined) {
+    const result = results.get(file);
+    if (result === undefined) {
       states.set(file, { status: "excluded" });
     } else {
       const modules = recorded.get(file);
       assert7(modules, `完了したテストの依存記録がありません: ${file}`);
-      states.set(file, count > 0 ? { status: "passed", modules } : { status: "skipped" });
+      states.set(file, result.passed > 0 ? { status: "passed", modules } : { status: "skipped" });
     }
   }
   return states;
@@ -2128,42 +2083,32 @@ function lineStartsOf(source) {
   }
   return starts;
 }
-function readMteMutants(reportDirectory, path) {
-  const file = join10(reportDirectory, "mutation.json");
+function readJudged({ report: directory, path }) {
+  const file = join10(directory, "mutation.json");
   assert11(existsSync7(file), "mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）");
   const report = JSON.parse(readFileSync4(file, "utf8"));
   assertObject(report);
   assertObject(report.files);
   const entry = report.files[path];
   if (entry === undefined) {
-    return { source: "", mutants: [] };
+    return [];
   }
   assertObject(entry);
   assert11(typeof entry.source === "string" && Array.isArray(entry.mutants));
-  return { source: entry.source, mutants: entry.mutants.map(mteMutant) };
-}
-function readJudged(prepared) {
-  const { source, mutants } = readMteMutants(prepared.report, prepared.path);
+  const { source } = entry;
+  const mutants = entry.mutants;
+  assertMteMutants(mutants);
   const starts = lineStartsOf(source);
-  return mutants.map((mutant) => judge(prepared.path, source, starts, mutant));
+  return mutants.map((mutant) => judge(path, source, starts, mutant));
 }
-function mteMutant(value) {
-  assertObject(value);
-  assert11(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
-  const { start, end } = value.location;
-  assert11(isRecord(start) && isRecord(end));
-  assert11(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
-  return {
-    id: value.id,
-    mutatorName: value.mutatorName,
-    replacement: value.replacement,
-    status: value.status,
-    location: {
-      start: { line: start.line, column: start.column },
-      end: { line: end.line, column: end.column }
-    },
-    ...typeof value.statusReason === "string" ? { statusReason: value.statusReason } : {}
-  };
+function assertMteMutants(mutants) {
+  for (const value of mutants) {
+    assertObject(value);
+    assert11(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
+    const { start, end } = value.location;
+    assert11(isRecord(start) && isRecord(end));
+    assert11(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
+  }
 }
 function outcomeOf({ status, statusReason }) {
   switch (status) {
@@ -2183,7 +2128,7 @@ function outcomeOf({ status, statusReason }) {
     default:
       return {
         verdict: "error",
-        reason: `mutatorが判定を返しませんでした（${status}${statusReason === undefined ? "" : `: ${statusReason}`}）`
+        reason: `mutatorが判定を返しませんでした（${status}${typeof statusReason === "string" ? `: ${statusReason}` : ""}）`
       };
   }
 }
@@ -2374,9 +2319,6 @@ function packageScripts(root) {
     return {};
   }
 }
-function isConnected(operation) {
-  return operation === "affected" || operation === "classification";
-}
 function callsOperation(script, operation) {
   return typeof script === "string" && script.split(runtimePath).slice(1).some((rest) => new RegExp(`^["']?\\s+${operation}(\\s|$)`).test(rest));
 }
@@ -2395,15 +2337,17 @@ function retryScript(root, operation) {
 }
 var argumentSeparator = { bun: "", npm: " --", pnpm: "" };
 function retryCommand(root, operation, options) {
-  if (isConnected(operation)) {
+  if (operation === "affected" || operation === "classification") {
     const suffix = options.length === 0 ? "" : `${argumentSeparator["__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"]} ${options.map(shellQuote).join(" ")}`;
     return `${"__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"} run ${retryScript(root, operation)}${suffix}`;
   }
-  if (operation === "mutation") {
-    return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+  if (operation === "changed") {
+    const name = process.env.npm_lifecycle_event ?? "";
+    if (callsOperation(packageScripts(root)[name], operation)) {
+      return `${"__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"} run ${name}`;
+    }
   }
-  const name = process.env.npm_lifecycle_event ?? "";
-  return callsOperation(packageScripts(root)[name], operation) ? `${"__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"} run ${name}` : [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
 }
 function showBase(base, always = false) {
   if (base.runtime !== undefined || always) {

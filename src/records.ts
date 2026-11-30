@@ -13,7 +13,7 @@ import {
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repoPath } from './config.ts';
-import { errorMessage, hasErrorCode, isRecord, sha256 } from './values.ts';
+import { errorMessage, hasErrorCode, isRecord, sha256, stringRecord } from './values.ts';
 import { gitOutput } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
 
@@ -87,28 +87,6 @@ function parsedKey(key: string): { path: string; kind: ListingKind | undefined }
   return { path, kind: kind === 'list' || kind === 'tree' ? kind : undefined };
 }
 
-function stringRecord(value: unknown): Record<string, string> | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const strings: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item !== 'string') {
-      return undefined;
-    }
-    strings[key] = item;
-  }
-  return strings;
-}
-
-function entryFrom(value: unknown): Entry | undefined {
-  if (!isRecord(value) || typeof value.basis !== 'string') {
-    return undefined;
-  }
-  const inputs = stringRecord(value.inputs);
-  return inputs === undefined ? undefined : { basis: value.basis, inputs };
-}
-
 function recordsFrom(parsed: unknown): DependencyRecords {
   if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
     return { kind: 'outdated' };
@@ -118,11 +96,11 @@ function recordsFrom(parsed: unknown): DependencyRecords {
   }
   const entries = new Map<string, Entry>();
   for (const [file, value] of Object.entries(parsed.tests)) {
-    const entry = entryFrom(value);
-    if (entry === undefined) {
+    if (!isRecord(value) || typeof value.basis !== 'string') {
       return { kind: 'invalid' };
     }
-    entries.set(file, entry);
+    const inputs = stringRecord(value.inputs);
+    entries.set(file, { basis: value.basis, inputs });
   }
   return { kind: 'valid', entries };
 }

@@ -1,3 +1,4 @@
+import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -107,8 +108,7 @@ for (const { mode, report, diagnostic } of [
         `${header}test('c', () => expect(1).toBe(1));\n`,
       );
       const repaired = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(repaired.output).toContain('quality選択: 3');
-      expect(repaired.output).toContain('依存記録がありません');
+      expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
     });
   });
 }
@@ -131,8 +131,7 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
     const repaired = expectSuccess(run(f, ['run', 'check:affected']));
     expect(repaired.output).toContain(passedLine('b'));
     expect(repaired.output).toContain(passedLine('a'));
-    expect(repaired.output).toContain('quality選択: 3');
-    expect(repaired.output).toContain('依存記録がありません');
+    expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
   });
 });
 

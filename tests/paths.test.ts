@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,10 +28,8 @@ test('repo内のシンボリックリンク経由の動的importから関連選�
 
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     const partial = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(partial.output).toContain('DYNAMIC_RAN');
-    expect(partial.output).toContain('quality選択: 1件');
-    expect(partial.output).not.toContain('UNRELATED_RAN');
-    expect(partial.output).not.toContain('quality全件の理由:');
+    expectOutputToContain(partial, 'DYNAMIC_RAN', 'quality選択: 1件');
+    expectOutputNotToContain(partial, 'UNRELATED_RAN', 'quality全件の理由:');
   });
 });
 
@@ -49,17 +48,14 @@ test('external', () => { console.log('EXTERNAL_RAN'); expect(value).toBeGreaterT
       expectSuccess(run(f, ['run', 'check:affected']));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       const partial = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(partial.output).toContain('DYNAMIC_RAN');
-      expect(partial.output).toContain('quality選択: 1件');
-      expect(partial.output).not.toContain('EXTERNAL_RAN');
-      expect(partial.output).not.toContain('quality全件の理由:');
+      expectOutputToContain(partial, 'DYNAMIC_RAN', 'quality選択: 1件');
+      expectOutputNotToContain(partial, 'EXTERNAL_RAN', 'quality全件の理由:');
 
       await writeFile(external, 'export const value = 2;\n');
       const stale = expectSuccess(run(f, ['run', 'check:affected']));
       expect(stale.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
       expect(stale.output).not.toContain('quality全件の理由:');
-      expect(stale.output).toContain('EXTERNAL_RAN');
-      expect(stale.output).toContain('quality選択: 2件');
+      expectOutputToContain(stale, 'EXTERNAL_RAN', 'quality選択: 2件');
     },
   );
 });
