@@ -607,20 +607,10 @@ function build(root: string, ...args: string[]) {
   return { code: result.status, stderr: result.stderr };
 }
 
-// AGENTS.mdの手順で生成物を作り、このcheckoutへ導入版を配置する。
+// AGENTS.mdの手順で、生成物と導入版を作る。
 function generateAndInstall(root: string) {
   const built = build(root);
   expect(built.code, built.stderr).toBe(0);
-  const setup = join(
-    root,
-    'plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs',
-  );
-  const updated = spawnSync(process.execPath, [setup, 'apply', '--update', '--repo', root], {
-    cwd: root,
-    encoding: 'utf8',
-    env: cleanRecorderEnv(),
-  });
-  expect(updated.status, updated.stdout + updated.stderr).toBe(0);
 }
 
 const skillPath = 'plugins/setup-feedback-loop/skills/setup-feedback-loop';
@@ -663,7 +653,7 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
   });
 });
 
-test('導入版が生成物と食い違うと、checkは食い違うパスと更新のコマンドを示して失敗する', async () => {
+test('導入版が生成物と食い違うと、checkは食い違うパスと再生成のコマンドを示して失敗する', async () => {
   await buildCheckout(async (root) => {
     generateAndInstall(root);
     await writeFile(join(root, 'scripts/feedback-loop/runtime.mjs'), '// 手で編集した\n');
@@ -675,8 +665,44 @@ test('導入版が生成物と食い違うと、checkは食い違うパスと更
     expect(checkedLines).toContain(
       '生成物と食い違う導入版: scripts/feedback-loop/record-modules.ts',
     );
-    expect(checkedLines).toContain(
-      `導入版を更新してください: bun ${skillPath}/scripts/setup.mjs apply --update --repo ${root}`,
+    expect(checkedLines).toContain('導入版を更新してください: bun run build:feedback-loop');
+  });
+});
+
+test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
+  await buildCheckout(async (root) => {
+    generateAndInstall(root);
+    const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
+    const recordModules = join(root, 'scripts/feedback-loop/record-modules.ts');
+    const expectedRuntime = await readFile(runtime, 'utf8');
+    const expectedRecordModules = await readFile(recordModules, 'utf8');
+    await writeFile(runtime, '// 手で編集した\n');
+    await rm(recordModules);
+
+    const regenerated = build(root);
+    expect(regenerated.code, regenerated.stderr).toBe(0);
+    const lines = regenerated.stderr.split('\n');
+    expect(lines).toContain('生成: scripts/feedback-loop/runtime.mjs');
+    expect(lines).toContain('生成: scripts/feedback-loop/record-modules.ts');
+    expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
+    expect(await readFile(recordModules, 'utf8')).toBe(expectedRecordModules);
+    expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
+  });
+});
+
+test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
+  await buildCheckout(async (root) => {
+    generateAndInstall(root);
+    const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
+    const expectedRuntime = await readFile(runtime, 'utf8');
+    await writeFile(runtime, '// 未commitの変更\n');
+    expect(git(root, 'status', '--porcelain', '--', 'scripts/feedback-loop/runtime.mjs')).not.toBe(
+      '',
     );
+
+    const regenerated = build(root);
+    expect(regenerated.code, regenerated.stderr).toBe(0);
+    expect(regenerated.stderr.split('\n')).toContain('生成: scripts/feedback-loop/runtime.mjs');
+    expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
   });
 });
