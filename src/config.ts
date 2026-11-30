@@ -143,25 +143,19 @@ export function readConfig(root: string): FeedbackConfig {
 }
 
 // *は同階層、**は階層をまたぐglobです。正規表現の記号はリテラルとして扱います。
+const globTokens: Record<string, string> = {
+  '**/': '(?:.*/)?',
+  '**': '.*',
+  '*': '[^/]*',
+  '?': '[^/]',
+};
+
 function matches(path: string, glob: string): boolean {
-  let pattern = '^';
-  for (let i = 0; i < glob.length; i++) {
-    const char = glob[i] ?? '';
-    if (glob.slice(i, i + 3) === '**/') {
-      pattern += '(?:.*/)?';
-      i += 2;
-    } else if (glob.slice(i, i + 2) === '**') {
-      pattern += '.*';
-      i++;
-    } else if (char === '*') {
-      pattern += '[^/]*';
-    } else if (char === '?') {
-      pattern += '[^/]';
-    } else {
-      pattern += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-  }
-  return new RegExp(`${pattern}$`).test(path);
+  const pattern = glob.replace(
+    /\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g,
+    (token) => globTokens[token] ?? `\\${token}`,
+  );
+  return new RegExp(`^${pattern}$`).test(path);
 }
 
 export const mutantsRecordFile = 'mutator.accepted.json';

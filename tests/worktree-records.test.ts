@@ -1,10 +1,20 @@
+import { recordEveryQuality } from './support/quality-records.ts';
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 const worktreeFiles = {
   ...files,
@@ -26,28 +36,17 @@ function addWorktree(f: Fixture): Fixture {
   return { ...f, repo };
 }
 
-async function seedOriginal(f: Fixture) {
-  installed(f);
-  await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const seeded = affected(f);
-  expect(seeded.code, seeded.output).toBe(0);
-  expect(seeded.output).toContain('quality選択: 3件');
-  await rm(join(f.repo, 'seed.txt'));
-}
-
 function expectOnlyA(result: ReturnType<typeof run>) {
   expect(result.code, result.output).toBe(0);
-  expect(result.output).not.toContain('依存記録がありません');
-  expect(result.output).not.toContain('quality全件の理由:');
+  expectOutputNotToContain(result, '依存記録がありません', 'quality全件の理由:');
   expect(result.output).toContain('A_RAN');
-  expect(result.output).not.toContain('B_RAN');
-  expect(result.output).not.toContain('C_RAN');
+  expectOutputNotToContain(result, 'B_RAN', 'C_RAN');
   expect(result.output).toContain('quality選択: 1件');
 }
 
 test('元のworktreeで記録を作った後、同じcommitから作った2つ目のworktreeの最初の実行は、変更が届くqualityだけを選び、自分の記録のファイルへ書く', async () => {
-  await fixture(worktreeFiles, async (f) => {
-    await seedOriginal(f);
+  await installedFixture(worktreeFiles, async (f) => {
+    await recordEveryQuality(f, 'quality選択: 3件');
     const original = await readFile(recordFile(f.repo), 'utf8');
 
     const second = addWorktree(f);
@@ -59,8 +58,8 @@ test('元のworktreeで記録を作った後、同じcommitから作った2つ�
 }, 60000);
 
 test('2つ目のworktreeがほかのworktreeから採った記録は自分の記録のファイルに残り、元のworktreeの記録のファイルを消しても、次の実行はそのテストを記録なしとして選ばない', async () => {
-  await fixture(worktreeFiles, async (f) => {
-    await seedOriginal(f);
+  await installedFixture(worktreeFiles, async (f) => {
+    await recordEveryQuality(f, 'quality選択: 3件');
     const second = addWorktree(f);
     await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectOnlyA(affected(second));
@@ -74,14 +73,14 @@ test('2つ目のworktreeがほかのworktreeから採った記録は自分の記
 }, 60000);
 
 test('2つ目のworktreeでほかのworktreeから採った記録が、skipで消えた後は、ほかのworktreeの記録で埋めず、そのテストを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...worktreeFiles,
       'test/c.test.ts': `${header}import { other } from '../src/other.ts';
 test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expect(other).toBeGreaterThan(0); });\n`,
     },
     async (f) => {
-      await seedOriginal(f);
+      await recordEveryQuality(f, 'quality選択: 3件');
       const second = addWorktree(f);
       await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
       expectOnlyA(affected(second));
@@ -91,11 +90,9 @@ test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expec
       expect(skipped.output).not.toContain('C_RAN');
       await writeFile(join(second.repo, 'src/other.ts'), worktreeFiles['src/other.ts']);
 
-      const result = affected(second);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(affected(second));
       expect(result.output).not.toContain('quality全件の理由:');
-      expect(result.output).toContain('A_RAN');
-      expect(result.output).toContain('C_RAN');
+      expectOutputToContain(result, 'A_RAN', 'C_RAN');
       expect(result.output).not.toContain('B_RAN');
       expect(result.output).toContain('quality選択: 2件');
     },
@@ -103,18 +100,15 @@ test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expec
 }, 60000);
 
 test('テストの読んだファイルの中身が2つのworktreeで違い、そのファイルが2つ目のworktreeの差分に無いとき、そのテストを選び、ほかのテストの記録は使う', async () => {
-  await fixture(worktreeFiles, async (f) => {
-    installed(f);
+  await installedFixture(worktreeFiles, async (f) => {
     await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
-    const seeded = affected(f);
-    expect(seeded.code, seeded.output).toBe(0);
+    const seeded = expectSuccess(affected(f));
     expect(seeded.output).toContain('quality選択: 3件');
 
     const second = addWorktree(f);
     await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
     expect(git(second.repo, 'status', '--porcelain')).toBe('M src/input.ts');
-    const result = affected(second);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(affected(second));
     expect(result.output).not.toContain('quality全件の理由:');
     expect(result.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
     expect(result.output).toContain('A_RAN');
@@ -145,24 +139,17 @@ for (const { label, differs } of [
       const f = { ...top, repo: join(top.repo, 'workspace') };
       installed(f);
       await writeFile(join(top.repo, 'shared/data.txt'), differs ? 'changed\n' : 'shared\n');
-      await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      const seeded = affected(f);
-      expect(seeded.code, seeded.output).toBe(0);
-      expect(seeded.output).toContain('quality選択: 4件');
-      await rm(join(f.repo, 'seed.txt'));
+      await recordEveryQuality(f, 'quality選択: 4件');
       const records = await readFile(recordFile(f.repo), 'utf8');
       expect(records).toContain(JSON.stringify(join(top.repo, 'shared/data.txt')));
 
-      const secondTop = join(top.repo, '..', 'second');
-      git(top.repo, 'worktree', 'add', '-b', 'second', secondTop);
-      const second = { ...f, repo: join(secondTop, 'workspace') };
+      const secondTop = addWorktree(top);
+      const second = { ...f, repo: join(secondTop.repo, 'workspace') };
       await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const result = affected(second);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(affected(second));
       expect(result.output).not.toContain('quality全件の理由:');
       expect(result.output).toContain('A_RAN');
-      expect(result.output).not.toContain('B_RAN');
-      expect(result.output).not.toContain('C_RAN');
+      expectOutputNotToContain(result, 'B_RAN', 'C_RAN');
       if (differs) {
         expect(result.output).toContain('SHARED_RAN');
         expect(result.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');

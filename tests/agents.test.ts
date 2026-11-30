@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { files, fixture, runSetup as run, setup, snapshot } from './support/feedback-loop-batch.ts';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 function apply(f: Fixture, manager = 'bun', extra: string[] = []) {
   return run(f, [
@@ -61,13 +62,11 @@ for (const { manager, origin, scripts, extra, expected } of [
         'CLAUDE.md': '# Claude\n',
       },
       async (f) => {
-        const result = apply(f, manager, extra);
-        expect(result.code, result.output).toBe(0);
+        expectSuccess(apply(f, manager, extra));
         expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toBe(expected);
         expect(await readFile(join(f.repo, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n# Claude\n');
         const before = await snapshot(f.repo);
-        const repeated = apply(f, manager, extra);
-        expect(repeated.code, repeated.output).toBe(0);
+        const repeated = expectSuccess(apply(f, manager, extra));
         expect(repeated.stdout).toContain('既存の内容を保持します');
         expect(await snapshot(f.repo)).toEqual(before);
       },
@@ -100,8 +99,7 @@ for (const { name, given, expected, printed } of [
 ]) {
   test(`applyは${name}`, async () => {
     await fixture({ ...files, ...given }, async (f) => {
-      const result = apply(f);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(apply(f));
       expect(await snapshot(f.repo)).toMatchObject(expected);
       expect(result.stdout.split('\n')).toContain(printed);
     });
@@ -110,8 +108,7 @@ for (const { name, given, expected, printed } of [
 
 test('applyはCLAUDE.local.mdだけなら変えずに追加を案内し、CLAUDE.mdを作らない', async () => {
   await fixture({ ...files, 'CLAUDE.local.md': '# Local\n' }, async (f) => {
-    const result = apply(f);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(apply(f));
     const after = await snapshot(f.repo);
     expect(after['CLAUDE.local.md']).toBe('# Local\n');
     expect(after['CLAUDE.md']).toBeUndefined();
@@ -179,8 +176,7 @@ test('apply --updateはAGENTS.mdを作らず、CLAUDE.mdも変えない', async 
       'CLAUDE.md': '# Custom Claude\n',
     },
     async (f) => {
-      const result = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-      expect(result.code, result.output).toBe(0);
+      expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
       const after = await snapshot(f.repo);
       expect(after['AGENTS.md']).toBeUndefined();
       expect(after['CLAUDE.md']).toBe('# Custom Claude\n');

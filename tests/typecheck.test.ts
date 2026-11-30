@@ -1,3 +1,4 @@
+import { expectOutputToContain } from './support/command-output.ts';
 import {
   applyFeedback,
   observations,
@@ -12,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 function run(f: Fixture, args: string[]) {
   return runFeedback(
@@ -123,8 +125,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
       async (f) => {
         const trace = traceFile(f);
         await writeFile(trace, '');
-        const before = run(f, ['run', 'check']);
-        expect(before.code, before.output).toBe(0);
+        expectSuccess(run(f, ['run', 'check']));
         // 全体checkは前段を順に実行する。その後のテストファイルの順はBunが決めるので、並べ替えて比べる。
         const originalChecks = await observations(f);
         expect(originalChecks.slice(0, prefix.length)).toEqual(prefix);
@@ -134,8 +135,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
           'quality',
         ]);
 
-        const installed = applyFeedback(f, feedback, run);
-        expect(installed.code, installed.output).toBe(0);
+        expectSuccess(applyFeedback(f, feedback, run));
         const packageAfter: unknown = JSON.parse(
           await readFile(join(f.repo, 'package.json'), 'utf8'),
         );
@@ -144,18 +144,15 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
           JSON.stringify(config),
         );
         await writeFile(trace, '');
-        const classified = run(f, ['run', 'check:classification', '--json']);
-        expect(classified.code, classified.output).toBe(0);
+        const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(await observations(f)).toEqual([]);
-        expect(classified.output).toContain('test/quality.test.ts');
-        expect(classified.output).toContain('test/assurance.test.ts');
+        expectOutputToContain(classified, 'test/quality.test.ts', 'test/assurance.test.ts');
         commitFixture(f.repo, 'configured typecheck');
 
         const invalidSource = source.replace('Value = number', 'Value = string');
         await writeFile(join(f.repo, 'src/value.ts'), invalidSource);
         // 変更ファイルだけでは正常でも、既存tsconfig内の変更外利用先では型が合わない。
-        const narrowed = run(f, ['check', '--no-script', 'src/value.ts']);
-        expect(narrowed.code, narrowed.output).toBe(0);
+        expectSuccess(run(f, ['check', '--no-script', 'src/value.ts']));
 
         const feedbackWith = async (input: string) => {
           await writeFile(join(f.repo, 'src/value.ts'), input);
@@ -166,35 +163,29 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
           return checked;
         };
 
-        const normal = await feedbackWith(source + '// normal\n');
-        expect(normal.code, normal.output).toBe(0);
+        expectSuccess(await feedbackWith(source + '// normal\n'));
         expect(await observations(f)).toEqual(successTrace);
 
         const invalid = await feedbackWith(invalidSource);
         expect(invalid.code, invalid.output).toBe(1);
-        expect(invalid.output).toContain('type-tests/contract.ts');
-        expect(invalid.output).toContain('TS2322');
+        expectOutputToContain(invalid, 'type-tests/contract.ts', 'TS2322');
         expect(await observations(f)).toEqual(failureTrace);
 
-        const repaired = await feedbackWith(source + '// repaired\n');
-        expect(repaired.code, repaired.output).toBe(0);
+        expectSuccess(await feedbackWith(source + '// repaired\n'));
         expect(await observations(f)).toEqual(successTrace);
 
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":false}\n');
         await writeFile(trace, '');
-        const legacyFailed = run(f, ['run', 'check:feedback']);
-        expect(legacyFailed.code, legacyFailed.output).not.toBe(0);
+        const legacyFailed = expectFailure(run(f, ['run', 'check:feedback']));
         expect(legacyFailed.output).toContain('LEGACY_PREPARE_DIAGNOSTIC');
         expect(await observations(f)).toEqual(prefix);
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":true}\n');
         await writeFile(trace, '');
-        const restored = run(f, ['run', 'check:feedback']);
-        expect(restored.code, restored.output).toBe(0);
+        expectSuccess(run(f, ['run', 'check:feedback']));
         expect(await observations(f)).toEqual(successTrace);
 
         await writeFile(trace, '');
-        const full = run(f, ['run', 'check']);
-        expect(full.code, full.output).toBe(0);
+        expectSuccess(run(f, ['run', 'check']));
         const finalChecks = await observations(f);
         expect(finalChecks.slice(0, prefix.length)).toEqual(prefix);
         expect(finalChecks.slice(prefix.length).toSorted()).toEqual([

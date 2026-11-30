@@ -1,6 +1,7 @@
+import { vitestModules } from './vitest.ts';
 import { expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, header, recordFile } from './runner-affected.ts';
 import type { Fixture } from './runner-affected.ts';
@@ -42,6 +43,10 @@ export const files = {
   'test/b.test.ts': header + "test('b', () => expect(1).toBe(1));\n",
 };
 
+export function writeConfig(f: Fixture, value: unknown) {
+  return writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(value));
+}
+
 export function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}, timeoutMs = 15000) {
   const result = spawnSync(process.execPath, args, {
     cwd: f.repo,
@@ -65,12 +70,35 @@ export function installed(f: Fixture) {
   commitFixture(f.repo, 'configured');
 }
 
+export async function linkModules(directory: string) {
+  await symlink(vitestModules, join(directory, 'node_modules'));
+}
+
+export const installedFixtureWithModules: typeof fixture = (initialFiles, body) =>
+  fixture(initialFiles, async (f) => {
+    await linkModules(f.repo);
+    installed(f);
+    return body(f);
+  });
+
+export const installedFixture: typeof fixture = (initialFiles, body) =>
+  fixture(initialFiles, (f) => {
+    installed(f);
+    return body(f);
+  });
+
 /** 全qualityを実行して依存記録を作る。記録を作るためのsrc/input.tsの変更は、戻さずに残す。 */
 export async function seed(f: Fixture) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
   const result = run(f, ['run', 'check:affected']);
   expect(result.code, result.output).toBe(0);
 }
+
+export const seededFixture: typeof fixture = (initialFiles, body) =>
+  installedFixture(initialFiles, async (f) => {
+    await seed(f);
+    return body(f);
+  });
 
 export function applyFeedback(
   f: Fixture,
@@ -108,6 +136,12 @@ export const cliFiles = {
   'test/assurance.test.ts':
     header + "test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n",
 };
+
+export const cliClassification = {
+  all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
+  quality: ['test/a.test.ts', 'test/b.test.ts'],
+  assurance: ['test/assurance.test.ts'],
+} as const;
 
 export async function snapshot(repo: string) {
   const entries = await readdir(repo, { recursive: true, withFileTypes: true });

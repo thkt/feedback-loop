@@ -1,4 +1,7 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
+  writeConfig,
+  cliClassification,
   applyFeedback,
   applyWithProbe as apply,
   fakeManager,
@@ -18,6 +21,7 @@ import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { isRecord } from './support/json.ts';
 import { baseEnv, fixture, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 function object(text: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(text);
@@ -108,8 +112,9 @@ for (const { operation, args, option, value, trailing } of [
       },
       async (f) => {
         const before = await snapshot(f.repo);
-        const result = run(f, [setup, ...args, '--repo', f.repo, option, value, ...trailing]);
-        expect(result.code, result.output).not.toBe(0);
+        const result = expectFailure(
+          run(f, [setup, ...args, '--repo', f.repo, option, value, ...trailing]),
+        );
         expect(result.stderr).toContain(`${operation}では${option}を指定できません`);
         expect(await snapshot(f.repo)).toEqual(before);
       },
@@ -152,8 +157,7 @@ for (const { args, diagnostic } of [
     await fixture(files, async (f) => {
       const before = await snapshot(f.repo);
       const [operation = '', ...options] = args;
-      const result = run(f, [setup, operation, '--repo', f.repo, ...options]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, [setup, operation, '--repo', f.repo, ...options]));
       expect(result.stderr).toContain(diagnostic);
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -164,8 +168,7 @@ for (const args of [[], ['--repo', 'relative']]) {
   test(`setupは絶対パスのrepoがない${args.join(' ')}を拒否する`, async () => {
     await fixture(files, async (f) => {
       const before = await snapshot(f.repo);
-      const result = run(f, [setup, 'inspect', ...args]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, [setup, 'inspect', ...args]));
       expect(result.stderr).toContain('--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -191,8 +194,7 @@ for (const { manager, expectedManager } of [
     await fixture(tracked, async (f) => {
       await writeFile(join(f.repo, 'notes.txt'), 'uncommitted');
       const before = await snapshot(f.repo);
-      const result = run(f, [setup, 'inspect', '--repo', f.repo]);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
       expect(JSON.parse(result.stdout)).toMatchObject({
         packageManager: expectedManager,
         scripts: { check: 'echo existing' },
@@ -214,8 +216,7 @@ const pinnedOxlint = {
 test('installは導入済みと同じ固定バージョンなら、package.jsonを変更しない', async () => {
   await fixture(pinnedOxlint, async (f) => {
     const before = await snapshot(f.repo);
-    const same = run(f, [setup, 'install', '--repo', f.repo, '--package', 'oxlint@1.89.0']);
-    expect(same.code, same.output).toBe(0);
+    expectSuccess(run(f, [setup, 'install', '--repo', f.repo, '--package', 'oxlint@1.89.0']));
     expect(await snapshot(f.repo)).toEqual(before);
   });
 });
@@ -230,8 +231,9 @@ for (const { requested, diagnostic } of [
   test(`installは${requested}を変更前に拒否する`, async () => {
     await fixture(pinnedOxlint, async (f) => {
       const before = await snapshot(f.repo);
-      const result = run(f, [setup, 'install', '--repo', f.repo, '--package', requested]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(
+        run(f, [setup, 'install', '--repo', f.repo, '--package', requested]),
+      );
       expect(result.output).toContain(`setup-feedback-loop未完了: ${diagnostic}`);
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -252,18 +254,11 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
     expect(await readFile(join(f.repo, '.feedback-loop.json'), 'utf8')).toBe(
       files['.feedback-loop.json'],
     );
-    const classified = run(f, ['run', 'check:classification', '--json']);
-    expect(classified.code, classified.output).toBe(0);
-    expect(JSON.parse(classified.stdout)).toEqual({
-      all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-      quality: ['test/a.test.ts', 'test/b.test.ts'],
-      assurance: ['test/assurance.test.ts'],
-    });
+    const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
+    expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const feedback = run(f, ['run', 'check:feedback']);
-    expect(feedback.code, feedback.output).toBe(0);
-    expect(feedback.output).toContain('QUALITY_A');
-    expect(feedback.output).toContain('QUALITY_B');
+    const feedback = expectSuccess(run(f, ['run', 'check:feedback']));
+    expectOutputToContain(feedback, 'QUALITY_A', 'QUALITY_B');
     expect(feedback.output).not.toContain('ASSURANCE_RAN');
     expect(await readFile(join(f.repo, 'local.txt'), 'utf8')).toBe('keep local changes');
   });
@@ -272,8 +267,7 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
 test('分類検査は成功すると件数だけを表示し、パスの一覧を出す呼び方を案内する', async () => {
   await fixture(files, async (f) => {
     apply(f);
-    const counted = run(f, ['run', 'check:classification']);
-    expect(counted.code, counted.output).toBe(0);
+    const counted = expectSuccess(run(f, ['run', 'check:classification']));
     expect(counted.stdout).toContain(
       '分類: all 3件、quality 2件、assurance 1件（パスの一覧: bun run check:classification --json）',
     );
@@ -286,13 +280,10 @@ for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
   test(`分類検査は引数「${args.join(' ')}」で、件数の代わりにパスの一覧をJSONで出し、再実行の案内にも--jsonを含める`, async () => {
     await fixture(files, async (f) => {
       apply(f);
-      const listed = run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]);
-      expect(listed.code, listed.output).toBe(0);
-      expect(JSON.parse(listed.stdout)).toEqual({
-        all: ['test/a.test.ts', 'test/assurance.test.ts', 'test/b.test.ts'],
-        quality: ['test/a.test.ts', 'test/b.test.ts'],
-        assurance: ['test/assurance.test.ts'],
-      });
+      const listed = expectSuccess(
+        run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]),
+      );
+      expect(JSON.parse(listed.stdout)).toEqual(cliClassification);
       expect(listed.stderr).toContain('再実行: bun run check:classification --json\n');
     });
   });
@@ -304,12 +295,12 @@ for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
       apply(f);
       await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
       const before = await snapshot(f.repo);
-      const result = run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(
+        run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]),
+      );
       expect(result.stderr).toContain(`classificationの指定は--jsonだけです: ${args.join(' ')}`);
       expect(result.stdout).toBe('');
-      expect(result.output).not.toContain('COLLECT_RAN');
-      expect(result.output).not.toContain('QUALITY_A');
+      expectOutputNotToContain(result, 'COLLECT_RAN', 'QUALITY_A');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -364,13 +355,11 @@ for (const { scenario, command, changed, diagnostic } of [
   test(`導入後の${scenario}は${command}で拒否する`, async () => {
     await fixture(files, async (f) => {
       apply(f);
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       const before = await snapshot(f.repo);
-      const result = run(f, ['run', command]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
-      expect(result.output).not.toContain('QUALITY_A');
-      expect(result.output).not.toContain('ASSURANCE_RAN');
+      expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -460,8 +449,7 @@ test('空白と引用符を含むパスでも、初回applyの収集失敗後に
     await rename(initial.repo, repo);
     const f = { ...initial, repo };
     await applyThenRetryAsGuided(f, feedback);
-    const classified = run(f, ['run', 'check:classification', '--json']);
-    expect(classified.code, classified.output).toBe(0);
+    const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toMatchObject({
       quality: ['test/a.test.ts', 'test/b.test.ts'],
       assurance: ['test/assurance.test.ts'],
@@ -500,11 +488,10 @@ for (const { scenario, changed, packageJson, diagnostic } of [
 ]) {
   test(`applyは${scenario}を配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       await writeFile(join(f.repo, 'package.json'), packageJson);
       const before = await snapshot(f.repo);
-      const result = applyFeedback(f, 'bun scripts/probe.ts', run);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
       expect(result.output).toContain(diagnostic);
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -532,20 +519,15 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
       'test/b.test.ts': `${header}test('env', () => { console.log('QUALITY_B'); expect(process.env.FEEDBACK_WRAPPED).toBe('1'); });\n`,
     },
     async (f) => {
-      const applied = applyFeedback(f, 'bun run check:affected', run);
-      expect(applied.code, applied.output).toBe(0);
+      const applied = expectSuccess(applyFeedback(f, 'bun run check:affected', run));
       const pkg = object(await readFile(join(f.repo, 'package.json'), 'utf8'));
       expect(pkg.scripts).toMatchObject(wrapped);
       expect(applied.output).toContain(JSON.stringify(wrapped['check:affected']));
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const affected = run(f, ['run', 'check:affected']);
-      expect(affected.code, affected.output).toBe(0);
-      expect(affected.output).toContain('QUALITY_B');
-      expect(affected.output).toContain('再実行: bun run check:affected');
-      const unwrapped = run(f, direct('affected'));
-      expect(unwrapped.code, unwrapped.output).not.toBe(0);
-      const updated = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-      expect(updated.code, updated.output).toBe(0);
+      const affected = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(affected, 'QUALITY_B', '再実行: bun run check:affected');
+      expectFailure(run(f, direct('affected')));
+      const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
       expect(updated.output).not.toContain('差分: check:affected');
       expect(updated.output).not.toContain('差分: check:classification');
       expect(updated.output).not.toContain('差分: mutation');
@@ -558,10 +540,9 @@ for (const invalid of ['false', null]) {
   test(`allowSkippedが${JSON.stringify(invalid)}なら配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
       const changed = { ...config, allowSkipped: invalid };
-      await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(changed));
+      await writeConfig(f, changed);
       const before = await snapshot(f.repo);
-      const result = applyFeedback(f, 'bun scripts/probe.ts', run);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
       expect(result.output).toContain('setup-feedback-loop未完了: allowSkippedはbooleanです');
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -583,10 +564,8 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
     async (f) => {
       const link = join(f.signals, 'linked-repo');
       await symlink(f.repo, link);
-      const inspected = run(f, [setup, 'inspect', '--repo', link]);
-      expect(inspected.code, inspected.output).toBe(0);
-      const installed = run(f, [setup, 'install', '--repo', link, '--package', 'oxlint@1.89.0']);
-      expect(installed.code, installed.output).toBe(0);
+      expectSuccess(run(f, [setup, 'inspect', '--repo', link]));
+      expectSuccess(run(f, [setup, 'install', '--repo', link, '--package', 'oxlint@1.89.0']));
       const applied = run(f, [
         setup,
         'apply',
@@ -603,8 +582,7 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
 
 test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を使う', async () => {
   await fixture(files, async (f) => {
-    const applied = applyFeedback(f, 'bun run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'bun run check:affected', run));
     const pkg = object(await readFile(join(f.repo, 'package.json'), 'utf8'));
     assert(isRecord(pkg.scripts));
     const { 'check:affected': affected, ...others } = pkg.scripts;
@@ -612,8 +590,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
     const withScripts = (scripts: Record<string, unknown>) =>
       writeFile(join(f.repo, 'package.json'), JSON.stringify({ ...pkg, scripts }));
     const hints = (args: string[], env: NodeJS.ProcessEnv = {}) => {
-      const result = run(f, args, env);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, args, env));
       const found = [...result.output.matchAll(/再実行: ([^\r\n]+)/g)].map((match) => match[1]);
       expect(found.length, result.output).toBeGreaterThan(0);
       return [...new Set(found)];
@@ -674,14 +651,13 @@ test('pnpm-lock.yamlだけのrepoはpnpmと判定し、再実行の案内をpnpm
     'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
   };
   await fixture(pnpmFiles, async (f) => {
-    const inspected = run(f, [setup, 'inspect', '--repo', f.repo]);
-    expect(inspected.code, inspected.output).toBe(0);
+    const inspected = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
     expect(object(inspected.stdout)).toMatchObject({ packageManager: 'pnpm', diagnostics: [] });
-    const applied = applyFeedback(f, 'pnpm run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'pnpm run check:affected', run));
     // pnpmの実行ファイルを要求しないよう、配置された入口を直接起動する。
-    const classified = run(f, ['scripts/feedback-loop/runtime.mjs', 'classification']);
-    expect(classified.code, classified.output).toBe(0);
+    const classified = expectSuccess(
+      run(f, ['scripts/feedback-loop/runtime.mjs', 'classification']),
+    );
     expect(classified.stderr).toContain('再実行: pnpm run check:classification');
   });
 });
@@ -739,8 +715,7 @@ for (const { situation, repo, diagnostic } of [
   test(`${situation}と、調査で理由を示す`, async () => {
     await fixture(repo, async (f) => {
       const before = await snapshot(f.repo);
-      const inspected = run(f, [setup, 'inspect', '--repo', f.repo]);
-      expect(inspected.code, inspected.output).toBe(0);
+      const inspected = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
       expect(object(inspected.stdout)).toMatchObject({
         packageManager: null,
         diagnostics: [diagnostic],
@@ -756,8 +731,9 @@ test('package managerを判定できなければ、installとapplyは調査と�
     const before = await snapshot(f.repo);
     const reason =
       'package managerを選択できません: package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です';
-    const installed = run(f, [setup, 'install', '--package', 'oxlint@1.89.0', '--repo', f.repo]);
-    expect(installed.code, installed.output).not.toBe(0);
+    const installed = expectFailure(
+      run(f, [setup, 'install', '--package', 'oxlint@1.89.0', '--repo', f.repo]),
+    );
     expect(installed.output).toContain(reason);
     const applied = run(f, [
       setup,

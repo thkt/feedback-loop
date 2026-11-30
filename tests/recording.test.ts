@@ -1,8 +1,18 @@
+import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
-import { appendFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
@@ -10,22 +20,13 @@ const base = {
   'scripts/collect.ts': files['scripts/collect.ts'],
 };
 
-/** 影響先のない一時ファイルで全qualityを実行して依存記録を作り、変更のない状態へ戻す。 */
-async function recordEveryQuality(f: Fixture, selected: string) {
-  await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-  const result = run(f, ['run', 'check:affected']);
-  expect(result.code, result.output).toBe(0);
-  expect(result.output).toContain(selected);
-  await rm(join(f.repo, 'seed.txt'));
-}
-
 // 比較先をASCIIエスケープで書き、実値と期待値が同時に文字化けして通ることを防ぐ。
 const expectJapanese = "expect(value).toBe('\\u65e5\\u672c\\u8a9e\\ud83c\\udf38');";
 const json = '{"value":"日本語🌸","count":7,"nested":{"enabled":true}}\n';
 const expectJson = `${expectJapanese} expect(data.count).toBe(7); expect(data.nested.enabled).toBe(true);`;
 
 test('依存を記録する実行でも、UnicodeとJSONを読むテストの結果を変えず、読んだファイルの変更でそのテストだけを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/text.ts': "export const value = '日本語🌸';\n",
@@ -49,45 +50,36 @@ const { value } = data;
 test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSIONLESS'); ${expectJson} });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 6');
 
       await writeFile(join(f.repo, 'data/value.json'), `${json}\n`);
-      const jsonChanged = run(f, ['run', 'check:affected']);
-      expect(jsonChanged.code, jsonChanged.output).toBe(0);
+      const jsonChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(jsonChanged.output).toContain('RAN_JSON_STATIC');
       expect(jsonChanged.output).toContain('RAN_JSON_DYNAMIC');
       expect(jsonChanged.output).toContain('RAN_JSON_EXTENSIONLESS');
       expect(jsonChanged.output).toContain('RAN_JSON_DYNAMIC_EXTENSIONLESS');
-      expect(jsonChanged.output).not.toContain('RAN_TEXT');
-      expect(jsonChanged.output).not.toContain('RAN_TOML');
+      expectOutputNotToContain(jsonChanged, 'RAN_TEXT', 'RAN_TOML');
       expect(jsonChanged.output).toContain('quality選択: 4');
       expect(jsonChanged.output).not.toContain('quality全件の理由:');
 
       await writeFile(join(f.repo, 'data/settings.toml'), 'name = "feedback"\n\n');
-      const tomlChanged = run(f, ['run', 'check:affected']);
-      expect(tomlChanged.code, tomlChanged.output).toBe(0);
-      expect(tomlChanged.output).toContain('RAN_TOML');
-      expect(tomlChanged.output).not.toContain('RAN_TEXT');
-      expect(tomlChanged.output).toContain('quality選択: 5');
-      expect(tomlChanged.output).not.toContain('quality全件の理由:');
+      const tomlChanged = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(tomlChanged, 5, ['RAN_TOML'], ['RAN_TEXT']);
 
       // JSONの変更は残したまま、もう1つのファイルを変える。戻すと記録のhashと食い違い、全件になる。
       await writeFile(
         join(f.repo, 'src/text.ts'),
         "export const value = '日本語🌸';\n// changed\n",
       );
-      const textChanged = run(f, ['run', 'check:affected']);
-      expect(textChanged.code, textChanged.output).toBe(0);
-      expect(textChanged.output).toContain('RAN_TEXT');
-      expect(textChanged.output).toContain('quality選択: 6');
+      const textChanged = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(textChanged, 'RAN_TEXT', 'quality選択: 6');
       expect(textChanged.output).not.toContain('quality全件の理由:');
     },
   );
 });
 
 test('テストがnode:fsをmockしていても、依存の記録の読み書きを製品の読み込みとして観測させない', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'test/state.txt': 'fixture only, no credential\n',
@@ -147,14 +139,13 @@ test('read async', () => {
 `,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 1');
     },
   );
 });
 
 test('テストが起動した子のBunが読むJSONを変えると、起動したテストだけを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/child-data.json': '{"value":2}\n',
@@ -168,22 +159,17 @@ test('spawns', () => {
       'test/other.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/child-data.json'), '{"value":2}\n\n');
-      const result = run(f, ['run', 'check:affected']);
-      expect(result.code, result.output).toBe(0);
-      expect(result.output).toContain('RAN_SPAWN');
-      expect(result.output).not.toContain('RAN_OTHER');
-      expect(result.output).toContain('quality選択: 1');
-      expect(result.output).not.toContain('quality全件の理由:');
+      const result = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(result, 1, ['RAN_SPAWN'], ['RAN_OTHER']);
     },
   );
 });
 
 test('テストが起動したBunのプログラムがdetachedで起動した子は、プログラムの終了の後もファイルを書き、そのテストは通る', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/launcher.ts': `import { spawn } from 'node:child_process';
@@ -204,7 +190,6 @@ test('detached', async () => {
 });\n`,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const result = run(f, ['run', 'check:affected'], {
         DETACHED_MARKER: join(f.signals, 'detached.txt'),
@@ -216,7 +201,7 @@ test('detached', async () => {
 });
 
 test('同じモジュールを読む2つのテストは、片方のテストの変更ではもう片方を選ばず、モジュールの変更では両方を選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'src/shared.ts': 'export const value = 3;\n',
@@ -225,25 +210,19 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
       'test/third.test.ts': `${header}test('third', () => { console.log('RAN_THIRD'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 3');
 
       await writeFile(
         join(f.repo, 'test/second.test.ts'),
         `${header}test('second', async () => { console.log('RAN_SECOND'); expect((await import('../src/shared.ts')).value).toBe(3); });\n// changed\n`,
       );
-      const testChanged = run(f, ['run', 'check:affected']);
-      expect(testChanged.code, testChanged.output).toBe(0);
+      const testChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expect(testChanged.output).toContain('RAN_SECOND');
-      expect(testChanged.output).not.toContain('RAN_FIRST');
-      expect(testChanged.output).not.toContain('RAN_THIRD');
-      expect(testChanged.output).not.toContain('quality全件の理由:');
+      expectOutputNotToContain(testChanged, 'RAN_FIRST', 'RAN_THIRD', 'quality全件の理由:');
 
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n// changed\n');
-      const moduleChanged = run(f, ['run', 'check:affected']);
-      expect(moduleChanged.code, moduleChanged.output).toBe(0);
-      expect(moduleChanged.output).toContain('RAN_FIRST');
-      expect(moduleChanged.output).toContain('RAN_SECOND');
+      const moduleChanged = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(moduleChanged, 'RAN_FIRST', 'RAN_SECOND');
       expect(moduleChanged.output).not.toContain('RAN_THIRD');
       expect(moduleChanged.output).toContain('quality選択: 2');
       expect(moduleChanged.output).not.toContain('quality全件の理由:');
@@ -253,7 +232,7 @@ test('同じモジュールを読む2つのテストは、片方のテストの�
 
 test('qualityがassuranceのテストファイルをimportしていても成功し、assuranceの変更でimportしているqualityだけを選ぶ', async () => {
   const assurance = `${header}export const resource = 1;\ntest('cleanup', () => expect(resource).toBe(1));\n`;
-  await fixture(
+  await installedFixture(
     {
       ...base,
       '.feedback-loop.json': JSON.stringify({
@@ -265,16 +244,11 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
       'test/other.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'test/assurance.test.ts'), `${assurance}// changed\n`);
-      const changed = run(f, ['run', 'check:affected']);
-      expect(changed.code, changed.output).toBe(0);
-      expect(changed.output).toContain('RAN_USES');
-      expect(changed.output).not.toContain('RAN_OTHER');
-      expect(changed.output).toContain('quality選択: 1');
-      expect(changed.output).not.toContain('quality全件の理由:');
+      const changed = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(changed, 1, ['RAN_USES'], ['RAN_OTHER']);
     },
   );
 });
@@ -290,39 +264,29 @@ const importedQualities = {
 };
 
 test('qualityが別のqualityのテストファイルをimportしていても、その後に読むモジュールの変更でimportした側を選ぶ', async () => {
-  await fixture(importedQualities, async (f) => {
-    installed(f);
+  await installedFixture(importedQualities, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3');
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
-    const changed = run(f, ['run', 'check:affected']);
-    expect(changed.code, changed.output).toBe(0);
-    expect(changed.output).toContain('RAN_USER');
-    expect(changed.output).not.toContain('RAN_PLAIN');
-    expect(changed.output).toContain('quality選択: 1');
-    expect(changed.output).not.toContain('quality全件の理由:');
+    const changed = expectSuccess(run(f, ['run', 'check:affected']));
+    expectPartialQuality(changed, 1, ['RAN_USER'], ['RAN_PLAIN']);
   });
 });
 
 // importされたテストファイルと、その先のモジュールの変更は、importされた側とimportした側の両方を選ぶ。
 for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
   test(`importされたテストファイルが読む${path}の変更で、importされた側とimportした側の両方を選ぶ`, async () => {
-    await fixture(importedQualities, async (f) => {
-      installed(f);
+    await installedFixture(importedQualities, async (f) => {
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
-      const both = run(f, ['run', 'check:affected']);
-      expect(both.code, both.output).toBe(0);
-      expect(both.output).toContain('RAN_USER');
-      expect(both.output).not.toContain('RAN_PLAIN');
-      expect(both.output).toContain('quality選択: 2');
-      expect(both.output).not.toContain('quality全件の理由:');
+      const both = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(both, 2, ['RAN_USER'], ['RAN_PLAIN']);
     });
   });
 }
 
 test('名前がテストの規則に合わないテストファイルも、依存を記録して関連選択に使う', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       '.feedback-loop.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
@@ -333,32 +297,25 @@ test('名前がテストの規則に合わないテストファイルも、依�
       'checks/other.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
     },
     async (f) => {
-      installed(f);
       await recordEveryQuality(f, 'quality選択: 2');
 
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n// changed\n');
-      const changed = run(f, ['run', 'check:affected']);
-      expect(changed.code, changed.output).toBe(0);
-      expect(changed.output).toContain('RAN_LOGIN');
-      expect(changed.output).not.toContain('RAN_OTHER');
-      expect(changed.output).toContain('quality選択: 1');
-      expect(changed.output).not.toContain('quality全件の理由:');
+      const changed = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(changed, 1, ['RAN_LOGIN'], ['RAN_OTHER']);
     },
   );
 });
 
 test('利用者がBUN_OPTIONSで指定したpreloadを、依存を記録する実行でも有効にする', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'preload.ts': "Reflect.set(globalThis, 'userPreloaded', true);\n",
       'test/preloaded.test.ts': `${header}test('preloaded', () => { expect(Reflect.get(globalThis, 'userPreloaded')).toBe(true); });\n`,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
-      const without = run(f, ['run', 'check:affected']);
-      expect(without.code, without.output).not.toBe(0);
+      expectFailure(run(f, ['run', 'check:affected']));
       const result = run(f, ['run', 'check:affected'], {
         BUN_OPTIONS: `--preload=${join(f.repo, 'preload.ts')}`,
       });
@@ -380,8 +337,7 @@ test('空白を含むパスのrepoでは、依存を記録できない理由を�
       const f = { ...initial, repo };
       installed(f);
       await writeFile(join(repo, 'seed.txt'), 'seed\n');
-      const result = run(f, ['run', 'check:affected']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('空白を含む記録器のパスは渡せません');
     },
   );

@@ -1,3 +1,4 @@
+import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
   vitestConfig as createVitestConfig,
   vitestModules,
@@ -17,42 +18,19 @@ import { spawnSync } from 'node:child_process';
 import { readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
-for (const { manager, otherManager, runner, packageManager, runnerConfig, testHeader } of [
-  {
-    manager: 'bun',
-    otherManager: 'npm',
-    runner: 'bun',
-    packageManager: 'bun@1.4.4',
-    runnerConfig: config,
-    testHeader: header,
-  },
-  {
-    manager: 'npm',
-    otherManager: 'bun',
-    runner: 'vitest',
-    packageManager: 'npm@11.0.0',
-    runnerConfig: createVitestConfig(config),
-    testHeader: vitestHeader,
-  },
-  {
-    manager: 'npm',
-    otherManager: 'bun',
-    runner: 'bun',
-    packageManager: 'npm@11.0.0',
-    runnerConfig: config,
-    testHeader: header,
-  },
-  {
-    manager: 'bun',
-    otherManager: 'npm',
-    runner: 'vitest',
-    packageManager: 'bun@1.4.4',
-    runnerConfig: createVitestConfig(config),
-    testHeader: vitestHeader,
-  },
-]) {
+for (const [manager, runner] of [
+  ['bun', 'bun'],
+  ['npm', 'vitest'],
+  ['npm', 'bun'],
+  ['bun', 'vitest'],
+] as const) {
   test(`生成入口は${manager}管理・${runner} runnerに対応する再実行方法を案内する`, async () => {
+    const otherManager = manager === 'bun' ? 'npm' : 'bun';
+    const packageManager = manager === 'bun' ? 'bun@1.4.4' : 'npm@11.0.0';
+    const runnerConfig = runner === 'bun' ? config : createVitestConfig(config);
+    const testHeader = runner === 'bun' ? header : vitestHeader;
     const targetConfig = {
       ...runnerConfig,
       runner,
@@ -77,8 +55,7 @@ for (const { manager, otherManager, runner, packageManager, runnerConfig, testHe
       },
       async (f) => {
         await symlink(vitestModules, join(f.repo, 'node_modules'));
-        const applied = applyFeedback(f, `${manager} run check:affected`, run);
-        expect(applied.code, applied.output).toBe(0);
+        expectSuccess(applyFeedback(f, `${manager} run check:affected`, run));
         const runScript = (script: string) => {
           const result = spawnSync(manager, ['run', script], {
             cwd: f.repo,
@@ -154,8 +131,7 @@ test('prepared', () => {
       const env = { PREPARE_LOG: log, PREPARE_READY: ready };
       await writeFile(log, '');
       apply(f);
-      const classified = run(f, ['run', 'check:classification'], env);
-      expect(classified.code, classified.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:classification'], env));
       expect(await readFile(log, 'utf8')).toBe('');
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const feedback = async (prepareFail: string) => {
@@ -164,25 +140,19 @@ test('prepared', () => {
         return run(f, ['run', 'check:feedback'], { ...env, PREPARE_FAIL: prepareFail });
       };
 
-      const prepared = await feedback('0');
-      expect(prepared.code, prepared.output).toBe(0);
-      expect(prepared.output).toContain('PREPARED_QUALITY');
-      expect(prepared.output).toContain('QUALITY_B');
+      const prepared = expectSuccess(await feedback('0'));
+      expectOutputToContain(prepared, 'PREPARED_QUALITY', 'QUALITY_B');
       expect(await readFile(log, 'utf8')).toBe('prepare\ntest\n');
 
       const failed = await feedback('1');
       expect(failed.code, failed.output).toBe(1);
-      expect(failed.output).toContain('PREPARE_DIAGNOSTIC');
-      expect(failed.output).toContain('rerun: bun run check:feedback');
-      expect(failed.output).not.toContain('PREPARED_QUALITY');
-      expect(failed.output).not.toContain('QUALITY_B');
+      expectOutputToContain(failed, 'PREPARE_DIAGNOSTIC', 'rerun: bun run check:feedback');
+      expectOutputNotToContain(failed, 'PREPARED_QUALITY', 'QUALITY_B');
       expect(await readFile(log, 'utf8')).toBe('prepare\n');
 
       // 準備の失敗の後も、次の実行は準備からやり直す。
-      const repaired = await feedback('0');
-      expect(repaired.code, repaired.output).toBe(0);
-      expect(repaired.output).toContain('PREPARED_QUALITY');
-      expect(repaired.output).toContain('QUALITY_B');
+      const repaired = expectSuccess(await feedback('0'));
+      expectOutputToContain(repaired, 'PREPARED_QUALITY', 'QUALITY_B');
       expect(await readFile(log, 'utf8')).toBe('prepare\ntest\n');
     },
   );
@@ -194,19 +164,15 @@ test('生成入口は新規qualityを収集し、未知入力を既知依存と�
     commitFixture(f.repo, 'configured');
     // 最初の全件実行で依存記録を作る。
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = run(f, ['run', 'check:affected']);
-    expect(recorded.code, recorded.output).toBe(0);
+    expectSuccess(run(f, ['run', 'check:affected']));
     await writeFile(
       join(f.repo, 'test/new.test.ts'),
       header + "test('new', () => { console.log('NEW_QUALITY'); expect(1).toBe(1); });\n",
     );
     await writeFile(join(f.repo, 'unknown.txt'), 'unmapped input');
-    const mixed = run(f, ['run', 'check:affected']);
-    expect(mixed.code, mixed.output).toBe(0);
+    const mixed = expectSuccess(run(f, ['run', 'check:affected']));
     expect(mixed.stdout.split('\n')).toContain('quality全件の理由: 未追跡: unknown.txt');
-    expect(mixed.output).toContain('QUALITY_A');
-    expect(mixed.output).toContain('QUALITY_B');
-    expect(mixed.output).toContain('NEW_QUALITY');
+    expectOutputToContain(mixed, 'QUALITY_A', 'QUALITY_B', 'NEW_QUALITY');
     expect(mixed.output).not.toContain('ASSURANCE_RAN');
   });
 });
@@ -303,77 +269,45 @@ for (const { scenario, command, source, diagnostic } of [
       apply(f);
       await writeFile(join(f.repo, 'scripts/collect.ts'), source);
       const before = await snapshot(f.repo);
-      const result = run(f, ['run', command]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toMatch(diagnostic);
-      expect(result.output).not.toContain('QUALITY_A');
-      expect(result.output).not.toContain('ASSURANCE_RAN');
+      expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
 }
 
-const skipped = header + "test.skip('unexecuted', () => expect(1).toBe(2));\n";
-const todo = header + "test.todo('unexecuted', () => expect(1).toBe(2));\n";
-
 // allowSkippedの既定はtrueである。全件が未実行なら、許可していても成功にしない。
-for (const { allowSkipped, kind, unexecuted, mixedCode, mixedDiagnostic, noneDiagnostic } of [
-  {
-    allowSkipped: undefined,
-    kind: 'skip',
-    unexecuted: skipped,
-    mixedCode: 0,
-    mixedDiagnostic: '選択したqualityが成功しました',
-    noneDiagnostic: '未実行: 選択したテストがすべてskipされています',
-  },
-  {
-    allowSkipped: undefined,
-    kind: 'todo',
-    unexecuted: todo,
-    mixedCode: 0,
-    mixedDiagnostic: '選択したqualityが成功しました',
-    noneDiagnostic: '未実行: 選択したテストがすべてskipされています',
-  },
-  {
-    allowSkipped: false,
-    kind: 'skip',
-    unexecuted: skipped,
-    mixedCode: 1,
-    mixedDiagnostic: '許可されていないskipがあります',
-    noneDiagnostic: '許可されていないskipがあります',
-  },
-  {
-    allowSkipped: false,
-    kind: 'todo',
-    unexecuted: todo,
-    mixedCode: 1,
-    mixedDiagnostic: '許可されていないskipがあります',
-    noneDiagnostic: '許可されていないskipがあります',
-  },
-]) {
-  test(`Bun生成入口はallowSkipped=${String(allowSkipped)}で、${kind}を含む実行と全件の未実行を区別する`, async () => {
-    await fixture(
-      {
-        ...files,
-        '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped }),
-      },
-      async (f) => {
-        apply(f);
-        await writeFile(join(f.repo, 'test/b.test.ts'), unexecuted);
-        const mixed = run(f, ['run', 'check:feedback']);
-        expect(mixed.output).toContain('QUALITY_A');
-        expect(mixed.code, mixed.output).toBe(mixedCode);
-        expect(mixed.output).toContain(mixedDiagnostic);
+for (const allowSkipped of [undefined, false]) {
+  const mixedCode = allowSkipped === false ? 1 : 0;
+  const forbidden = '許可されていないskipがあります';
+  const mixedDiagnostic = allowSkipped === false ? forbidden : '選択したqualityが成功しました';
+  const noneDiagnostic =
+    allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
+  for (const kind of ['skip', 'todo']) {
+    const unexecuted = header + `test.${kind}('unexecuted', () => expect(1).toBe(2));\n`;
+    test(`Bun生成入口はallowSkipped=${String(allowSkipped)}で、${kind}を含む実行と全件の未実行を区別する`, async () => {
+      await fixture(
+        {
+          ...files,
+          '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped }),
+        },
+        async (f) => {
+          apply(f);
+          await writeFile(join(f.repo, 'test/b.test.ts'), unexecuted);
+          const mixed = run(f, ['run', 'check:feedback']);
+          expect(mixed.output).toContain('QUALITY_A');
+          expect(mixed.code, mixed.output).toBe(mixedCode);
+          expect(mixed.output).toContain(mixedDiagnostic);
 
-        await writeFile(join(f.repo, 'test/a.test.ts'), unexecuted);
-        const none = run(f, ['run', 'check:feedback']);
-        expect(none.code, none.output).not.toBe(0);
-        expect(none.output).toContain(noneDiagnostic);
-        expect(none.output).not.toContain('QUALITY_A');
-        expect(none.output).not.toContain('ASSURANCE_RAN');
-      },
-    );
-  });
+          await writeFile(join(f.repo, 'test/a.test.ts'), unexecuted);
+          const none = expectFailure(run(f, ['run', 'check:feedback']));
+          expect(none.output).toContain(noneDiagnostic);
+          expectOutputNotToContain(none, 'QUALITY_A', 'ASSURANCE_RAN');
+        },
+      );
+    });
+  }
 }
 
 test('明示依存の入力とquality自身を同時に変更しても、変更したテストを実行する', async () => {
@@ -383,27 +317,22 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
     apply(f);
     commitFixture(f.repo, 'configured');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = run(f, ['run', 'check:affected']);
-    expect(recorded.code, recorded.output).toBe(0);
-    expect(recorded.output).toContain('QUALITY_A');
-    expect(recorded.output).toContain('QUALITY_B');
+    const recorded = expectSuccess(run(f, ['run', 'check:affected']));
+    expectOutputToContain(recorded, 'QUALITY_A', 'QUALITY_B');
     await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
     await writeFile(join(f.repo, 'data/value.json'), '{"value":2}\n');
-    const control = run(f, ['run', 'check:feedback']);
-    expect(control.code, control.output).toBe(0);
+    const control = expectSuccess(run(f, ['run', 'check:feedback']));
     expect(control.output).toContain('QUALITY_A');
     await writeFile(
       join(f.repo, 'test/b.test.ts'),
       header +
         "test('changed', () => { console.log('CHANGED_QUALITY_B_SUCCESS'); expect(1).toBe(1); });\n",
     );
-    const successfulMixed = run(f, ['run', 'check:feedback']);
-    expect(successfulMixed.code, successfulMixed.output).toBe(0);
+    const successfulMixed = expectSuccess(run(f, ['run', 'check:feedback']));
     expect(successfulMixed.output).toContain('QUALITY_A');
     expect(successfulMixed.output).toContain('CHANGED_QUALITY_B_SUCCESS');
     expect(successfulMixed.output).toContain('quality選択: 2');
-    expect(successfulMixed.output).not.toContain('quality全件の理由:');
-    expect(successfulMixed.output).not.toContain('ASSURANCE_RAN');
+    expectOutputNotToContain(successfulMixed, 'quality全件の理由:', 'ASSURANCE_RAN');
     await writeFile(join(f.repo, 'test/b.test.ts'), changedTest);
     const mixed = run(f, ['run', 'check:feedback']);
     expect(mixed.output).toContain('CHANGED_QUALITY_B');
@@ -415,10 +344,8 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
       mixed.output,
     ).toEqual(['feedback-loop未完了: 検査失敗または取消: 1']);
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '// changed\n');
-    const repaired = run(f, ['run', 'check:feedback']);
-    expect(repaired.code, repaired.output).toBe(0);
-    expect(repaired.output).toContain('QUALITY_A');
-    expect(repaired.output).toContain('QUALITY_B');
+    const repaired = expectSuccess(run(f, ['run', 'check:feedback']));
+    expectOutputToContain(repaired, 'QUALITY_A', 'QUALITY_B');
   });
 }, 60000);
 
@@ -437,53 +364,35 @@ const oldPathFiles = {
     "import { existsSync } from 'node:fs'; test('required input', () => { console.log('OLD_PATH_QUALITY'); expect(existsSync('data/value.json')).toBe(true); });\n",
 };
 
-test('入力を削除すると、削除したパスに対応するqualityも実行して失敗を返す', async () => {
-  await fixture(oldPathFiles, async (f) => {
-    apply(f);
-    commitFixture(f.repo, '旧パスの依存を設定');
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = run(f, ['run', 'check:affected']);
-    expect(recorded.code, recorded.output).toBe(0);
-    expect(recorded.output).toContain('QUALITY_A');
-    expect(recorded.output).toContain('OLD_PATH_QUALITY');
+for (const [action, oldPath] of [
+  ['削除', '削除した'],
+  ['改名', '改名前の'],
+] as const) {
+  test(`入力を${action}すると、${oldPath}パスに対応するqualityも実行して失敗を返す`, async () => {
+    await fixture(oldPathFiles, async (f) => {
+      apply(f);
+      commitFixture(f.repo, '旧パスの依存を設定');
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const recorded = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(recorded, 'QUALITY_A', 'OLD_PATH_QUALITY');
 
-    await unlink(join(f.repo, 'data/value.json'));
-    const affected = run(f, ['run', 'check:feedback']);
-    expect(affected.output).toContain('QUALITY_A');
-    expect(affected.output).toContain('OLD_PATH_QUALITY');
-    expect(affected.output).not.toContain('ASSURANCE_RAN');
-    expect(affected.code, affected.output).toBe(1);
+      if (action === '削除') {
+        await unlink(join(f.repo, 'data/value.json'));
+      } else {
+        await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
+        // 改名先も既知の入力にし、未知入力による全件実行で旧パスの欠落を隠さない。
+        git(f.repo, 'add', 'data/value.json', 'data/moved.json');
+      }
+      const affected = run(f, ['run', 'check:feedback']);
+      expectOutputToContain(affected, 'QUALITY_A', 'OLD_PATH_QUALITY');
+      expect(affected.output).not.toContain('ASSURANCE_RAN');
+      expect(affected.code, affected.output).toBe(1);
 
-    await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
-    const repaired = run(f, ['run', 'check:feedback']);
-    expect(repaired.code, repaired.output).toBe(0);
-  });
-}, 60000);
-
-test('入力を改名すると、改名前のパスに対応するqualityも実行して失敗を返す', async () => {
-  await fixture(oldPathFiles, async (f) => {
-    apply(f);
-    commitFixture(f.repo, '旧パスの依存を設定');
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recorded = run(f, ['run', 'check:affected']);
-    expect(recorded.code, recorded.output).toBe(0);
-    expect(recorded.output).toContain('QUALITY_A');
-    expect(recorded.output).toContain('OLD_PATH_QUALITY');
-
-    await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
-    // 改名先も既知の入力にし、未知入力による全件実行で旧パスの欠落を隠さない。
-    git(f.repo, 'add', 'data/value.json', 'data/moved.json');
-    const affected = run(f, ['run', 'check:feedback']);
-    expect(affected.output).toContain('QUALITY_A');
-    expect(affected.output).toContain('OLD_PATH_QUALITY');
-    expect(affected.output).not.toContain('ASSURANCE_RAN');
-    expect(affected.code, affected.output).toBe(1);
-
-    await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
-    const repaired = run(f, ['run', 'check:feedback']);
-    expect(repaired.code, repaired.output).toBe(0);
-  });
-}, 60000);
+      await writeFile(join(f.repo, 'data/value.json'), files['data/value.json']);
+      expectSuccess(run(f, ['run', 'check:feedback']));
+    });
+  }, 60000);
+}
 
 test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選択の根拠にしない', async () => {
   await fixture(files, async (f) => {
@@ -499,18 +408,14 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
     };
     await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(alternate));
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const recordedWithB = run(f, ['run', 'check:affected']);
-    expect(recordedWithB.code, recordedWithB.output).toBe(0);
+    const recordedWithB = expectSuccess(run(f, ['run', 'check:affected']));
     expect(recordedWithB.output).toContain('QUALITY_A');
-    expect(recordedWithB.output).not.toContain('QUALITY_B');
-    expect(recordedWithB.output).not.toContain('ASSURANCE_RAN');
+    expectOutputNotToContain(recordedWithB, 'QUALITY_B', 'ASSURANCE_RAN');
     // Gitの差分から設定変更が消えても、記録時の設定との不一致は残る。
     await writeFile(join(f.repo, '.feedback-loop.json'), files['.feedback-loop.json']);
     expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
-    const restored = run(f, ['run', 'check:feedback']);
-    expect(restored.code, restored.output).toBe(0);
-    expect(restored.output).toContain('QUALITY_A');
-    expect(restored.output).toContain('QUALITY_B');
+    const restored = expectSuccess(run(f, ['run', 'check:feedback']));
+    expectOutputToContain(restored, 'QUALITY_A', 'QUALITY_B');
     expect(restored.output).not.toContain('ASSURANCE_RAN');
     expect(restored.output).toContain('quality全件の理由:');
   });
@@ -543,23 +448,17 @@ test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる
       apply(f, ['--no-env-file']);
       commitFixture(f.repo, 'protected entrypoints');
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const classified = run(f, ['--no-env-file', 'run', 'check:classification'], env);
-      expect(classified.code, classified.output).toBe(0);
+      const classified = expectSuccess(
+        run(f, ['--no-env-file', 'run', 'check:classification'], env),
+      );
       expect(classified.output).not.toContain('COLLECT_ENV_LEAK');
 
-      const affected = run(f, ['--no-env-file', 'run', 'check:affected'], env);
-      expect(affected.code, affected.output).toBe(0);
-      expect(affected.output).not.toContain('COLLECT_ENV_LEAK');
-      expect(affected.output).toContain('QUALITY_A');
-      expect(affected.output).toContain('ENV_QUALITY');
-      expect(affected.output).not.toContain('ASSURANCE_RAN');
-
-      const feedback = run(f, ['--no-env-file', 'run', 'check:feedback'], env);
-      expect(feedback.code, feedback.output).toBe(0);
-      expect(feedback.output).not.toContain('COLLECT_ENV_LEAK');
-      expect(feedback.output).toContain('QUALITY_A');
-      expect(feedback.output).toContain('ENV_QUALITY');
-      expect(feedback.output).not.toContain('ASSURANCE_RAN');
+      for (const command of ['check:affected', 'check:feedback']) {
+        const result = expectSuccess(run(f, ['--no-env-file', 'run', command], env));
+        expect(result.output).not.toContain('COLLECT_ENV_LEAK');
+        expectOutputToContain(result, 'QUALITY_A', 'ENV_QUALITY');
+        expect(result.output).not.toContain('ASSURANCE_RAN');
+      }
     },
   );
 }, 60000);

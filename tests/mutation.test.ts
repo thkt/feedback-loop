@@ -4,13 +4,23 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  writeConfig,
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+  installedFixtureWithModules,
+  linkModules,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { isRecord } from './support/json.ts';
 import { git } from './support/runner-affected.ts';
 import {
   keyOf,
-  linkModules,
   listed,
   mutatorConfig,
   mutatorFiles,
@@ -19,6 +29,7 @@ import {
   prepareCount,
   withoutKeys,
 } from './support/mutator.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const rulesSource = `export function label(value: unknown): string {
   if (typeof value !== 'string') {
@@ -87,9 +98,7 @@ function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
 }
 
 test('モジュールの壊し方をqualityだけで判定して標準出力のJSONに分け、ログ出力だけの文も判定し、型検査に通らない壊し方と記録した鍵を一覧から外し、追跡ファイルを変えない', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await installedFixtureWithModules(mutationFiles, async (f) => {
     const userOptions = '--preload=./scripts/user-preload.ts';
     const env = {
       BUN_OPTIONS: userOptions,
@@ -97,8 +106,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
       EXPECT_USER_PRELOAD: '1',
     };
 
-    const untyped = mutation(f, ['src/rules.ts'], env);
-    expect(untyped.code, untyped.output).toBe(0);
+    const untyped = expectSuccess(mutation(f, ['src/rules.ts'], env));
     expect(prepareCount(f)).toBe(1);
     assert(isRecord(untyped.report));
     expect(Object.keys(untyped.report).toSorted()).toEqual([
@@ -146,8 +154,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
       source: readFileSync(join(f.repo, 'src/rules.ts'), 'utf8'),
     };
 
-    const typed = mutation(f, ['src/rules.ts'], env);
-    expect(typed.code, typed.output).toBe(0);
+    const typed = expectSuccess(mutation(f, ['src/rules.ts'], env));
     const typedSurvived = listed(typed.report, 'survived');
     expect(typedSurvived.map(({ key }) => key)).not.toContain(narrowingKey);
     expect(typedSurvived.map(({ key }) => key)).not.toContain(logKey);
@@ -156,15 +163,13 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
     expect(readFileSync(join(f.repo, 'src/rules.ts'), 'utf8')).toBe(before.source);
     expect(existsSync(join(f.repo, '.mutator'))).toBe(true);
 
-    const typeError = mutation(f, ['src/rules.ts', '--key', narrowingKey], env);
-    expect(typeError.code, typeError.output).not.toBe(0);
+    const typeError = expectFailure(mutation(f, ['src/rules.ts', '--key', narrowingKey], env));
     assert(isRecord(typeError.report));
     const { reason, ...typeErrorReport } = typeError.report;
     expect(typeErrorReport).toEqual({ key: narrowingKey, ...narrowingItem, verdict: 'error' });
     expect(String(reason)).toContain('18046');
 
-    const accepted = mutation(f, ['src/rules.ts', '--key', logKey], env);
-    expect(accepted.code, accepted.output).not.toBe(0);
+    const accepted = expectFailure(mutation(f, ['src/rules.ts', '--key', logKey], env));
     expect(accepted.stdout).toBe('');
     expect(accepted.stderr).toContain(
       `この鍵はmutator.accepted.jsonに記録されています（ログの文言だけが変わる）。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${logKey}`,
@@ -173,8 +178,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
       false,
     );
 
-    const notCaught = mutation(f, ['src/rules.ts', '--key', sumKey], env);
-    expect(notCaught.code, notCaught.output).not.toBe(0);
+    const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey], env));
     assert(isRecord(notCaught.report));
     expect([notCaught.report.key, notCaught.report.verdict]).toEqual([sumKey, 'uncovered']);
 
@@ -182,8 +186,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
       join(f.repo, 'test/sum.test.ts'),
       `${header}import { sum } from '../src/rules.ts';\ntest('sum', () => expect(sum(2, 1)).toBe(3));\n`,
     );
-    const caught = mutation(f, ['src/rules.ts', '--key', sumKey], env);
-    expect(caught.code, caught.output).toBe(0);
+    const caught = expectSuccess(mutation(f, ['src/rules.ts', '--key', sumKey], env));
     expect(caught.report).toEqual({
       key: sumKey,
       path: 'src/rules.ts',
@@ -194,8 +197,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
       verdict: 'killed',
     });
 
-    const unknown = mutation(f, ['src/rules.ts', '--key', 'no-such-key'], env);
-    expect(unknown.code, unknown.output).not.toBe(0);
+    const unknown = expectFailure(mutation(f, ['src/rules.ts', '--key', 'no-such-key'], env));
     expect(unknown.stdout).toBe('');
     expect(unknown.stderr).toContain(
       '鍵に当たる壊し方が今のsrc/rules.tsから作られません: no-such-key',
@@ -219,7 +221,7 @@ export function spawned(flag: boolean) {
 `;
 
 test('名前にglobの記号を含むモジュールで、終わらない壊し方はtimedOutに、テストが起こした子プロセスだけが実行する壊し方はuncoveredに入り、時間切れの--keyは終了0で終わる', async () => {
-  await fixture(
+  await installedFixtureWithModules(
     {
       ...mutationFiles,
       'src/[id]/extra.ts': extraSource,
@@ -232,10 +234,7 @@ test('spawned', () => {
 `,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
-      const result = mutation(f, ['src/[id]/extra.ts']);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(mutation(f, ['src/[id]/extra.ts']));
       expect(withoutKeys(listed(result.report, 'timedOut'))).toContainEqual({
         path: 'src/[id]/extra.ts',
         line: 6,
@@ -254,8 +253,7 @@ test('spawned', () => {
       expect(uncovered.filter(({ line }) => line < 10)).toEqual([]);
       const loopKey = keyOf(listed(result.report, 'timedOut'), 'false', 'true');
 
-      const key = mutation(f, ['src/[id]/extra.ts', '--key', loopKey]);
-      expect(key.code, key.output).toBe(0);
+      const key = expectSuccess(mutation(f, ['src/[id]/extra.ts', '--key', loopKey]));
       assert(isRecord(key.report));
       expect([key.report.key, key.report.verdict]).toEqual([loopKey, 'timedOut']);
     },
@@ -310,9 +308,7 @@ function maxOverlap(log: string) {
 }
 
 test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの並列数を渡し、省略時はBunの既定の5000の3倍と4を渡し、外側のmutatorが起こしたテストの中から起こしても同じものを渡す', async () => {
-  await fixture(pacingFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await installedFixtureWithModules(pacingFiles, async (f) => {
     const log = join(f.signals, 'workers.log');
     const pace = async (
       settings: { testArgs?: string[]; bunWorkers?: number },
@@ -320,28 +316,24 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
       env: NodeJS.ProcessEnv = {},
     ) => {
       const { testArgs: _testArgs, ...rest } = config;
-      await writeFile(
-        join(f.repo, '.feedback-loop.json'),
-        JSON.stringify({ ...rest, ...settings }),
-      );
+      await writeConfig(f, { ...rest, ...settings });
       await writeFile(log, '');
       await rm(join(f.repo, '.mutator'), { recursive: true, force: true });
       return mutation(f, ['src/tiny.ts'], { ...env, WORKER_LOG: log, SLOW_MS: String(slowMs) });
     };
 
-    const spaced = await pace({ testArgs: ['--timeout', '1000'], bunWorkers: 1 }, 1500);
-    expect(spaced.code, spaced.output).toBe(0);
+    const spaced = expectSuccess(
+      await pace({ testArgs: ['--timeout', '1000'], bunWorkers: 1 }, 1500),
+    );
     expect(maxOverlap(log)).toBe(1);
     expect(spaced.stderr).toContain('total test worker limit: 1');
 
-    const joined = await pace({ testArgs: ['--timeout=1000'], bunWorkers: 2 }, 1500);
-    expect(joined.code, joined.output).toBe(0);
+    const joined = expectSuccess(await pace({ testArgs: ['--timeout=1000'], bunWorkers: 2 }, 1500));
     expect(maxOverlap(log)).toBe(2);
     expect(joined.stderr).toContain('total test worker limit: 2');
     expect(joined.stderr).toContain('(2 sessions;');
 
-    const defaults = await pace({}, 6000);
-    expect(defaults.code, defaults.output).toBe(0);
+    const defaults = expectSuccess(await pace({}, 6000));
     expect(defaults.stderr).toContain('total test worker limit: 4');
 
     const nested = await pace({}, 6000, {
@@ -354,8 +346,7 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
     expect(nested.report).toEqual(defaults.report);
 
     for (const testArgs of [['--timeout', '400'], ['--timeout=400']]) {
-      const short = await pace({ testArgs, bunWorkers: 1 }, 1500);
-      expect(short.code, short.output).not.toBe(0);
+      const short = expectFailure(await pace({ testArgs, bunWorkers: 1 }, 1500));
       expect(short.stdout).toBe('');
       expect(short.stderr).toContain('slow-baseline');
     }
@@ -363,17 +354,14 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
 }, 300000);
 
 test('壊す前のテストが落ちると、やり直さずに落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
-  await fixture(
+  await installedFixtureWithModules(
     {
       ...mutationFiles,
       '.feedback-loop.json': JSON.stringify({ ...mutationConfig, testArgs: ['--timeout=100'] }),
       'test/slow.test.ts': `${header}test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(1);\n});\n`,
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
-      const result = mutation(f, ['src/rules.ts']);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('slow-baseline');
       expect(prepareCount(f)).toBe(1);
@@ -399,8 +387,7 @@ test('package.jsonがGitのルートより下にあり、mutatorが親のディ�
     }
     expect(spawnSync('node', ['--version'], { env: { PATH: bin } }).error).toBeDefined();
 
-    const result = mutation(f, ['src/rules.ts'], { PATH: bin });
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(mutation(f, ['src/rules.ts'], { PATH: bin }));
     expect(withoutKeys(listed(result.report, 'survived'))).toContainEqual(narrowingItem);
     expect(git(root.repo, 'status', '--porcelain')).toBe('');
   });
@@ -427,12 +414,8 @@ test('sum', () => expect(sum(2, 1)).toBe(3));
 };
 
 test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し方を、一覧でも--keyでもassuranceのテストで判定し、渡さなければqualityだけで判定する', async () => {
-  await fixture(assuranceFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
-
-    const qualityOnly = mutation(f, ['src/rules.ts']);
-    expect(qualityOnly.code, qualityOnly.output).toBe(0);
+  await installedFixtureWithModules(assuranceFiles, async (f) => {
+    const qualityOnly = expectSuccess(mutation(f, ['src/rules.ts']));
     const uncovered = listed(qualityOnly.report, 'uncovered');
     expect(withoutKeys(uncovered)).toContainEqual({
       path: 'src/rules.ts',
@@ -443,8 +426,7 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
     });
     const sumKey = keyOf(uncovered, 'a + b', 'a - b');
 
-    const withAssurance = mutation(f, ['src/rules.ts', '--with-assurance']);
-    expect(withAssurance.code, withAssurance.output).toBe(0);
+    const withAssurance = expectSuccess(mutation(f, ['src/rules.ts', '--with-assurance']));
     expect(withAssurance.stderr).not.toContain('never');
     const listedKeys = (['survived', 'uncovered', 'timedOut', 'errors'] as const).flatMap((name) =>
       listed(withAssurance.report, name).map(({ key }) => key),
@@ -454,8 +436,7 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
       keyOf(listed(qualityOnly.report, 'survived'), 'value.length > 2', 'value.length >= 2'),
     );
 
-    const notCaught = mutation(f, ['src/rules.ts', '--key', sumKey]);
-    expect(notCaught.code, notCaught.output).not.toBe(0);
+    const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey]));
     assert(isRecord(notCaught.report));
     expect([notCaught.report.key, notCaught.report.verdict]).toEqual([sumKey, 'uncovered']);
 
@@ -463,8 +444,7 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
       ['src/rules.ts', '--key', sumKey, '--with-assurance'],
       ['src/rules.ts', '--with-assurance', '--key', sumKey],
     ]) {
-      const caught = mutation(f, args);
-      expect(caught.code, caught.output).toBe(0);
+      const caught = expectSuccess(mutation(f, args));
       assert(isRecord(caught.report));
       expect([caught.report.key, caught.report.verdict]).toEqual([sumKey, 'killed']);
     }
@@ -472,9 +452,7 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
 }, 300000);
 
 test('使えない呼び方と設定では、mutatorを起こさずに理由を示して非ゼロで終わる', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await installedFixtureWithModules(mutationFiles, async (f) => {
     for (const [args, message] of [
       [['src/rules.ts', '--tests', 'test/rules.test.ts'], usage],
       [['--key', 'abc'], usage],
@@ -487,8 +465,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       [['../outside.ts'], 'repo相対パスが必要です'],
       [['src/missing.ts'], '対象のモジュールがrepoの中のファイルではありません'],
     ] as const) {
-      const result = mutation(f, [...args]);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(mutation(f, [...args]));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain(message);
     }
@@ -498,12 +475,8 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       [['--env-file', '.env.test'], '.env.test'],
       [['--env-file=my env'], '--env-file=my env'],
     ] as const) {
-      await writeFile(
-        join(f.repo, '.feedback-loop.json'),
-        JSON.stringify({ ...mutationConfig, bunArgs }),
-      );
-      const rejected = mutation(f, ['src/rules.ts']);
-      expect(rejected.code, rejected.output).not.toBe(0);
+      await writeConfig(f, { ...mutationConfig, bunArgs });
+      const rejected = expectFailure(mutation(f, ['src/rules.ts']));
       expect(rejected.stdout).toBe('');
       expect(rejected.stderr).toContain(
         `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、`,
@@ -511,21 +484,19 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       expect(rejected.stderr).toContain('ファイルの配置と接続');
     }
 
-    await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(mutationConfig));
+    await writeConfig(f, mutationConfig);
     await writeFile(
       join(f.repo, 'bunfig.toml'),
       '[install]\nexact = true\n\n[test]\ntimeout = 1\n',
     );
-    const bunfig = mutation(f, ['src/rules.ts']);
-    expect(bunfig.code, bunfig.output).not.toBe(0);
+    const bunfig = expectFailure(mutation(f, ['src/rules.ts']));
     expect(bunfig.stderr).toContain('bunfig.tomlが[install]のほかの設定を持つ');
 
     await writeFile(
       join(f.repo, 'bunfig.toml'),
       '[install]\nexact = true\n\n[test] # 見出しの後ろのコメント\ntimeout = 1\n',
     );
-    const commented = mutation(f, ['src/rules.ts']);
-    expect(commented.code, commented.output).not.toBe(0);
+    const commented = expectFailure(mutation(f, ['src/rules.ts']));
     expect(commented.stderr).toContain('bunfig.tomlが[install]のほかの設定を持つ');
 
     await writeFile(join(f.repo, 'bunfig.toml'), '[install]\nexact = true\n');
@@ -536,14 +507,12 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       '{"k1":{"reason":"理由"},"k2":"壊れた項目"}',
     ]) {
       await writeFile(join(f.repo, 'mutator.accepted.json'), record);
-      const unreadable = mutation(f, ['src/rules.ts', '--key', 'k1']);
-      expect(unreadable.code, unreadable.output).not.toBe(0);
+      const unreadable = expectFailure(mutation(f, ['src/rules.ts', '--key', 'k1']));
       expect(unreadable.stdout).toBe('');
       expect(unreadable.stderr, record).toContain(
         'mutator.accepted.jsonを読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください',
       );
-      const missing = mutation(f, ['src/missing.ts', '--key', 'k1']);
-      expect(missing.code, missing.output).not.toBe(0);
+      const missing = expectFailure(mutation(f, ['src/missing.ts', '--key', 'k1']));
       expect(missing.stderr, record).toContain(
         '対象のモジュールがrepoの中のファイルではありません: src/missing.ts',
       );
@@ -560,8 +529,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       '[install] # 見出しの後ろのコメント\nexact = true\n\n[install.cache] # 入れ子の表\ndisable = false\n',
     ]) {
       await writeFile(join(f.repo, 'bunfig.toml'), installOnly);
-      const missing = mutation(f, ['src/rules.ts']);
-      expect(missing.code, missing.output).not.toBe(0);
+      const missing = expectFailure(mutation(f, ['src/rules.ts']));
       expect(missing.stderr, installOnly).toContain('@mizchi/mutatorを読み込めません');
     }
     expect(prepareCount(f)).toBe(0);
@@ -569,31 +537,24 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
 }, 120000);
 
 test('prepareが失敗するか、qualityが0件なら、mutatorを起こさずに、標準出力に何も書かず非ゼロで終わる', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await installedFixtureWithModules(mutationFiles, async (f) => {
     await writeFile(
       join(f.repo, 'scripts/prepare.ts'),
       mutationFiles['scripts/prepare.ts'] + 'process.exit(1);\n',
     );
-    const failed = mutation(f, ['src/rules.ts']);
-    expect(failed.code, failed.output).not.toBe(0);
+    const failed = expectFailure(mutation(f, ['src/rules.ts']));
     expect(failed.stdout).toBe('');
     expect(prepareCount(f)).toBe(1);
     expect(existsSync(join(f.repo, '.mutator'))).toBe(false);
 
     await writeFile(join(f.repo, 'scripts/prepare.ts'), mutationFiles['scripts/prepare.ts']);
-    await writeFile(
-      join(f.repo, '.feedback-loop.json'),
-      JSON.stringify({
-        ...mutationConfig,
-        assurance: Object.keys(mutationFiles)
-          .filter((path) => /^test\/[^/]+\.test\.ts$/.test(path))
-          .map((path) => ({ path, reason: '全候補をassuranceへ分類する対照' })),
-      }),
-    );
-    const empty = mutation(f, ['src/rules.ts']);
-    expect(empty.code, empty.output).not.toBe(0);
+    await writeConfig(f, {
+      ...mutationConfig,
+      assurance: Object.keys(mutationFiles)
+        .filter((path) => /^test\/[^/]+\.test\.ts$/.test(path))
+        .map((path) => ({ path, reason: '全候補をassuranceへ分類する対照' })),
+    });
+    const empty = expectFailure(mutation(f, ['src/rules.ts']));
     expect(empty.stdout).toBe('');
     expect(empty.stderr).toContain('候補0件');
     expect(prepareCount(f)).toBe(1);
@@ -602,26 +563,22 @@ test('prepareが失敗するか、qualityが0件なら、mutatorを起こさず�
 }, 120000);
 
 test('mutatorが壊し方を作らなかったモジュールは、空の一覧を書いて終了0で終わり、作らなかったことを示す', async () => {
-  await fixture(
+  await installedFixtureWithModules(
     {
       ...mutationFiles,
       'src/types.ts': 'export type Age = number;\nexport interface Person {\n  age: Age;\n}\n',
       'src/ambient.d.ts': 'declare const ambient: number;\n',
     },
     async (f) => {
-      await linkModules(f.repo);
-      installed(f);
       for (const module of ['src/types.ts', 'src/ambient.d.ts']) {
-        const result = mutation(f, [module]);
-        expect(result.code, result.output).toBe(0);
+        const result = expectSuccess(mutation(f, [module]));
         expect(result.report).toEqual({ survived: [], uncovered: [], timedOut: [], errors: [] });
         expect(result.stderr).toContain(
           `mutatorは${module}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
         );
         expect(result.stderr).toContain('テストをすり抜けた壊し方は0件です（時間切れ0件）');
       }
-      const rules = mutation(f, ['src/rules.ts']);
-      expect(rules.code, rules.output).toBe(0);
+      const rules = expectSuccess(mutation(f, ['src/rules.ts']));
       expect(rules.stderr).not.toContain('から壊し方を作りませんでした');
     },
   );
@@ -669,15 +626,12 @@ const reportingMutator = fixedReportMutator({
 });
 
 test('--keyの実行は、prepareが書いた後のmutator.accepted.jsonを読む', async () => {
-  await fixture(mutationFiles, async (f) => {
-    await linkModules(f.repo);
-    installed(f);
+  await installedFixtureWithModules(mutationFiles, async (f) => {
     await writeFile(
       join(f.repo, 'scripts/prepare.ts'),
       "import { writeFileSync } from 'node:fs';\nwriteFileSync('mutator.accepted.json', '{');\n",
     );
-    const rewritten = mutation(f, ['src/rules.ts', '--key', 'k1']);
-    expect(rewritten.code, rewritten.output).not.toBe(0);
+    const rewritten = expectFailure(mutation(f, ['src/rules.ts', '--key', 'k1']));
     expect(rewritten.stdout).toBe('');
     expect(rewritten.stderr).toContain('mutator.accepted.jsonを読めません');
   });
@@ -687,8 +641,7 @@ test('mutatorが判定を返さなかった壊し方をerrorsに入れ、一覧�
   await fixture(mutationFiles, async (f) => {
     await installFakeMutator(f, reportingMutator);
     installed(f);
-    const result = mutation(f, ['src/rules.ts']);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(mutation(f, ['src/rules.ts']));
     expect(result.report).toEqual({
       survived: [],
       uncovered: [],
@@ -713,8 +666,7 @@ test('mutatorの報告に項目が1つも無ければ、空の一覧を書いて
   await fixture(mutationFiles, async (f) => {
     await installFakeMutator(f, fixedReportMutator({}));
     installed(f);
-    const result = mutation(f, ['src/rules.ts']);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(mutation(f, ['src/rules.ts']));
     expect(result.report).toEqual({ survived: [], uncovered: [], timedOut: [], errors: [] });
     expect(result.stderr).toContain('mutatorはsrc/rules.tsから壊し方を作りませんでした');
   });
@@ -733,8 +685,7 @@ const changeFiles = { ...files, 'mutator.accepted.json': '{}\n' };
 const outsideMessage = '改善の処理が変えてよいファイルの外の変更があります: ';
 
 test('--check-changesは、比較元にあるテストと記録ファイルの変更と、追跡外と追加した新しいファイルだけなら、終了0で終わる', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await writeFile(
       join(f.repo, 'test/a.test.ts'),
       `${header}test('a', () => expect(2).toBe(2));\n`,
@@ -745,23 +696,20 @@ test('--check-changesは、比較元にあるテストと記録ファイルの�
     await writeFile(join(f.repo, 'test/staged.json'), '{}\n');
     git(f.repo, 'add', 'test/staged.json');
 
-    const result = checkChanges(f);
-    expect(result.code, result.output).toBe(0);
+    const result = expectSuccess(checkChanges(f));
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('改善の処理が変えてよいファイルの外の変更はありません');
   });
 });
 
 test('--check-changesは、比較元にあるテストでないファイルの変更、テストの削除、テストの改名を、パスを示して非ゼロで終わる', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await unlink(join(f.repo, 'test/b.test.ts'));
     git(f.repo, 'mv', 'test/a.test.ts', 'test/renamed.test.ts');
     await writeFile(join(f.repo, 'test/helper.ts'), 'export const helper = 1;\n');
 
-    const result = checkChanges(f);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(checkChanges(f));
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain(outsideMessage);
     for (const reported of [
@@ -798,8 +746,7 @@ test('package.jsonがGitのルートより下にあるrepoでも、--check-chang
       await writeFile(join(root.repo, 'other/new.txt'), 'new\n');
       await writeFile(join(root.repo, 'other/x.test.ts'), `${sibling}// changed\n`);
 
-      const result = checkChanges(f);
-      expect(result.code, result.output).not.toBe(0);
+      const result = expectFailure(checkChanges(f));
       expect(result.stderr).toContain(outsideMessage);
       for (const reported of [
         '../other/file.txt（package.jsonのディレクトリの外の変更）',
@@ -814,14 +761,12 @@ test('package.jsonがGitのルートより下にあるrepoでも、--check-chang
 });
 
 test('--check-changesは、branchへcommitしたテストでないファイルの変更も、比較元との分岐点から数えて外の変更とする', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'feedback-loop/improve-tests-1');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     git(f.repo, 'commit', '-am', 'change');
 
-    const result = checkChanges(f);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(checkChanges(f));
     expect(result.stderr).toContain(
       `${outsideMessage}src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）`,
     );
@@ -829,13 +774,11 @@ test('--check-changesは、branchへcommitしたテストでないファイル�
 });
 
 test('--check-changesは、.github/の下に足した新しいファイルを外の変更とする', async () => {
-  await fixture(changeFiles, async (f) => {
-    installed(f);
+  await installedFixture(changeFiles, async (f) => {
     await mkdir(join(f.repo, '.github/workflows'), { recursive: true });
     await writeFile(join(f.repo, '.github/workflows/x.yml'), 'on: push\n');
 
-    const result = checkChanges(f);
-    expect(result.code, result.output).not.toBe(0);
+    const result = expectFailure(checkChanges(f));
     expect(result.stderr).toContain(
       `${outsideMessage}.github/workflows/x.yml（.github/の下の変更）`,
     );

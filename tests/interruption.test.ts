@@ -9,10 +9,8 @@ import {
   baseEnv,
   config,
   files,
-  fixture,
   header,
-  installed,
-  seed,
+  seededFixture,
   run,
 } from './support/feedback-loop-batch.ts';
 
@@ -37,7 +35,7 @@ function workerPids(directory: string) {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   test(`生成入口の${signal}取消は起動済みworkerを終了し、一括候補の成功記録を採用しない`, async () => {
-    await fixture(
+    await seededFixture(
       {
         ...files,
         '.feedback-loop.json': JSON.stringify({ ...config, bunWorkers: 2 }),
@@ -48,8 +46,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         'test/c.test.ts': hanging('c'),
       },
       async (f) => {
-        installed(f);
-        await seed(f);
         await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
         const command = spawn(process.execPath, affectedArgs, {
           cwd: f.repo,
@@ -58,12 +54,11 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
           env: { ...baseEnv(f), BATCH_SIGNALS: f.signals },
         });
         let output = '';
-        command.stdout.on('data', (data: Buffer) => {
-          output += data.toString();
-        });
-        command.stderr.on('data', (data: Buffer) => {
-          output += data.toString();
-        });
+        for (const stream of [command.stdout, command.stderr]) {
+          stream.on('data', (data: Buffer) => {
+            output += data.toString();
+          });
+        }
         let result: { code: number | null; signal: NodeJS.Signals | null } | undefined;
         const ended = new Promise<void>((done, fail) => {
           command.once('close', (code, received) => {

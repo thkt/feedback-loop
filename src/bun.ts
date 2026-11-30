@@ -6,11 +6,10 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { repoPath } from './config.ts';
-import type { FeedbackConfig } from './config.ts';
 import { recorderPath } from './installed.ts';
 import { fullRunReport, selectQuality, type TestContext, type TestOutcome } from './selection.ts';
 import { changesSince, untrackedOutsideRoot } from './git.ts';
-import { openRecords, type RecordedReads } from './records.ts';
+import { openRecords } from './records.ts';
 import { readBunFileResults, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -20,30 +19,18 @@ type BunTestState =
   | { status: 'passed'; modules: Set<string> }
   | { status: 'failed'; modules: Set<string> | undefined };
 
-type BatchResult =
-  | { kind: 'completed'; results: Map<string, { count: number; modules: Set<string> }> }
-  | { kind: 'failed'; exit: string; states: Map<string, BunTestState> | undefined };
-
-/** 各テストの結果が分かった場合。成功したテストと前の記録を足した失敗のテストの依存を記録し、それ以外の記録を外す。 */
-function recordsFromStates(states: Map<string, BunTestState>) {
+function recordUpdates(states: Map<string, BunTestState>, settled: boolean) {
   const ran = new Map<string, Set<string>>();
   const failed: string[] = [];
   for (const [file, state] of states) {
-    if ((state.status === 'passed' || state.status === 'failed') && state.modules !== undefined) {
+    if (settled && 'modules' in state && state.modules !== undefined) {
       ran.set(file, state.modules);
     } else if (state.status !== 'excluded') {
+      // 結果を照合できないときは、対象外と確定済みのファイルだけ既存の記録を残す。
       failed.push(file);
     }
   }
   return { ran, failed };
-}
-
-/** 実行が途中で失敗した場合。先に成功したテストも含めて、実行に含めたテストの記録をすべて外す。 */
-function recordsAfterFailure(states: Map<string, BunTestState>) {
-  const failed = [...states]
-    .filter(([, state]) => state.status !== 'excluded')
-    .map(([file]) => file);
-  return { ran: new Map<string, Set<string>>(), failed };
 }
 
 function recorderModule(value: unknown): asserts value is typeof Recorder {
@@ -54,186 +41,80 @@ function recorderModule(value: unknown): asserts value is typeof Recorder {
   );
 }
 
-function hasNoChangedTests(
-  comparison: string | undefined,
-  report: string,
-  recorded: Map<string, Set<string>>,
-  stderr: string,
-) {
+type BatchReport = {
+  root: string;
+  path: string;
+  candidates: Set<string>;
+  partial: boolean;
+  allowSkipped: boolean;
+  recorded: Map<string, Set<string>>;
+};
+
+async function statesAfterSuccess(batch: BatchReport, stderr: string) {
+  const { root, path, candidates, partial, allowSkipped, recorded } = batch;
   // 関連0件の終了0と、選択されたファイルの結果欠落を区別します。
-  return (
-    comparison !== undefined &&
-    !existsSync(report) &&
+  const noChangedTests =
+    partial &&
+    !existsSync(path) &&
     recorded.size === 0 &&
     /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(
       stripVTControlCharacters(stderr),
-    )
-  );
-}
-
-/** filesのテストを実行し、JUnitの報告をreportへ書くBunのコマンド。 */
-function bunTestArgv(config: FeedbackConfig, files: string[], report: string) {
-  return [
-    process.versions.bun ? process.execPath : 'bun',
-    ...config.bunArgs,
-    'test',
-    ...files.map((file) => `./${file}`),
-    ...config.testArgs,
-    // --parallelはテストファイルごとの分離を含むため、--isolateは渡しません。
-    `--parallel=${config.bunWorkers}`,
-    '--reporter=junit',
-    '--reporter-outfile',
-    report,
-  ];
-}
-
-async function runBunBatch(
-  { root, config, run }: TestContext,
-  batch: {
-    files: string[];
-    comparison: string | undefined;
-    dir: string;
-    recorderFile: string;
-    recorder: typeof Recorder;
-    previous: Map<string, Set<string>>;
-    top: string;
-    inputsOf: (recorded: RecordedReads) => Set<string>;
-  },
-): Promise<BatchResult> {
-  const candidates = new Set(batch.files);
-  const report = join(batch.dir, 'results.xml');
-  const recordDir = join(batch.dir, 'records');
-  await mkdir(recordDir, { recursive: true });
-  const argv = [
-    ...bunTestArgv(config, batch.files, report),
-    ...(batch.comparison === undefined ? [] : [`--changed=${batch.comparison}`]),
-  ];
-  const { stderr, code, signal } = await run(argv, {
-    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile, batch.top),
-    allowFailure: true,
-  });
-  if (signal !== null) {
-    return { kind: 'failed', exit: signal, states: undefined };
-  }
-  const recorded = new Map(
-    [...(await batch.recorder.readRecords(recordDir))].map(([owner, inputs]) => [
-      repoPath(root, owner),
-      batch.inputsOf(inputs),
-    ]),
-  );
-  if (code !== 0) {
-    return {
-      kind: 'failed',
-      exit: String(code),
-      states: await statesAfterFailure(
-        root,
-        { ...batch, allowSkipped: config.allowSkipped },
-        report,
-        recorded,
-      ),
-    };
-  }
-  const results = hasNoChangedTests(batch.comparison, report, recorded, stderr)
-    ? new Map<string, number>()
-    : readBunReport(await readFile(report, 'utf8'), root, candidates, config.allowSkipped);
+    );
+  const results = noChangedTests
+    ? new Map<string, BunFileResult>()
+    : readBunReport(await readFile(path, 'utf8'), root, candidates, allowSkipped);
   assert(
     recorded.size === results.size && [...recorded.keys()].every((file) => results.has(file)),
     '読み込んだテストとJUnitのファイル集合が一致しません',
   );
-  assert(
-    batch.comparison !== undefined || results.size === candidates.size,
-    '指定したテストの結果が欠落しています',
-  );
-  return {
-    kind: 'completed',
-    results: new Map(
-      [...results].map(([owner, count]) => {
-        const modules = recorded.get(owner);
-        assert(modules, `完了したテストの依存記録がありません: ${owner}`);
-        return [owner, { count, modules }];
-      }),
-    ),
-  };
+  assert(partial || results.size === candidates.size, '指定したテストの結果が欠落しています');
+  const states = new Map<string, BunTestState>();
+  for (const file of candidates) {
+    const result = results.get(file);
+    if (result === undefined) {
+      states.set(file, { status: 'excluded' });
+    } else {
+      const modules = recorded.get(file);
+      assert(modules, `完了したテストの依存記録がありません: ${file}`);
+      states.set(file, result.passed > 0 ? { status: 'passed', modules } : { status: 'skipped' });
+    }
+  }
+  return states;
 }
 
-type FailedBatch = {
-  files: string[];
-  comparison: string | undefined;
-  allowSkipped: boolean;
-  previous: Map<string, Set<string>>;
-};
-
-function failedState(
-  modules: Set<string> | undefined,
-  previous: Set<string> | undefined,
-): BunTestState {
-  return {
-    status: 'failed',
-    modules: previous === undefined ? undefined : new Set([...previous, ...(modules ?? [])]),
-  };
-}
-
-async function trustedResults(
-  root: string,
-  batch: FailedBatch,
-  report: string,
-  recorded: Map<string, Set<string>>,
-) {
-  let results;
+async function statesAfterFailure(batch: BatchReport, previous: Map<string, Set<string>>) {
+  const { root, path, candidates, partial, allowSkipped, recorded } = batch;
+  let results: Map<string, BunFileResult>;
   try {
-    results = readBunFileResults(await readFile(report, 'utf8'), root, new Set(batch.files));
+    results = readBunFileResults(await readFile(path, 'utf8'), root, candidates);
   } catch {
     return undefined;
   }
+  // 失敗を報告したバッチだけ採用する。直接実行なら全候補の結果も必要。
   const failedAny = [...results.values()].some((result) => result.failed);
   const allRecorded = [...results.keys()].every((file) => recorded.has(file));
-  return failedAny && allRecorded ? results : undefined;
-}
-
-function stateAfterFailure(
-  result: BunFileResult | undefined,
-  modules: Set<string> | undefined,
-  previous: Set<string> | undefined,
-  batch: FailedBatch,
-): BunTestState | undefined {
-  if (result === undefined) {
-    if (batch.comparison === undefined) {
-      return undefined;
-    }
-    return modules === undefined ? { status: 'excluded' } : failedState(modules, previous);
-  }
-  if (result.failed) {
-    return failedState(modules, previous);
-  }
-  return result.passed > 0 && modules !== undefined && (batch.allowSkipped || result.skipped === 0)
-    ? { status: 'passed', modules }
-    : { status: 'skipped' };
-}
-
-async function statesAfterFailure(
-  root: string,
-  batch: FailedBatch,
-  report: string,
-  recorded: Map<string, Set<string>>,
-): Promise<Map<string, BunTestState> | undefined> {
-  const results = await trustedResults(root, batch, report, recorded);
-  if (results === undefined) {
+  const complete = partial || results.size === candidates.size;
+  if (!failedAny || !allRecorded || !complete) {
     return undefined;
   }
-  const states = new Map<string, BunTestState>();
-  for (const file of batch.files) {
-    const state = stateAfterFailure(
-      results.get(file),
-      recorded.get(file),
-      batch.previous.get(file),
-      batch,
-    );
-    if (state === undefined) {
-      return undefined;
+  const stateOf = (file: string): BunTestState => {
+    const modules = recorded.get(file);
+    if (modules === undefined) {
+      return { status: 'excluded' };
     }
-    states.set(file, state);
-  }
-  return states;
+    const result = results.get(file);
+    if (result === undefined || result.failed) {
+      const prior = previous.get(file);
+      return {
+        status: 'failed',
+        modules: prior === undefined ? undefined : new Set([...prior, ...modules]),
+      };
+    }
+    return result.passed > 0 && (allowSkipped || result.skipped === 0)
+      ? { status: 'passed', modules }
+      : { status: 'skipped' };
+  };
+  return new Map([...candidates].map((file) => [file, stateOf(file)]));
 }
 
 async function changedAfterRun(root: string, comparison: string) {
@@ -249,7 +130,7 @@ async function changedAfterRun(root: string, comparison: string) {
 }
 
 export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
-  const { root, quality } = ctx;
+  const { root, quality, config, run } = ctx;
   const { comparison, changed } = ctx.changes;
   const {
     records,
@@ -265,10 +146,11 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
     },
     quality,
   );
+  const previous = records.kind === 'usable' ? records.records : new Map<string, Set<string>>();
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === 'unusable' ? records.reason : undefined,
     async reach(changes) {
-      const inputsByTest = new Map(records.kind === 'usable' ? records.records : []);
+      const inputsByTest = new Map(previous);
       for (const { path, targets } of changes) {
         for (const test of targets) {
           // 明示対応を補い、同じ入力へ到達する実行記録も選択に残します。
@@ -304,48 +186,69 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
   // 記録器を読めなければ止まるため、一時ディレクトリは読込みの後に作る。
   const dir = await mkdtemp(join(tmpdir(), 'feedback-loop-'));
   const states = new Map<string, BunTestState>();
-  let outcome: 'failed' | 'settled' = 'failed';
-  try {
-    const runBatch = async (files: string[], compared: boolean, index: number) => {
-      for (const file of files) {
-        states.set(file, { status: 'running' });
-      }
-      const batch = await runBunBatch(ctx, {
-        files: files,
-        comparison: compared ? comparison : undefined,
-        dir: join(dir, String(index)),
-        recorderFile,
-        recorder,
-        previous: records.kind === 'usable' ? records.records : new Map<string, Set<string>>(),
-        top,
-        inputsOf,
-      });
-      if (batch.kind === 'failed') {
-        if (batch.states !== undefined) {
-          for (const [file, state] of batch.states) {
-            states.set(file, state);
-          }
-          outcome = 'settled';
-        }
-        assert.fail(`検査失敗または取消: ${batch.exit}`);
-      }
-      for (const file of files) {
-        const result = batch.results.get(file);
-        states.set(
-          file,
-          result === undefined
-            ? { status: 'excluded' }
-            : result.count > 0
-              ? { status: 'passed', modules: result.modules }
-              : { status: 'skipped' },
-        );
-      }
+  let settled = false;
+  const runBatch = async (files: string[], batchComparison: string | undefined, index: number) => {
+    for (const file of files) {
+      states.set(file, { status: 'running' });
+    }
+    const batchDir = join(dir, String(index));
+    const report = join(batchDir, 'results.xml');
+    const recordDir = join(batchDir, 'records');
+    await mkdir(recordDir, { recursive: true });
+    const argv = [
+      process.versions.bun ? process.execPath : 'bun',
+      ...config.bunArgs,
+      'test',
+      ...files.map((file) => `./${file}`),
+      ...config.testArgs,
+      // --parallelはテストファイルごとの分離を含むため、--isolateは渡しません。
+      `--parallel=${config.bunWorkers}`,
+      '--reporter=junit',
+      '--reporter-outfile',
+      report,
+      ...(batchComparison === undefined ? [] : [`--changed=${batchComparison}`]),
+    ];
+    const { stderr, code, signal } = await run(argv, {
+      env: recorder.recorderEnv(process.env, recordDir, recorderFile, top),
+      allowFailure: true,
+    });
+    if (signal !== null) {
+      assert.fail(`検査失敗または取消: ${signal}`);
+    }
+    const recorded = new Map(
+      [...(await recorder.readRecords(recordDir))].map(([owner, inputs]) => [
+        repoPath(root, owner),
+        inputsOf(inputs),
+      ]),
+    );
+    const batch = {
+      root,
+      path: report,
+      candidates: new Set(files),
+      partial: batchComparison !== undefined,
+      allowSkipped: config.allowSkipped,
+      recorded,
     };
-    await runBatch(quality, selected.kind === 'some', 0);
+    const batchStates =
+      code === 0
+        ? await statesAfterSuccess(batch, stderr)
+        : await statesAfterFailure(batch, previous);
+    if (batchStates !== undefined) {
+      for (const [file, state] of batchStates) {
+        states.set(file, state);
+      }
+    }
+    if (code !== 0) {
+      settled = batchStates !== undefined;
+      assert.fail(`検査失敗または取消: ${code}`);
+    }
+  };
+  try {
+    await runBatch(quality, selected.kind === 'some' ? comparison : undefined, 0);
     if (selected.kind === 'some') {
       const remaining = selected.files.filter((file) => states.get(file)?.status === 'excluded');
       if (remaining.length > 0) {
-        await runBatch(remaining, false, 1);
+        await runBatch(remaining, undefined, 1);
       }
     }
     const results = [...states.values()].filter(
@@ -357,11 +260,11 @@ export async function runBunTests(ctx: TestContext): Promise<TestOutcome> {
       results.some((state) => state.status === 'passed'),
       '未実行: 選択したテストがすべてskipされています',
     );
-    outcome = 'settled';
+    settled = true;
   } finally {
     try {
       saveRecords({
-        ...(outcome === 'settled' ? recordsFromStates(states) : recordsAfterFailure(states)),
+        ...recordUpdates(states, settled),
         changedAfterRun: await changedAfterRun(root, comparison),
       });
     } finally {

@@ -19,6 +19,7 @@ import { mutatorVersion } from './support/feedback-loop-skill.ts';
 import { isRecord } from './support/json.ts';
 import { commitFixture, fixture } from './support/runner-affected.ts';
 import { vitestConfig } from './support/vitest.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 function npmRepo(config: Record<string, unknown>, dependencies: Record<string, unknown> = {}) {
   return {
@@ -62,21 +63,19 @@ async function applyWithFakeNpm(f: Fixture) {
   return { result, log };
 }
 
+const npmInstall = ['install', '--save-dev', '--save-exact', `@mizchi/mutator@${mutatorVersion}`];
+const bunMutation = 'bun --no-env-file scripts/feedback-loop/runtime.mjs mutation';
+const vitestMutation = 'node scripts/feedback-loop/runtime.mjs mutation';
+
 test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをfeedback-loopのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadと改善の手順を生成した写しのまま置く', async () => {
   await fixture(npmRepo(cliConfig), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
-    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual([
-      'install',
-      '--save-dev',
-      '--save-exact',
-      `@mizchi/mutator@${mutatorVersion}`,
-    ]);
+    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     const pkg = await packageJson(f);
-    const expected = 'bun --no-env-file scripts/feedback-loop/runtime.mjs mutation';
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
-    expect(pkg.scripts.mutation).toBe(expected);
-    expect(result.output).toContain(`"mutation":${JSON.stringify(expected)}`);
+    expect(pkg.scripts.mutation).toBe(bunMutation);
+    expect(result.output).toContain(`"mutation":${JSON.stringify(bunMutation)}`);
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(await placedPreload(f)).toBe(generatedPreload);
   });
@@ -86,15 +85,10 @@ test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同
   await fixture(npmRepo(vitestConfig(cliConfig)), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
-    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual([
-      'install',
-      '--save-dev',
-      '--save-exact',
-      `@mizchi/mutator@${mutatorVersion}`,
-    ]);
+    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     const pkg = await packageJson(f);
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
-    expect(pkg.scripts.mutation).toBe('node scripts/feedback-loop/runtime.mjs mutation');
+    expect(pkg.scripts.mutation).toBe(vitestMutation);
     expect(pkg.scripts['check:affected']).toBe('node scripts/feedback-loop/runtime.mjs affected');
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
@@ -105,14 +99,11 @@ test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接
   await fixture(npmRepo({ ...vitestConfig(cliConfig), mutation: true }), async (f) => {
     const { result } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
-    expect((await packageJson(f)).scripts.mutation).toBe(
-      'node scripts/feedback-loop/runtime.mjs mutation',
-    );
+    expect((await packageJson(f)).scripts.mutation).toBe(vitestMutation);
     commitFixture(f.repo, 'applied');
     await unlink(join(f.repo, improveTestsPath));
     commitFixture(f.repo, 'procedure removed');
-    const updated = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-    expect(updated.code, updated.output).toBe(0);
+    expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });
@@ -126,9 +117,7 @@ for (const field of ['devDependencies', 'dependencies']) {
         const { result, log } = await applyWithFakeNpm(f);
         expect(result.code, result.output).toBe(0);
         expect(existsSync(log)).toBe(false);
-        expect((await packageJson(f)).scripts.mutation).toBe(
-          'bun --no-env-file scripts/feedback-loop/runtime.mjs mutation',
-        );
+        expect((await packageJson(f)).scripts.mutation).toBe(bunMutation);
       },
     );
   });
@@ -139,24 +128,26 @@ const runnerConfigs = [
   ['Vitest', vitestConfig(cliConfig)],
 ] as const;
 
+function expectRefusedApply(files: ReturnType<typeof npmRepo>, diagnostic: string) {
+  return fixture(files, async (f) => {
+    const before = await snapshot(f.repo);
+    const { result, log } = await applyWithFakeNpm(f);
+    expect(result.code, result.output).not.toBe(0);
+    expect(result.output).toContain(diagnostic);
+    expect(existsSync(log)).toBe(false);
+    expect(await snapshot(f.repo)).toEqual(before);
+  });
+}
+
 for (const [installed, [runner, runnerConfig]] of [
   [`^${mutatorVersion}`, runnerConfigs[0]],
   ['0.1.0', runnerConfigs[0]],
   ['0.1.0', runnerConfigs[1]],
 ] as const) {
   test(`${runner}のrepoで@mizchi/mutatorが${installed}で入っていれば、applyはどのファイルも変えずに止まり、版をそろえるかmutationをfalseにするよう示す`, async () => {
-    await fixture(
+    await expectRefusedApply(
       npmRepo(runnerConfig, { devDependencies: { '@mizchi/mutator': installed } }),
-      async (f) => {
-        const before = await snapshot(f.repo);
-        const { result, log } = await applyWithFakeNpm(f);
-        expect(result.code, result.output).not.toBe(0);
-        expect(result.output).toContain(
-          `setup-feedback-loop未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
-        );
-        expect(existsSync(log)).toBe(false);
-        expect(await snapshot(f.repo)).toEqual(before);
-      },
+      `setup-feedback-loop未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
     );
   });
 }
@@ -179,13 +170,11 @@ for (const [runner, runnerConfig] of runnerConfigs) {
 
 test('改善の手順とpreloadを置いていない導入済みのrepoで、apply --updateが両方を生成した写しのまま置く', async () => {
   await fixture(cliFiles, async (f) => {
-    const applied = applyFeedback(f, 'bun run check:affected', run);
-    expect(applied.code, applied.output).toBe(0);
+    expectSuccess(applyFeedback(f, 'bun run check:affected', run));
     await unlink(join(f.repo, improveTestsPath));
     await unlink(join(f.repo, preloadPath));
     commitFixture(f.repo, 'installed before the procedure');
-    const updated = run(f, [setup, 'apply', '--update', '--repo', f.repo]);
-    expect(updated.code, updated.output).toBe(0);
+    const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
     expect(updated.output).toContain(`配置: ${improveTestsPath}`);
     expect(updated.output).toContain(`配置: ${preloadPath}`);
     expect(await placedProcedure(f)).toBe(generatedProcedure);
@@ -194,49 +183,26 @@ test('改善の手順とpreloadを置いていない導入済みのrepoで、app
 });
 
 test('@mizchi/mutatorがdevDependenciesに同じ版、dependenciesに違う版で入っていれば、applyはどのファイルも変えずに止まる', async () => {
-  await fixture(
+  await expectRefusedApply(
     npmRepo(cliConfig, {
       devDependencies: { '@mizchi/mutator': mutatorVersion },
       dependencies: { '@mizchi/mutator': '^0.150.0' },
     }),
-    async (f) => {
-      const before = await snapshot(f.repo);
-      const { result, log } = await applyWithFakeNpm(f);
-      expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toContain('既存のバージョンを置換しません: @mizchi/mutator=^0.150.0。');
-      expect(existsSync(log)).toBe(false);
-      expect(await snapshot(f.repo)).toEqual(before);
-    },
+    '既存のバージョンを置換しません: @mizchi/mutator=^0.150.0。',
   );
 });
 
 test('既存のscriptと衝突して止まるapplyは、@mizchi/mutatorを入れず、どのファイルも変えない', async () => {
-  await fixture(
+  await expectRefusedApply(
     npmRepo(cliConfig, { scripts: { check: 'bun test test', 'check:affected': 'echo existing' } }),
-    async (f) => {
-      const before = await snapshot(f.repo);
-      const { result, log } = await applyWithFakeNpm(f);
-      expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toContain('既存コマンドと衝突しています: check:affected');
-      expect(existsSync(log)).toBe(false);
-      expect(await snapshot(f.repo)).toEqual(before);
-    },
+    '既存コマンドと衝突しています: check:affected',
   );
 });
 
 test('生成するコマンドを含まないmutation scriptがあれば、applyは止まり、mutationをfalseにすれば接続しないと示す', async () => {
-  await fixture(
+  await expectRefusedApply(
     npmRepo(cliConfig, { scripts: { check: 'bun test test', mutation: 'stryker run' } }),
-    async (f) => {
-      const before = await snapshot(f.repo);
-      const { result, log } = await applyWithFakeNpm(f);
-      expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toContain(
-        '既存コマンドと衝突しています: mutation。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません',
-      );
-      expect(existsSync(log)).toBe(false);
-      expect(await snapshot(f.repo)).toEqual(before);
-    },
+    '既存コマンドと衝突しています: mutation。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません',
   );
 });
 
@@ -274,20 +240,11 @@ test('mutationを接続していない導入済みのrepoで、applyを同じ引
     const { log, env } = await fakeManager(f, 'npm');
     const apply = () =>
       applyFeedback(f, 'npm run check:affected', (target, args) => run(target, args, env));
-    const installed = apply();
-    expect(installed.code, installed.output).toBe(0);
+    expectSuccess(apply());
     await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(cliConfig));
-    const again = apply();
-    expect(again.code, again.output).toBe(0);
-    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual([
-      'install',
-      '--save-dev',
-      '--save-exact',
-      `@mizchi/mutator@${mutatorVersion}`,
-    ]);
-    expect((await packageJson(f)).scripts.mutation).toBe(
-      'bun --no-env-file scripts/feedback-loop/runtime.mjs mutation',
-    );
+    expectSuccess(apply());
+    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
+    expect((await packageJson(f)).scripts.mutation).toBe(bunMutation);
   });
 });
 

@@ -41,13 +41,6 @@ function packageScripts(root: string): Record<string, unknown> {
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
 
-// applyがcheck:<操作>の名前で接続する操作。
-type ConnectedOperation = 'affected' | 'classification';
-
-function isConnected(operation: Operation): operation is ConnectedOperation {
-  return operation === 'affected' || operation === 'classification';
-}
-
 // scriptの本文が、実行部のその操作を呼ぶか。実行部のパスは引用して書ける。
 function callsOperation(script: unknown, operation: Operation) {
   return (
@@ -60,7 +53,7 @@ function callsOperation(script: unknown, operation: Operation) {
 }
 
 /** 再実行の案内に出すscript名。 */
-function retryScript(root: string, operation: ConnectedOperation): string {
+function retryScript(root: string, operation: 'affected' | 'classification'): string {
   const connected = `check:${operation}`;
   const scripts = packageScripts(root);
   // applyが接続する名前があれば、その名前を案内します。その名前のscriptが別のscriptを包んでいても、内側の名前を案内しません。
@@ -83,25 +76,22 @@ const argumentSeparator: Record<PackageManager, string> = { bun: '', npm: ' --',
 
 // 診断が案内する再実行のコマンド。optionsは実行時の指定で、同じ指定で再実行できる形で足す。
 function retryCommand(root: string, operation: Operation, options: string[]) {
-  if (isConnected(operation)) {
+  if (operation === 'affected' || operation === 'classification') {
     const suffix =
       options.length === 0
         ? ''
         : `${argumentSeparator[targetPackageManager]} ${options.map(shellQuote).join(' ')}`;
     return `${targetPackageManager} run ${retryScript(root, operation)}${suffix}`;
   }
-  // mutationを呼ぶscriptは、モジュールを書き込んでいることがある。script名に引数を足すと二重になるため、起動したコマンドをそのまま案内する。
-  if (operation === 'mutation') {
-    return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
+  // changedを呼ぶscriptは導入先が書く。同じ操作を呼ぶscriptから起動されたときだけ、その名前を案内する。
+  if (operation === 'changed') {
+    const name = process.env.npm_lifecycle_event ?? '';
+    if (callsOperation(packageScripts(root)[name], operation)) {
+      return `${targetPackageManager} run ${name}`;
+    }
   }
-  // changedを呼ぶscriptは導入先が書き、lintとformatのように複数ある。どれを起動したかは、script名からしか分からない。
-  // package managerが起動したscriptがchangedを呼んでいれば、その名前を案内する。
-  // なければ起動したコマンドをそのまま案内する。この場合、コマンドはnode_modules/.binを探さない。
-  const name = process.env.npm_lifecycle_event ?? '';
-  // scriptから起動したシェルは、changedを呼ばないscriptの名前をnpm_lifecycle_eventで引き継ぐ。
-  return callsOperation(packageScripts(root)[name], operation)
-    ? `${targetPackageManager} run ${name}`
-    : [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
+  // mutationのscriptにはモジュールが書かれていることがある。引数を二重にしないよう、起動したコマンドをそのまま案内する。
+  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
 }
 
 // 実行時に指定した比較元は、出どころを添えて表示する。alwaysなら、設定と既定の規則で決めた比較元も表示する。

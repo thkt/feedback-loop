@@ -6,14 +6,14 @@ import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
 import { assertRepoRelativePath, assertStringArray, errorMessage } from './values.ts';
 
+function excluded(name: string, hiddenDirectory: boolean) {
+  return name === '.git' || name === 'node_modules' || (hiddenDirectory && name.startsWith('.'));
+}
+
 function filesUnder(root: string, prefix: string, excludeHidden: boolean): string[] {
   return readdirSync(join(root, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = prefix + entry.name;
-    if (
-      entry.name === '.git' ||
-      entry.name === 'node_modules' ||
-      (excludeHidden && entry.isDirectory() && entry.name.startsWith('.'))
-    ) {
+    if (excluded(entry.name, excludeHidden && entry.isDirectory())) {
       return [];
     }
     return entry.isDirectory()
@@ -126,9 +126,6 @@ function parseCollected(stdout: string): string[] {
   return collected;
 }
 
-// テストファイルの一覧の作り方。collectの指定がなければ、探索で見つかるファイルを内蔵の規則で絞る。
-type Collection = { kind: 'builtin' } | { kind: 'command'; command: string[] };
-
 // .で始まるディレクトリは探索で除いてある。.で始まるファイルはBunが実行するので残す。
 function builtinTests(files: string[]) {
   return files
@@ -147,10 +144,8 @@ async function collectedTests(root: string, command: string[], run: Run) {
 }
 
 export async function classification(root: string, config: FeedbackConfig, run: Run) {
-  const collection: Collection =
-    config.collect === undefined
-      ? { kind: 'builtin' }
-      : { kind: 'command', command: config.collect };
+  const { collect } = config;
+  const builtin = collect === undefined;
   const prefixes = config.testGlobs.map((glob) => {
     const fixed = glob.split(/[*?]/, 1)[0] ?? '';
     return fixed.slice(0, fixed.lastIndexOf('/') + 1);
@@ -159,29 +154,16 @@ export async function classification(root: string, config: FeedbackConfig, run: 
     (prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)),
   );
   const files = roots
-    .filter(
-      (prefix) =>
-        !prefix
-          .split('/')
-          .some(
-            (part) =>
-              part === '.git' ||
-              part === 'node_modules' ||
-              (collection.kind === 'builtin' && part.startsWith('.')),
-          ),
-    )
+    .filter((prefix) => !prefix.split('/').some((part) => excluded(part, builtin)))
     .filter((prefix) => {
       const found = statSync(join(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
       // 内蔵の一覧は探索場所だけが根拠なので、欠けた場所を0件として通さない。collect指定では収集結果との差で検出する。
-      assert(found || collection.kind === 'command', `testGlobsの探索場所がありません: ${prefix}`);
+      assert(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
       return found;
     })
-    .flatMap((prefix) => filesUnder(root, prefix, collection.kind === 'builtin'));
+    .flatMap((prefix) => filesUnder(root, prefix, builtin));
   const expected = files.filter((path) => isTestFile(path, config)).sort();
-  const actual =
-    collection.kind === 'builtin'
-      ? builtinTests(files)
-      : await collectedTests(root, collection.command, run);
+  const actual = builtin ? builtinTests(files) : await collectedTests(root, collect, run);
   if (JSON.stringify([...actual].sort()) !== JSON.stringify(expected)) {
     assert.fail(mismatchDiagnostic(root, config, actual, expected));
   }

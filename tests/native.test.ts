@@ -11,6 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commitFixture, failedLine, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return runFeedback(
@@ -65,8 +66,7 @@ export function observe(name: string) {
 };
 
 async function installed(f: Fixture) {
-  const result = applyFeedback(f, 'bun run check:affected', run);
-  expect(result.code, result.output).toBe(0);
+  expectSuccess(applyFeedback(f, 'bun run check:affected', run));
   commitFixture(f.repo, 'configured');
   await writeFile(traceFile(f), '');
 }
@@ -131,15 +131,13 @@ for (const { name, inputs, env, selected, selection } of [
       for (const input of inputs) {
         await writeFile(join(f.repo, input.path), input.seed);
       }
-      const initial = run(f, ['run', 'check:affected'], env);
-      expect(initial.code, initial.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected'], env));
       expect((await observations(f)).toSorted()).toEqual(['child', 'file', 'import', 'unrelated']);
       await writeFile(traceFile(f), '');
       for (const input of inputs) {
         await writeFile(join(f.repo, input.path), input.changed);
       }
-      const result = run(f, ['run', 'check:affected'], env);
-      expect(result.code, result.output).toBe(0);
+      const result = expectSuccess(run(f, ['run', 'check:affected'], env));
       expect((await observations(f)).toSorted(), result.output).toEqual(selected);
       expect(result.output).toContain('quality候補: 4');
       expect(result.output).toContain(selection);
@@ -163,15 +161,13 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
     async (f) => {
       await installed(f);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":1}\n ');
-      const initial = run(f, ['run', 'check:affected']);
-      expect(initial.code, initial.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected']));
       expect((await observations(f)).toSorted()).toEqual(['child', 'file', 'import', 'unrelated']);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":3}\n');
       expect(git(f.repo, 'diff', '--name-only')).toBe('data/value.json');
       await writeFile(traceFile(f), '');
 
-      const failed = run(f, ['run', 'check:affected']);
-      expect(failed.code, failed.output).not.toBe(0);
+      const failed = expectFailure(run(f, ['run', 'check:affected']));
       expect(failed.output).toContain(failedLine('file'));
       expect((await observations(f)).toSorted(), failed.output).toEqual([
         'child',
@@ -201,12 +197,10 @@ test('2回に分けて実行した関連qualityがすべてskipされると、�
     async (f) => {
       await installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const initial = run(f, ['run', 'check:affected']);
-      expect(initial.code, initial.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected']));
       await writeFile(traceFile(f), '');
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 4;\n');
-      const skipped = run(f, ['run', 'check:affected']);
-      expect(skipped.code, skipped.output).not.toBe(0);
+      const skipped = expectFailure(run(f, ['run', 'check:affected']));
       expect(skipped.output).toContain('未実行: 選択したテストがすべてskipされています');
       expect(await observations(f)).toEqual([]);
     },
@@ -225,8 +219,7 @@ test('依存記録に変更した入力が載っていなくても、その入�
     async (f) => {
       await installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 1;\n// seed\n');
-      const initial = run(f, ['run', 'check:affected']);
-      expect(initial.code, initial.output).toBe(0);
+      expectSuccess(run(f, ['run', 'check:affected']));
       expect((await observations(f)).toSorted()).toEqual([
         'child',
         'file',
@@ -250,8 +243,7 @@ test('依存記録に変更した入力が載っていなくても、その入�
       expect(native.code, native.output).toBe(0);
       expect((await observations(f)).toSorted()).toEqual(['import', 'native-only']);
       await writeFile(traceFile(f), '');
-      const affected = run(f, ['run', 'check:affected']);
-      expect(affected.code, affected.output).toBe(0);
+      const affected = expectSuccess(run(f, ['run', 'check:affected']));
       expect((await observations(f)).toSorted(), affected.output).toEqual([
         'file',
         'import',

@@ -422,25 +422,15 @@ function readConfig(root) {
     dependencies
   };
 }
+var globTokens = {
+  "**/": "(?:.*/)?",
+  "**": ".*",
+  "*": "[^/]*",
+  "?": "[^/]"
+};
 function matches(path, glob) {
-  let pattern = "^";
-  for (let i = 0;i < glob.length; i++) {
-    const char = glob[i] ?? "";
-    if (glob.slice(i, i + 3) === "**/") {
-      pattern += "(?:.*/)?";
-      i += 2;
-    } else if (glob.slice(i, i + 2) === "**") {
-      pattern += ".*";
-      i++;
-    } else if (char === "*") {
-      pattern += "[^/]*";
-    } else if (char === "?") {
-      pattern += "[^/]";
-    } else {
-      pattern += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`${pattern}$`).test(path);
+  const pattern = glob.replace(/\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g, (token) => globTokens[token] ?? `\\${token}`);
+  return new RegExp(`^${pattern}$`).test(path);
 }
 var mutantsRecordFile = "mutator.accepted.json";
 var fullRunGlobs = [
@@ -483,10 +473,13 @@ function repoPath(root, path) {
 }
 
 // src/classification.ts
+function excluded(name, hiddenDirectory) {
+  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
+}
 function filesUnder(root, prefix, excludeHidden) {
   return readdirSync(join4(root, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = prefix + entry.name;
-    if (entry.name === ".git" || entry.name === "node_modules" || excludeHidden && entry.isDirectory() && entry.name.startsWith(".")) {
+    if (excluded(entry.name, excludeHidden && entry.isDirectory())) {
       return [];
     }
     return entry.isDirectory() ? filesUnder(root, `${path}/`, excludeHidden) : entry.isFile() ? [path] : [];
@@ -570,19 +563,20 @@ async function collectedTests(root, command, run) {
   return collected;
 }
 async function classification(root, config, run) {
-  const collection = config.collect === undefined ? { kind: "builtin" } : { kind: "command", command: config.collect };
+  const { collect } = config;
+  const builtin = collect === undefined;
   const prefixes = config.testGlobs.map((glob) => {
     const fixed = glob.split(/[*?]/, 1)[0] ?? "";
     return fixed.slice(0, fixed.lastIndexOf("/") + 1);
   });
   const roots = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)));
-  const files = roots.filter((prefix) => !prefix.split("/").some((part) => part === ".git" || part === "node_modules" || collection.kind === "builtin" && part.startsWith("."))).filter((prefix) => {
+  const files = roots.filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
     const found = statSync2(join4(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
-    assert5(found || collection.kind === "command", `testGlobsの探索場所がありません: ${prefix}`);
+    assert5(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
     return found;
-  }).flatMap((prefix) => filesUnder(root, prefix, collection.kind === "builtin"));
+  }).flatMap((prefix) => filesUnder(root, prefix, builtin));
   const expected = files.filter((path) => isTestFile(path, config)).sort();
-  const actual = collection.kind === "builtin" ? builtinTests(files) : await collectedTests(root, collection.command, run);
+  const actual = builtin ? builtinTests(files) : await collectedTests(root, collect, run);
   if (JSON.stringify([...actual].sort()) !== JSON.stringify(expected)) {
     assert5.fail(mismatchDiagnostic(root, config, actual, expected));
   }
@@ -609,7 +603,7 @@ import { stripVTControlCharacters } from "node:util";
 // src/selection.ts
 import { existsSync as existsSync4 } from "node:fs";
 import { join as join5 } from "node:path";
-function exemption(path, config, declared, reachesAssurance) {
+function unreachedReason(path, config, declared, reachesAssurance) {
   const mapped = mappedTests(path, config).length > 0;
   if (!mapped && isAssurance(path, config)) {
     return "assurance";
@@ -617,7 +611,7 @@ function exemption(path, config, declared, reachesAssurance) {
   if (declared.has(path)) {
     return path === mutantsRecordFile ? "mutantsRecord" : "ignored";
   }
-  return !mapped && reachesAssurance.has(path) ? "assuranceReach" : undefined;
+  return !mapped && reachesAssurance.has(path) ? "assuranceReach" : "unreached";
 }
 function onlyMutantsRecord({ changed, outside }, declared, runner) {
   const outsideMayReachTests = runner === "vitest" && outside.length > 0;
@@ -634,14 +628,10 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
+  const exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
   if (onlyMutantsRecord(affected, declared, config.runner)) {
-    return {
-      kind: "exempt",
-      ignored: [],
-      mutantsRecord: [mutantsRecordFile],
-      assurance: [],
-      assuranceReach: []
-    };
+    exempt.mutantsRecord.push(mutantsRecordFile);
+    return { kind: "exempt", ...exempt };
   }
   const inputs = changed.filter(forcesFullRun);
   const deleted = config.runner === "vitest" ? changed.filter((path) => !forcesFullRun(path) && !declared.has(path) && !existsSync4(join5(root, path))) : [];
@@ -649,22 +639,26 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
   const reachability = await source.reach(changes, fullRun.length > 0);
   const selected = new Set(reachability?.always);
   const unreached = [];
-  const exempt = { ignored: [], mutantsRecord: [], assurance: [], assuranceReach: [] };
+  const byReason = { ...exempt, unreached };
   const reachesAssurance = reachability?.reachesAssurance ?? new Set;
   for (const { path, targets } of changes) {
     const reached = [...targets, ...reachability?.reached.get(path) ?? []];
     if (reached.length === 0 && reachability !== undefined && !fullRun.includes(path)) {
-      const reason = exemption(path, config, declared, reachesAssurance);
-      if (reason === undefined) {
-        unreached.push(path);
-      } else {
-        exempt[reason].push(path);
-      }
+      byReason[unreachedReason(path, config, declared, reachesAssurance)].push(path);
     }
     reached.forEach((file) => selected.add(file));
   }
-  const reasons = fullRunReasons({ inputs, deleted }, unreached, new Set(affected.untracked), source.fullRunReason, reachability);
-  if (reasons !== undefined) {
+  const record = source.fullRunReason;
+  if (fullRun.length + unreached.length > 0 || record !== undefined) {
+    const untracked = new Set(affected.untracked);
+    const reasons = {
+      inputs,
+      deleted,
+      unreached: unreached.filter((path) => !untracked.has(path)),
+      untracked: unreached.filter((path) => untracked.has(path)),
+      ...record === undefined ? {} : { record },
+      reachConfirmed: record === undefined && reachability?.always.length === 0
+    };
     return { kind: "all", reasons, files: quality, assuranceReach: exempt.assuranceReach };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -672,19 +666,6 @@ async function selectQuality({ root, config, quality, changes: affected }, sourc
     return { kind: "some", files, assuranceReach: exempt.assuranceReach };
   }
   return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
-}
-function fullRunReasons(changed, unreached, untracked, record, reachability) {
-  const paths = [...changed.inputs, ...changed.deleted, ...unreached];
-  if (paths.length === 0 && record === undefined) {
-    return;
-  }
-  return {
-    ...changed,
-    unreached: unreached.filter((path) => !untracked.has(path)),
-    untracked: unreached.filter((path) => untracked.has(path)),
-    ...record === undefined ? {} : { record },
-    reachConfirmed: record === undefined && reachability?.always.length === 0
-  };
 }
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
@@ -756,26 +737,6 @@ function parsedKey(key) {
   const [path = key, kind] = key.split("\x00");
   return { path, kind: kind === "list" || kind === "tree" ? kind : undefined };
 }
-function stringRecord2(value) {
-  if (!isRecord(value)) {
-    return;
-  }
-  const strings = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item !== "string") {
-      return;
-    }
-    strings[key] = item;
-  }
-  return strings;
-}
-function entryFrom(value) {
-  if (!isRecord(value) || typeof value.basis !== "string") {
-    return;
-  }
-  const inputs = stringRecord2(value.inputs);
-  return inputs === undefined ? undefined : { basis: value.basis, inputs };
-}
 function recordsFrom(parsed) {
   if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
     return { kind: "outdated" };
@@ -785,11 +746,11 @@ function recordsFrom(parsed) {
   }
   const entries = new Map;
   for (const [file, value] of Object.entries(parsed.tests)) {
-    const entry = entryFrom(value);
-    if (entry === undefined) {
+    if (!isRecord(value) || typeof value.basis !== "string") {
       return { kind: "invalid" };
     }
-    entries.set(file, entry);
+    const inputs = stringRecord(value.inputs);
+    entries.set(file, { basis: value.basis, inputs });
   }
   return { kind: "valid", entries };
 }
@@ -1125,14 +1086,6 @@ function junitCount(node, name, fallback) {
   assert6(Number.isSafeInteger(result), `JUnitの${name}が不正です`);
   return result;
 }
-function counts(node, allowSkipped) {
-  const tests = junitCount(node, "tests");
-  const skipped = junitCount(node, "skipped");
-  assert6(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
-  assert6(allowSkipped || skipped === 0, "許可されていないskipがあります");
-  assert6(junitCount(node, "failures") === 0 && junitCount(node, "errors", "0") === 0, "JUnitに失敗が記録されています");
-  return { tests, skipped };
-}
 function readBunSuites(text, root) {
   const report = Bun.XML.parse(text, { compact: false });
   assert6(report.name === "testsuites", "Bun JUnitのrootがありません");
@@ -1187,24 +1140,26 @@ function readBunFileResults(text, root, candidates) {
 }
 function readBunReport(text, root, candidates, allowSkipped) {
   const { report, suites } = readBunSuites(text, root);
-  counts(report, allowSkipped);
-  const completed = new Map;
-  for (const [owner, result] of fileResults(report, suites, root, candidates)) {
-    assert6(result.tests > 0 && result.skipped <= result.tests, "JUnitの完了件数が不正または0件です");
-    assert6(allowSkipped || result.skipped === 0, "許可されていないskipがあります");
+  const tests = junitCount(report, "tests");
+  const skipped = junitCount(report, "skipped");
+  assert6(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
+  assert6(allowSkipped || skipped === 0, "許可されていないskipがあります");
+  assert6(junitCount(report, "failures") === 0 && junitCount(report, "errors", "0") === 0, "JUnitに失敗が記録されています");
+  const results = fileResults(report, suites, root, candidates);
+  for (const [owner, result] of results) {
+    assert6(result.tests > 0, "JUnitの完了件数が不正または0件です");
     assert6(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
     assert6(!result.failed, "JUnitに失敗が記録されています");
-    completed.set(owner, result.passed);
   }
-  return completed;
+  return results;
 }
 
 // src/bun.ts
-function recordsFromStates(states) {
+function recordUpdates(states, settled) {
   const ran = new Map;
   const failed = [];
   for (const [file, state] of states) {
-    if ((state.status === "passed" || state.status === "failed") && state.modules !== undefined) {
+    if (settled && "modules" in state && state.modules !== undefined) {
       ran.set(file, state.modules);
     } else if (state.status !== "excluded") {
       failed.push(file);
@@ -1212,112 +1167,59 @@ function recordsFromStates(states) {
   }
   return { ran, failed };
 }
-function recordsAfterFailure(states) {
-  const failed = [...states].filter(([, state]) => state.status !== "excluded").map(([file]) => file);
-  return { ran: new Map, failed };
-}
 function recorderModule(value) {
   assertObject(value);
   assert7(typeof value.recorderEnv === "function" && typeof value.readRecords === "function", "記録器を読み込めません");
 }
-function hasNoChangedTests(comparison, report, recorded, stderr) {
-  return comparison !== undefined && !existsSync5(report) && recorded.size === 0 && /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(stripVTControlCharacters(stderr));
-}
-function bunTestArgv(config, files, report) {
-  return [
-    process.versions.bun ? process.execPath : "bun",
-    ...config.bunArgs,
-    "test",
-    ...files.map((file) => `./${file}`),
-    ...config.testArgs,
-    `--parallel=${config.bunWorkers}`,
-    "--reporter=junit",
-    "--reporter-outfile",
-    report
-  ];
-}
-async function runBunBatch({ root, config, run }, batch) {
-  const candidates = new Set(batch.files);
-  const report = join7(batch.dir, "results.xml");
-  const recordDir = join7(batch.dir, "records");
-  await mkdir(recordDir, { recursive: true });
-  const argv = [
-    ...bunTestArgv(config, batch.files, report),
-    ...batch.comparison === undefined ? [] : [`--changed=${batch.comparison}`]
-  ];
-  const { stderr, code, signal } = await run(argv, {
-    env: batch.recorder.recorderEnv(process.env, recordDir, batch.recorderFile, batch.top),
-    allowFailure: true
-  });
-  if (signal !== null) {
-    return { kind: "failed", exit: signal, states: undefined };
-  }
-  const recorded = new Map([...await batch.recorder.readRecords(recordDir)].map(([owner, inputs]) => [
-    repoPath(root, owner),
-    batch.inputsOf(inputs)
-  ]));
-  if (code !== 0) {
-    return {
-      kind: "failed",
-      exit: String(code),
-      states: await statesAfterFailure(root, { ...batch, allowSkipped: config.allowSkipped }, report, recorded)
-    };
-  }
-  const results = hasNoChangedTests(batch.comparison, report, recorded, stderr) ? new Map : readBunReport(await readFile(report, "utf8"), root, candidates, config.allowSkipped);
+async function statesAfterSuccess(batch, stderr) {
+  const { root, path, candidates, partial, allowSkipped, recorded } = batch;
+  const noChangedTests = partial && !existsSync5(path) && recorded.size === 0 && /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(stripVTControlCharacters(stderr));
+  const results = noChangedTests ? new Map : readBunReport(await readFile(path, "utf8"), root, candidates, allowSkipped);
   assert7(recorded.size === results.size && [...recorded.keys()].every((file) => results.has(file)), "読み込んだテストとJUnitのファイル集合が一致しません");
-  assert7(batch.comparison !== undefined || results.size === candidates.size, "指定したテストの結果が欠落しています");
-  return {
-    kind: "completed",
-    results: new Map([...results].map(([owner, count]) => {
-      const modules = recorded.get(owner);
-      assert7(modules, `完了したテストの依存記録がありません: ${owner}`);
-      return [owner, { count, modules }];
-    }))
-  };
+  assert7(partial || results.size === candidates.size, "指定したテストの結果が欠落しています");
+  const states = new Map;
+  for (const file of candidates) {
+    const result = results.get(file);
+    if (result === undefined) {
+      states.set(file, { status: "excluded" });
+    } else {
+      const modules = recorded.get(file);
+      assert7(modules, `完了したテストの依存記録がありません: ${file}`);
+      states.set(file, result.passed > 0 ? { status: "passed", modules } : { status: "skipped" });
+    }
+  }
+  return states;
 }
-function failedState(modules, previous) {
-  return {
-    status: "failed",
-    modules: previous === undefined ? undefined : new Set([...previous, ...modules ?? []])
-  };
-}
-async function trustedResults(root, batch, report, recorded) {
+async function statesAfterFailure(batch, previous) {
+  const { root, path, candidates, partial, allowSkipped, recorded } = batch;
   let results;
   try {
-    results = readBunFileResults(await readFile(report, "utf8"), root, new Set(batch.files));
+    results = readBunFileResults(await readFile(path, "utf8"), root, candidates);
   } catch {
     return;
   }
   const failedAny = [...results.values()].some((result) => result.failed);
   const allRecorded = [...results.keys()].every((file) => recorded.has(file));
-  return failedAny && allRecorded ? results : undefined;
-}
-function stateAfterFailure(result, modules, previous, batch) {
-  if (result === undefined) {
-    if (batch.comparison === undefined) {
-      return;
-    }
-    return modules === undefined ? { status: "excluded" } : failedState(modules, previous);
-  }
-  if (result.failed) {
-    return failedState(modules, previous);
-  }
-  return result.passed > 0 && modules !== undefined && (batch.allowSkipped || result.skipped === 0) ? { status: "passed", modules } : { status: "skipped" };
-}
-async function statesAfterFailure(root, batch, report, recorded) {
-  const results = await trustedResults(root, batch, report, recorded);
-  if (results === undefined) {
+  const complete = partial || results.size === candidates.size;
+  if (!failedAny || !allRecorded || !complete) {
     return;
   }
-  const states = new Map;
-  for (const file of batch.files) {
-    const state = stateAfterFailure(results.get(file), recorded.get(file), batch.previous.get(file), batch);
-    if (state === undefined) {
-      return;
+  const stateOf = (file) => {
+    const modules = recorded.get(file);
+    if (modules === undefined) {
+      return { status: "excluded" };
     }
-    states.set(file, state);
-  }
-  return states;
+    const result = results.get(file);
+    if (result === undefined || result.failed) {
+      const prior = previous.get(file);
+      return {
+        status: "failed",
+        modules: prior === undefined ? undefined : new Set([...prior, ...modules])
+      };
+    }
+    return result.passed > 0 && (allowSkipped || result.skipped === 0) ? { status: "passed", modules } : { status: "skipped" };
+  };
+  return new Map([...candidates].map((file) => [file, stateOf(file)]));
 }
 async function changedAfterRun(root, comparison) {
   try {
@@ -1331,7 +1233,7 @@ async function changedAfterRun(root, comparison) {
   }
 }
 async function runBunTests(ctx) {
-  const { root, quality } = ctx;
+  const { root, quality, config, run } = ctx;
   const { comparison, changed } = ctx.changes;
   const {
     records,
@@ -1343,10 +1245,11 @@ async function runBunTests(ctx) {
     outside: [...ctx.changes.outside, ...await untrackedOutsideRoot(root)],
     ancestorLockfiles: ctx.changes.ancestorLockfiles
   }, quality);
+  const previous = records.kind === "usable" ? records.records : new Map;
   const selected = await selectQuality(ctx, {
     fullRunReason: records.kind === "unusable" ? records.reason : undefined,
     async reach(changes) {
-      const inputsByTest = new Map(records.kind === "usable" ? records.records : []);
+      const inputsByTest = new Map(previous);
       for (const { path, targets } of changes) {
         for (const test of targets) {
           inputsByTest.set(test, new Set([...inputsByTest.get(test) ?? [], path]));
@@ -1375,52 +1278,74 @@ async function runBunTests(ctx) {
   recorderModule(recorder);
   const dir = await mkdtemp(join7(tmpdir(), "feedback-loop-"));
   const states = new Map;
-  let outcome = "failed";
-  try {
-    const runBatch = async (files, compared, index) => {
-      for (const file of files) {
-        states.set(file, { status: "running" });
-      }
-      const batch = await runBunBatch(ctx, {
-        files,
-        comparison: compared ? comparison : undefined,
-        dir: join7(dir, String(index)),
-        recorderFile,
-        recorder,
-        previous: records.kind === "usable" ? records.records : new Map,
-        top,
-        inputsOf
-      });
-      if (batch.kind === "failed") {
-        if (batch.states !== undefined) {
-          for (const [file, state] of batch.states) {
-            states.set(file, state);
-          }
-          outcome = "settled";
-        }
-        assert7.fail(`検査失敗または取消: ${batch.exit}`);
-      }
-      for (const file of files) {
-        const result = batch.results.get(file);
-        states.set(file, result === undefined ? { status: "excluded" } : result.count > 0 ? { status: "passed", modules: result.modules } : { status: "skipped" });
-      }
+  let settled = false;
+  const runBatch = async (files, batchComparison, index) => {
+    for (const file of files) {
+      states.set(file, { status: "running" });
+    }
+    const batchDir = join7(dir, String(index));
+    const report = join7(batchDir, "results.xml");
+    const recordDir = join7(batchDir, "records");
+    await mkdir(recordDir, { recursive: true });
+    const argv = [
+      process.versions.bun ? process.execPath : "bun",
+      ...config.bunArgs,
+      "test",
+      ...files.map((file) => `./${file}`),
+      ...config.testArgs,
+      `--parallel=${config.bunWorkers}`,
+      "--reporter=junit",
+      "--reporter-outfile",
+      report,
+      ...batchComparison === undefined ? [] : [`--changed=${batchComparison}`]
+    ];
+    const { stderr, code, signal } = await run(argv, {
+      env: recorder.recorderEnv(process.env, recordDir, recorderFile, top),
+      allowFailure: true
+    });
+    if (signal !== null) {
+      assert7.fail(`検査失敗または取消: ${signal}`);
+    }
+    const recorded = new Map([...await recorder.readRecords(recordDir)].map(([owner, inputs]) => [
+      repoPath(root, owner),
+      inputsOf(inputs)
+    ]));
+    const batch = {
+      root,
+      path: report,
+      candidates: new Set(files),
+      partial: batchComparison !== undefined,
+      allowSkipped: config.allowSkipped,
+      recorded
     };
-    await runBatch(quality, selected.kind === "some", 0);
+    const batchStates = code === 0 ? await statesAfterSuccess(batch, stderr) : await statesAfterFailure(batch, previous);
+    if (batchStates !== undefined) {
+      for (const [file, state] of batchStates) {
+        states.set(file, state);
+      }
+    }
+    if (code !== 0) {
+      settled = batchStates !== undefined;
+      assert7.fail(`検査失敗または取消: ${code}`);
+    }
+  };
+  try {
+    await runBatch(quality, selected.kind === "some" ? comparison : undefined, 0);
     if (selected.kind === "some") {
       const remaining = selected.files.filter((file) => states.get(file)?.status === "excluded");
       if (remaining.length > 0) {
-        await runBatch(remaining, false, 1);
+        await runBatch(remaining, undefined, 1);
       }
     }
     const results = [...states.values()].filter((state) => state.status === "passed" || state.status === "skipped");
     console.log(`quality選択: ${results.length}件（Bunの実行結果と補完依存の和集合）`);
     assert7(results.length > 0, "候補0件: 関連テストがありません");
     assert7(results.some((state) => state.status === "passed"), "未実行: 選択したテストがすべてskipされています");
-    outcome = "settled";
+    settled = true;
   } finally {
     try {
       saveRecords({
-        ...outcome === "settled" ? recordsFromStates(states) : recordsAfterFailure(states),
+        ...recordUpdates(states, settled),
         changedAfterRun: await changedAfterRun(root, comparison)
       });
     } finally {
@@ -1711,47 +1636,20 @@ async function runMonitor() {
     }
   });
 }
-function nextState(state, event, killAfter) {
-  if (event.type === "started") {
-    return { state: { phase: "running" }, effects: [] };
-  }
-  if (event.type === "close") {
-    return closeState(state);
-  }
-  return cancelState(state, event, killAfter);
-}
-function closeState(state) {
-  return state.phase === "cancelling" ? {
-    state: { phase: "finished", cancelled: true, signal: state.signal },
-    effects: [{ type: "clearKill" }]
-  } : { state: { phase: "finished", cancelled: false, signal: undefined }, effects: [] };
-}
-function cancelState(state, event, killAfter) {
-  if (state.phase === "cancelling") {
-    return { state, effects: [{ type: "signal", signal: event.signal }] };
-  }
-  if (state.phase !== "running") {
-    return { state, effects: [] };
-  }
-  const effects = [{ type: "signal", signal: event.signal }];
-  if (killAfter !== undefined) {
-    effects.push({ type: "armKill", afterMs: killAfter });
-  }
-  return { state: { phase: "cancelling", signal: event.signal }, effects };
-}
-function commandResult(result, failure, state, output, allowFailure, childReports, reported) {
+function commandResult(result, failure, cancelledBy, output, allowFailure, childReports, reported) {
   if ("error" in result) {
     throw result.error;
   }
   if (failure !== undefined) {
     assert9.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
   }
-  const outcome = judgeResult(state, result, { allowFailure, childReports });
-  if (outcome.kind === "reported") {
-    throw new ReportedFailure("監視プロセスが診断を表示しました");
-  }
-  if (outcome.kind === "failed") {
-    assert9.fail(outcome.message);
+  const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
+  if (cancelledBy !== undefined || failed) {
+    if (childReports && result.code === reportedExitCode) {
+      throw new ReportedFailure("監視プロセスが診断を表示しました");
+    }
+    const reason = cancelledBy ?? result.signal ?? result.code;
+    assert9.fail(`検査失敗または取消: ${reason}`);
   }
   if (result.signal !== null) {
     console.error(`コマンドが${result.signal}で終わりました`);
@@ -1761,26 +1659,6 @@ function commandResult(result, failure, state, output, allowFailure, childReport
   }
   assert9(reported, "監視プロセスからコマンドの終わり方が届きません");
   return { ...output, ...reported };
-}
-function judgeResult(state, exit, settings) {
-  const userCancelled = state.phase === "finished" && state.cancelled;
-  const failed = settings.allowFailure ? isCancellationSignal(exit.signal) : exit.code !== 0;
-  if (userCancelled || failed) {
-    return failedOutcome(exit, settings.childReports, userCancelled ? state.signal : undefined);
-  }
-  return { kind: "success" };
-}
-function isCancellationSignal(signal) {
-  return cancellationSignals.some((cancellation) => cancellation === signal);
-}
-function failedOutcome(exit, childReports, cancelledBy) {
-  if (childReports && exit.code === reportedExitCode) {
-    return { kind: "reported" };
-  }
-  return {
-    kind: "failed",
-    message: `検査失敗または取消: ${cancelledBy ?? exit.signal ?? exit.code}`
-  };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
   try {
@@ -1847,7 +1725,6 @@ function drainRelay(output) {
 }
 async function superviseCommand(command) {
   assert9(!command.monitorParent || process.connected, "検査の開始前に親との接続が切れました");
-  let state = { phase: "starting" };
   let failure;
   const stop = (child, signal) => {
     if (child.pid === undefined) {
@@ -1858,46 +1735,33 @@ async function superviseCommand(command) {
     failure ??= signalFailure;
   };
   let active;
+  let cancelledBy;
   let killTimer;
-  const perform = (effect) => {
-    switch (effect.type) {
-      case "clearKill":
-        clearTimeout(killTimer);
-        return;
-      case "signal":
-        if (active !== undefined) {
-          stop(active, effect.signal);
-        }
-        return;
-      case "armKill": {
-        const target = active;
-        if (target !== undefined) {
-          killTimer = setTimeout(() => stop(target, "SIGKILL"), effect.afterMs);
-          killTimer.unref();
-        }
-      }
-    }
-  };
-  const transition = (event) => {
-    const next = nextState(state, event, command.killAfterMs);
-    state = next.state;
-    for (const effect of next.effects) {
-      perform(effect);
-    }
-  };
   let pipeWait;
   let stdout = "";
   let stdoutBytes = 0;
   let stderr = "";
   let reported;
   let reportFailure;
-  const cancel = (signal) => transition({ type: "cancel", signal });
+  const cancel = (signal) => {
+    const child = active;
+    if (child === undefined) {
+      return;
+    }
+    const first = cancelledBy === undefined;
+    cancelledBy ??= signal;
+    stop(child, signal);
+    if (first && command.killAfterMs !== undefined) {
+      killTimer = setTimeout(() => stop(child, "SIGKILL"), command.killAfterMs);
+      killTimer.unref();
+    }
+  };
   const terminate = () => cancel("SIGTERM");
   const collect = (chunk) => {
     stdoutBytes += Buffer.byteLength(chunk);
     if (stdoutBytes > 64 * 1024 * 1024) {
       failure ??= { error: new Error("テスト収集の出力が64MiBを超えました") };
-      transition({ type: "cancel", signal: "SIGTERM" });
+      cancel("SIGTERM");
     } else {
       stdout += chunk;
     }
@@ -1905,7 +1769,7 @@ async function superviseCommand(command) {
   const sent = (error) => {
     if (error) {
       failure ??= { error };
-      transition({ type: "cancel", signal: "SIGKILL" });
+      cancel("SIGKILL");
     }
   };
   for (const signal of cancellationSignals) {
@@ -1920,7 +1784,10 @@ async function superviseCommand(command) {
       const relayed = command.relayStdout === true ? child.stdout : null;
       child.once("error", (error) => done({ error }));
       child.once("close", (code, signal) => {
-        transition({ type: "close" });
+        active = undefined;
+        if (cancelledBy !== undefined) {
+          clearTimeout(killTimer);
+        }
         done({ code, signal });
       });
       child.once("exit", () => {
@@ -1964,12 +1831,11 @@ async function superviseCommand(command) {
         });
       }
       active = child;
-      transition({ type: "started" });
       if (command.message !== undefined) {
         child.send(command.message, sent);
       }
     });
-    const output = commandResult(result, failure ?? reportFailure, state, { stdout, stderr }, command.allowFailure ?? false, command.childReports, reported);
+    const output = commandResult(result, failure ?? reportFailure, cancelledBy, { stdout, stderr }, command.allowFailure ?? false, command.childReports, reported);
     await command.beforeDisconnect?.({ code: output.code, signal: output.signal });
     return output;
   } finally {
@@ -2217,42 +2083,32 @@ function lineStartsOf(source) {
   }
   return starts;
 }
-function readMteMutants(reportDirectory, path) {
-  const file = join10(reportDirectory, "mutation.json");
+function readJudged({ report: directory, path }) {
+  const file = join10(directory, "mutation.json");
   assert11(existsSync7(file), "mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）");
   const report = JSON.parse(readFileSync4(file, "utf8"));
   assertObject(report);
   assertObject(report.files);
   const entry = report.files[path];
   if (entry === undefined) {
-    return { source: "", mutants: [] };
+    return [];
   }
   assertObject(entry);
   assert11(typeof entry.source === "string" && Array.isArray(entry.mutants));
-  return { source: entry.source, mutants: entry.mutants.map(mteMutant) };
-}
-function readJudged(prepared) {
-  const { source, mutants } = readMteMutants(prepared.report, prepared.path);
+  const { source } = entry;
+  const mutants = entry.mutants;
+  assertMteMutants(mutants);
   const starts = lineStartsOf(source);
-  return mutants.map((mutant) => judge(prepared.path, source, starts, mutant));
+  return mutants.map((mutant) => judge(path, source, starts, mutant));
 }
-function mteMutant(value) {
-  assertObject(value);
-  assert11(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
-  const { start, end } = value.location;
-  assert11(isRecord(start) && isRecord(end));
-  assert11(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
-  return {
-    id: value.id,
-    mutatorName: value.mutatorName,
-    replacement: value.replacement,
-    status: value.status,
-    location: {
-      start: { line: start.line, column: start.column },
-      end: { line: end.line, column: end.column }
-    },
-    ...typeof value.statusReason === "string" ? { statusReason: value.statusReason } : {}
-  };
+function assertMteMutants(mutants) {
+  for (const value of mutants) {
+    assertObject(value);
+    assert11(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
+    const { start, end } = value.location;
+    assert11(isRecord(start) && isRecord(end));
+    assert11(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
+  }
 }
 function outcomeOf({ status, statusReason }) {
   switch (status) {
@@ -2272,7 +2128,7 @@ function outcomeOf({ status, statusReason }) {
     default:
       return {
         verdict: "error",
-        reason: `mutatorが判定を返しませんでした（${status}${statusReason === undefined ? "" : `: ${statusReason}`}）`
+        reason: `mutatorが判定を返しませんでした（${status}${typeof statusReason === "string" ? `: ${statusReason}` : ""}）`
       };
   }
 }
@@ -2463,9 +2319,6 @@ function packageScripts(root) {
     return {};
   }
 }
-function isConnected(operation) {
-  return operation === "affected" || operation === "classification";
-}
 function callsOperation(script, operation) {
   return typeof script === "string" && script.split(runtimePath).slice(1).some((rest) => new RegExp(`^["']?\\s+${operation}(\\s|$)`).test(rest));
 }
@@ -2484,15 +2337,17 @@ function retryScript(root, operation) {
 }
 var argumentSeparator = { bun: "", npm: " --", pnpm: "" };
 function retryCommand(root, operation, options) {
-  if (isConnected(operation)) {
+  if (operation === "affected" || operation === "classification") {
     const suffix = options.length === 0 ? "" : `${argumentSeparator["bun"]} ${options.map(shellQuote).join(" ")}`;
     return `${"bun"} run ${retryScript(root, operation)}${suffix}`;
   }
-  if (operation === "mutation") {
-    return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+  if (operation === "changed") {
+    const name = process.env.npm_lifecycle_event ?? "";
+    if (callsOperation(packageScripts(root)[name], operation)) {
+      return `${"bun"} run ${name}`;
+    }
   }
-  const name = process.env.npm_lifecycle_event ?? "";
-  return callsOperation(packageScripts(root)[name], operation) ? `${"bun"} run ${name}` : [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
 }
 function showBase(base, always = false) {
   if (base.runtime !== undefined || always) {

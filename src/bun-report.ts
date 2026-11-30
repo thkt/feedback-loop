@@ -22,18 +22,6 @@ function junitCount(node: Bun.XML.Node, name: string, fallback?: string): number
   return result;
 }
 
-function counts(node: Bun.XML.Node, allowSkipped: boolean) {
-  const tests = junitCount(node, 'tests');
-  const skipped = junitCount(node, 'skipped');
-  assert(tests > 0 && skipped <= tests, 'JUnitの完了件数が不正または0件です');
-  assert(allowSkipped || skipped === 0, '許可されていないskipがあります');
-  assert(
-    junitCount(node, 'failures') === 0 && junitCount(node, 'errors', '0') === 0,
-    'JUnitに失敗が記録されています',
-  );
-  return { tests, skipped };
-}
-
 export function readBunSuites(text: string, root: string) {
   const report = Bun.XML.parse(text, { compact: false });
   assert(report.name === 'testsuites', 'Bun JUnitのrootがありません');
@@ -117,19 +105,21 @@ export function readBunReport(
   root: string,
   candidates: Set<string>,
   allowSkipped: boolean,
-): Map<string, number> {
+) {
   const { report, suites } = readBunSuites(text, root);
-  counts(report, allowSkipped);
-  const completed = new Map<string, number>();
-  for (const [owner, result] of fileResults(report, suites, root, candidates)) {
-    assert(
-      result.tests > 0 && result.skipped <= result.tests,
-      'JUnitの完了件数が不正または0件です',
-    );
-    assert(allowSkipped || result.skipped === 0, '許可されていないskipがあります');
+  const tests = junitCount(report, 'tests');
+  const skipped = junitCount(report, 'skipped');
+  assert(tests > 0 && skipped <= tests, 'JUnitの完了件数が不正または0件です');
+  assert(allowSkipped || skipped === 0, '許可されていないskipがあります');
+  assert(
+    junitCount(report, 'failures') === 0 && junitCount(report, 'errors', '0') === 0,
+    'JUnitに失敗が記録されています',
+  );
+  const results = fileResults(report, suites, root, candidates);
+  for (const [owner, result] of results) {
+    assert(result.tests > 0, 'JUnitの完了件数が不正または0件です');
     assert(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
     assert(!result.failed, 'JUnitに失敗が記録されています');
-    completed.set(owner, result.passed);
   }
-  return completed;
+  return results;
 }

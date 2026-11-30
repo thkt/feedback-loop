@@ -2,9 +2,18 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { config, files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/feedback-loop-batch.ts';
 import type { Fixture } from './support/feedback-loop-batch.ts';
 import { commitFixture } from './support/runner-affected.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
@@ -105,8 +114,7 @@ async function addLibrary(f: Fixture) {
 
 async function recordEveryQuality(f: Fixture, selected: string) {
   await writeFile(join(f.repo, 'notes.md'), 'seed\n');
-  const result = affected(f);
-  expect(result.code, result.output).toBe(0);
+  const result = expectSuccess(affected(f));
   expect(result.output).toContain(selected);
   await writeFile(join(f.repo, 'notes.md'), 'notes\n');
 }
@@ -196,8 +204,7 @@ function expectFullRunFor(result: ReturnType<typeof run>, path: string) {
 }
 
 test('一覧したディレクトリに、どのテストも読まないファイルを足すと全件にし、Gitが無視するファイルを足しても一覧したテストを選ばない。有無を確かめた無いファイルを足すと、確かめたテストを選ぶ', async () => {
-  await fixture(listingFiles, async (f) => {
-    installed(f);
+  await installedFixture(listingFiles, async (f) => {
     await recordEveryQuality(f, 'quality選択: 5件');
 
     await writeFile(join(f.repo, 'data/dir/b.txt'), 'b\n');
@@ -225,8 +232,7 @@ test('一覧したディレクトリに、どのテストも読まないファ�
 }, 90000);
 
 test('有無だけを確かめたディレクトリに、どのテストも読まないファイルを足すと全件にする', async () => {
-  await fixture(listingFiles, async (f) => {
-    installed(f);
+  await installedFixture(listingFiles, async (f) => {
     await recordEveryQuality(f, 'quality選択: 5件');
 
     await writeFile(join(f.repo, 'data/checked/b.txt'), 'b\n');
@@ -239,8 +245,7 @@ for (const { label, path, marker } of [
   { label: 'recursiveの一覧の下の階層', path: 'data/tree/sub/deeper/c.txt', marker: 'RAN_TREE' },
 ]) {
   test(`記録の後に、一覧したディレクトリの${label}へファイルを足す変更を比較元へ取り込むと、ほかのソースを変えた実行は一覧したテストを選ぶ`, async () => {
-    await fixture(listingFiles, async (f) => {
-      installed(f);
+    await installedFixture(listingFiles, async (f) => {
       await recordEveryQuality(f, 'quality選択: 5件');
 
       await mkdir(join(f.repo, path, '..'), { recursive: true });
@@ -259,7 +264,7 @@ for (const { label, path, marker } of [
 }
 
 test('テストが親のディレクトリを一覧した後に、差分にあったファイルを実行の途中で消すと、そのテストの記録を保存しない', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'data/gone/keep.txt': 'keep\n',
@@ -272,10 +277,8 @@ test('gone', () => {
 });\n`,
     },
     async (f) => {
-      installed(f);
       await writeFile(join(f.repo, 'data/gone/removed.txt'), 'changed\n');
-      const seeded = affected(f);
-      expect(seeded.code, seeded.output).toBe(0);
+      const seeded = expectSuccess(affected(f));
       expect(seeded.output).toContain('quality選択: 2件');
       commitFixture(f.repo, '消したファイルを取り込む');
 
@@ -327,14 +330,13 @@ test('shared', () => {
 }
 
 test('テストがrepoの中のFIFOの有無をexistsSyncで確かめても、check:affectedは止まらずに終了0で終わる', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'test/pipe.test.ts': `${header}import { existsSync } from 'node:fs';
 test('pipe', () => { console.log('RAN_PIPE'); expect(existsSync('data/pipe')).toBe(true); });\n`,
     },
     async (f) => {
-      installed(f);
       await mkdir(join(f.repo, 'data'));
       const made = spawnSync('mkfifo', [join(f.repo, 'data/pipe')]);
       expect(made.status).toBe(0);
@@ -347,7 +349,7 @@ test('pipe', () => { console.log('RAN_PIPE'); expect(existsSync('data/pipe')).to
 }, 60000);
 
 test('テストが読んだファイルを記録の保存より前に読めなくしても、check:affectedは終了0で終わり、次の実行はそのテストを選ぶ', async () => {
-  await fixture(
+  await installedFixture(
     {
       ...base,
       'data/locked.txt': 'locked\n',
@@ -357,7 +359,6 @@ afterAll(() => chmodSync('data/locked.txt', 0o000));
 test('locked', () => { console.log('RAN_LOCKED'); expect(readFileSync('data/locked.txt', 'utf8')).toBe('locked\\n'); });\n`,
     },
     async (f) => {
-      installed(f);
       const locked = join(f.repo, 'data/locked.txt');
       try {
         await recordEveryQuality(f, 'quality選択: 2件');
@@ -377,7 +378,7 @@ for (const { label, inDiff } of [
   { label: '差分にあった', inDiff: true },
 ]) {
   test(`テストが読んだ後に${label}ファイルを実行の途中で書き換えると、終了0で終わり、書き換えた中身で比較元へ取り込んだ後の実行はそのテストを選ぶ`, async () => {
-    await fixture(
+    await installedFixture(
       {
         ...base,
         'data/rewritten.txt': 'original\n',
@@ -389,7 +390,6 @@ test('rewrite', () => {
 });\n`,
       },
       async (f) => {
-        installed(f);
         if (inDiff) {
           await writeFile(join(f.repo, 'data/rewritten.txt'), 'changed\n');
         }
