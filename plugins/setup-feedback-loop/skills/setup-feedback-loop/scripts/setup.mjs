@@ -916,8 +916,7 @@ ${text}`, {
     });
   }
 }
-function nearestBin(repo, name) {
-  const top = gitRoot(repo);
+function nearestBin(repo, top, name) {
   for (let directory = repo;; directory = dirname2(directory)) {
     const candidate = join6(directory, "node_modules/.bin", name);
     if (existsSync5(candidate)) {
@@ -962,11 +961,11 @@ function outsideOf(repo, tests, listed) {
   const included = new Set(listed);
   return tests.filter((path) => !included.has(canonical(join6(repo, path))));
 }
-function typecheck(repo, config, tsconfigs, tests) {
+function typecheck(repo, top, config, tsconfigs, tests) {
   if (tsconfigs.length === 0) {
     return { unchecked: "\u578B\u691C\u67FB\u306Etsconfig\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
   }
-  const tsc = nearestBin(repo, "tsc");
+  const tsc = nearestBin(repo, top, "tsc");
   if (tsc !== undefined) {
     const projects = tscProjects(tsc, repo, tsconfigs);
     const listed = projects.flatMap((project) => listedFiles(succeeded(tsc, ["--listFilesOnly", "-p", project], repo)));
@@ -1023,7 +1022,7 @@ function linted(linter, bin, path, repo) {
   assert7(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
   return linter !== "eslint" || eslintHasEnabledRule(bin, path, repo);
 }
-function lint(repo, options, tests) {
+function lint(repo, top, options, tests) {
   const { linter, lintPaths } = options;
   if (linter === undefined) {
     return { unchecked: "lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
@@ -1033,7 +1032,7 @@ function lint(repo, options, tests) {
       unchecked: `${linter}\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093\u3002\u78BA\u304B\u3081\u3089\u308C\u308B\u306E\u306Foxlint\u30FBESLint\u30FBBiome\u3067\u3059`
     };
   }
-  const bin = nearestBin(repo, linter);
+  const bin = nearestBin(repo, top, linter);
   if (bin === undefined) {
     return {
       unchecked: `node_modules/.bin/${linter}\u304C\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001lint\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093`
@@ -1057,9 +1056,10 @@ async function testTargets(repo, options, run) {
   }
   const config = readConfig(repo);
   const { all } = await classification(repo, config, run);
+  const top = gitRoot(repo);
   console.log(JSON.stringify({
-    typecheck: typecheck(repo, config, options.tsconfigs, all),
-    lint: lint(repo, options, all)
+    typecheck: typecheck(repo, top, config, options.tsconfigs, all),
+    lint: lint(repo, top, options, all)
   }));
 }
 
