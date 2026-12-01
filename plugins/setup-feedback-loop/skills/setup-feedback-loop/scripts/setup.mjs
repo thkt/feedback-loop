@@ -2,19 +2,19 @@
 // バージョン: 0.5.6
 // @bun
 // src/setup.ts
-import assert7 from "assert/strict";
-import { spawnSync as spawnSync3 } from "child_process";
+import assert8 from "assert/strict";
+import { spawnSync as spawnSync4 } from "child_process";
 import {
-  existsSync as existsSync5,
+  existsSync as existsSync6,
   mkdirSync,
   mkdtempSync,
   rmSync,
   readFileSync as readFileSync4,
-  realpathSync as realpathSync3,
+  realpathSync as realpathSync4,
   writeFileSync
 } from "fs";
 import { tmpdir } from "os";
-import { dirname as dirname2, isAbsolute as isAbsolute3, join as join6 } from "path";
+import { dirname as dirname3, isAbsolute as isAbsolute4, join as join7 } from "path";
 
 // src/classification.ts
 import assert3 from "assert/strict";
@@ -886,20 +886,197 @@ async function superviseCommand(command) {
   }
 }
 
+// src/test-targets.ts
+import assert7 from "assert/strict";
+import { spawnSync as spawnSync3 } from "child_process";
+import { existsSync as existsSync5, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join6, relative as relative5, resolve as resolve3, sep as sep3 } from "path";
+var outputLimit = 1 << 30;
+function execute(command, args, cwd) {
+  const result = spawnSync3(command, args, { cwd, encoding: "utf8", maxBuffer: outputLimit });
+  assert7(!result.error, `${command}\u3092\u8D77\u52D5\u3067\u304D\u307E\u305B\u3093: ${errorMessage(result.error)}`);
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+function finishedMessage(command, args, result) {
+  return `${[command, ...args].join(" ")}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
+${result.stdout}${result.stderr}`;
+}
+function succeeded(command, args, cwd) {
+  const result = execute(command, args, cwd);
+  assert7(result.status === 0, finishedMessage(command, args, result));
+  return result.stdout;
+}
+function parseJson(text, source) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${source}\u306E\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093: ${errorMessage(error)}
+${text}`, {
+      cause: error
+    });
+  }
+}
+function nearestBin(repo, name) {
+  const top = gitRoot(repo);
+  for (let directory = repo;; directory = dirname2(directory)) {
+    const candidate = join6(directory, "node_modules/.bin", name);
+    if (existsSync5(candidate)) {
+      return candidate;
+    }
+    if (directory === top || dirname2(directory) === directory) {
+      return;
+    }
+  }
+}
+var canonical = (path) => existsSync5(path) ? realpathSync3(path) : path;
+function listedFiles(stdout) {
+  return stdout.split(`
+`).map((line) => line.trim()).filter((line) => isAbsolute3(line)).map(canonical);
+}
+function projectFile(base, path) {
+  const target = resolve3(base, path);
+  return statSync3(target, { throwIfNoEntry: false })?.isDirectory() ? join6(target, "tsconfig.json") : target;
+}
+function referencedProjects(tsc, project, repo) {
+  const shown = parseJson(succeeded(tsc, ["--showConfig", "-p", project], repo), `tsc --showConfig -p ${project}`);
+  const references = isRecord(shown) && Array.isArray(shown.references) ? shown.references : [];
+  return references.flatMap((reference) => {
+    if (!isRecord(reference) || typeof reference.path !== "string") {
+      return [];
+    }
+    return [projectFile(dirname2(project), reference.path)];
+  });
+}
+function tscProjects(tsc, repo, tsconfigs) {
+  const visited = [];
+  const pending = tsconfigs.map((path) => projectFile(repo, path));
+  for (let project = pending.shift();project !== undefined; project = pending.shift()) {
+    if (!visited.includes(project)) {
+      visited.push(project);
+      pending.push(...referencedProjects(tsc, project, repo));
+    }
+  }
+  return visited;
+}
+function outsideOf(repo, tests, listed) {
+  const included = new Set(listed);
+  return tests.filter((path) => !included.has(canonical(join6(repo, path))));
+}
+function typecheck(repo, config, tsconfigs, tests) {
+  if (tsconfigs.length === 0) {
+    return { unchecked: "\u578B\u691C\u67FB\u306Etsconfig\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
+  }
+  const tsc = nearestBin(repo, "tsc");
+  if (tsc !== undefined) {
+    const projects = tscProjects(tsc, repo, tsconfigs);
+    const listed = projects.flatMap((project) => listedFiles(succeeded(tsc, ["--listFilesOnly", "-p", project], repo)));
+    return {
+      checker: "tsc",
+      tsconfigs: projects.map((project) => relative5(repo, project)),
+      outside: outsideOf(repo, tests, listed)
+    };
+  }
+  if (config.runner !== "bun") {
+    return {
+      unchecked: "node_modules/.bin/tsc\u304C\u306A\u304F\u3001runner\u304Cbun\u3067\u306A\u3044\u305F\u3081\u3001\u578B\u691C\u67FB\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093"
+    };
+  }
+  const projects = [...new Set(tsconfigs.map((path) => projectFile(repo, path)))];
+  const listed = projects.flatMap((project) => listedFiles(succeeded("bun", ["check", "--no-script", "-b", "--listFilesOnly", "-p", project], repo)));
+  return {
+    checker: "bun check",
+    tsconfigs: projects.map((project) => relative5(repo, project)),
+    outside: outsideOf(repo, tests, listed)
+  };
+}
+var linters = {
+  oxlint: {
+    args: (path) => [path],
+    ignored: (result) => result.stdout.includes("No files found to lint")
+  },
+  biome: {
+    args: (path) => ["lint", path],
+    ignored: (result) => result.stderr.includes("These paths were provided but ignored")
+  },
+  eslint: {
+    args: (path) => [path],
+    ignored: (result) => result.stdout.includes("File ignored because")
+  }
+};
+function enabledSeverity(value) {
+  const severity = Array.isArray(value) ? value[0] : value;
+  return severity !== "off" && severity !== 0;
+}
+function eslintHasEnabledRule(bin, path, repo) {
+  const printed = parseJson(succeeded(bin, ["--print-config", path], repo), `eslint --print-config ${path}`);
+  const rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
+  return Object.values(rules).some(enabledSeverity);
+}
+function linted(linter, bin, path, repo) {
+  const definition = linters[linter];
+  assert7(definition);
+  const args = definition.args(path);
+  const result = execute(bin, args, repo);
+  if (definition.ignored(result)) {
+    return false;
+  }
+  assert7(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
+  return linter !== "eslint" || eslintHasEnabledRule(bin, path, repo);
+}
+function lint(repo, options, tests) {
+  const { linter, lintPaths } = options;
+  if (linter === undefined) {
+    return { unchecked: "lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
+  }
+  if (!Object.hasOwn(linters, linter)) {
+    return {
+      unchecked: `${linter}\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093\u3002\u78BA\u304B\u3081\u3089\u308C\u308B\u306E\u306Foxlint\u30FBESLint\u30FBBiome\u3067\u3059`
+    };
+  }
+  const bin = nearestBin(repo, linter);
+  if (bin === undefined) {
+    return {
+      unchecked: `node_modules/.bin/${linter}\u304C\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001lint\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093`
+    };
+  }
+  const roots = lintPaths.map((path) => resolve3(repo, path));
+  const covered = (path) => {
+    const absolute = join6(repo, path);
+    return roots.some((root) => absolute === root || absolute.startsWith(root + sep3));
+  };
+  return {
+    linter,
+    outside: tests.filter((path) => !covered(path) || !linted(linter, bin, path, repo))
+  };
+}
+async function testTargets(repo, options, run) {
+  assert7(options.linter === undefined || options.lintPaths.length > 0, "--linter\u3092\u6307\u5B9A\u3059\u308B\u3068\u304D\u306F\u3001lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u3092--lint-path\u30671\u3064\u4EE5\u4E0A\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert7(options.linter !== undefined || options.lintPaths.length === 0, "--lint-path\u306F--linter\u3068\u4E00\u7DD2\u306B\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  for (const path of [...options.tsconfigs, ...options.lintPaths]) {
+    assert7(!isAbsolute3(path), `--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${path}`);
+  }
+  const config = readConfig(repo);
+  const { all } = await classification(repo, config, run);
+  console.log(JSON.stringify({
+    typecheck: typecheck(repo, config, options.tsconfigs, all),
+    lint: lint(repo, options, all)
+  }));
+}
+
 // src/setup.ts
 function install(root, inspected, packages) {
-  assert7(packages.length > 0, "--package NAME@\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(packages.length > 0, "--package NAME@\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   const missing = [];
   const requested = new Map;
   for (const spec of packages) {
     const match = /^(oxlint|oxfmt|fallow)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(spec);
-    assert7(match, `\u81EA\u52D5\u5C0E\u5165\u306Foxlint\u30FBoxfmt\u30FBfallow\u306E\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3060\u3051\u306B\u5BFE\u5FDC\u3057\u307E\u3059: ${spec}`);
+    assert8(match, `\u81EA\u52D5\u5C0E\u5165\u306Foxlint\u30FBoxfmt\u30FBfallow\u306E\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3060\u3051\u306B\u5BFE\u5FDC\u3057\u307E\u3059: ${spec}`);
     const [, name = "", version] = match;
-    assert7(version);
-    assert7(!requested.has(name) || requested.get(name) === version, `\u8907\u6570\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059: ${name}`);
+    assert8(version);
+    assert8(!requested.has(name) || requested.get(name) === version, `\u8907\u6570\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059: ${name}`);
     requested.set(name, version);
     const current = inspected.devDependencies[name] ?? inspected.dependencies[name];
-    assert7(current === undefined || current === version, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${name}=${current}`);
+    assert8(current === undefined || current === version, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${name}=${current}`);
     if (current === undefined && !missing.includes(spec)) {
       missing.push(spec);
     }
@@ -911,7 +1088,7 @@ function install(root, inspected, packages) {
   addDevDependencies(root, inspected.packageManager, missing);
 }
 function addDevDependencies(root, packageManager, specs) {
-  const pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync5(join6(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [];
+  const pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync6(join7(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [];
   const args = [
     ...{
       bun: ["add", "--dev", "--exact"],
@@ -922,10 +1099,10 @@ function addDevDependencies(root, packageManager, specs) {
     ...specs
   ];
   console.log(`\u5C0E\u5165: ${packageManager} ${args.join(" ")}`);
-  const result = spawnSync3(packageManager, args, { cwd: root, stdio: "inherit" });
-  assert7(!result.error && result.status === 0, `\u4F9D\u5B58\u5C0E\u5165\u672A\u5B8C\u4E86: ${specs.join(", ")}; ${String(result.error ?? result.signal ?? result.status)}\u3002\u90E8\u5206\u5909\u66F4\u3092\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002package.json\u3068lockfile\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044`);
+  const result = spawnSync4(packageManager, args, { cwd: root, stdio: "inherit" });
+  assert8(!result.error && result.status === 0, `\u4F9D\u5B58\u5C0E\u5165\u672A\u5B8C\u4E86: ${specs.join(", ")}; ${String(result.error ?? result.signal ?? result.status)}\u3002\u90E8\u5206\u5909\u66F4\u3092\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002package.json\u3068lockfile\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044`);
   const after = inspect(root);
-  assert7(specs.every((spec) => {
+  assert8(specs.every((spec) => {
     const at = spec.lastIndexOf("@");
     return after.devDependencies[spec.slice(0, at)] === spec.slice(at + 1);
   }), "\u5C0E\u5165\u5F8C\u306EdevDependencies\u304C\u6307\u5B9A\u3057\u305F\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093");
@@ -941,11 +1118,11 @@ function mutatorToAdd(config, inspected) {
     return version === undefined ? [] : [version];
   });
   const different = declared.find((version) => version !== "0.5.5");
-  assert7(different === undefined, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.5"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.feedback-loop.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
+  assert8(different === undefined, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.5"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.feedback-loop.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
   return declared.length === 0 ? `${mutator}@${"0.5.5"}` : undefined;
 }
 function generatedFiles(config, packageManager) {
-  return installedFiles((path) => readFileSync4(join6(import.meta.dir, "..", path), "utf8"), packageManager, config.runner, config.mutation);
+  return installedFiles((path) => readFileSync4(join7(import.meta.dir, "..", path), "utf8"), packageManager, config.runner, config.mutation);
 }
 var legacyAffected = "test:affected";
 var affectedScript = `${runtimePath} affected`;
@@ -972,16 +1149,16 @@ function connectedCommands(config, scripts) {
 function writeFiles(root, updates) {
   for (const [path, body] of updates) {
     console.log(`\u914D\u7F6E: ${path}`);
-    mkdirSync(dirname2(join6(root, path)), { recursive: true });
-    writeFileSync(join6(root, path), body);
+    mkdirSync(dirname3(join7(root, path)), { recursive: true });
+    writeFileSync(join7(root, path), body);
   }
 }
 function planGeneratedFiles(root, generated, mode) {
   const updates = new Map;
   const conflicts = [];
   for (const [path, body] of generated) {
-    const target = join6(root, path);
-    if (existsSync5(target)) {
+    const target = join7(root, path);
+    if (existsSync6(target)) {
       if (readFileSync4(target, "utf8") === body) {
         continue;
       }
@@ -1032,8 +1209,8 @@ function reportRenameDiffs(scripts) {
 }
 function newerInstalled(root, generated) {
   return [...generated].flatMap(([path, body]) => {
-    const target = join6(root, path);
-    const placed = existsSync5(target) ? generatedVersion(readFileSync4(target, "utf8")) : undefined;
+    const target = join7(root, path);
+    const placed = existsSync6(target) ? generatedVersion(readFileSync4(target, "utf8")) : undefined;
     const bundled = generatedVersion(body);
     return placed !== undefined && bundled !== undefined && !versionAtLeast(bundled, placed) ? [`${path}\uFF08${placed}\uFF09`] : [];
   });
@@ -1044,16 +1221,16 @@ function update(root, inspected) {
   const version = generatedVersion(generated.get(runtimePath) ?? "");
   const newer = newerInstalled(root, generated);
   const { updates, conflicts } = planGeneratedFiles(root, generated, "update");
-  assert7(newer.length === 0, `\u914D\u7F6E\u6E08\u307F\u306E\u751F\u6210\u7269\u304C\u3001\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\uFF08${version}\uFF09\u3088\u308A\u65B0\u3057\u3044\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${newer.join(", ")}`);
-  assert7(conflicts.length === 0, `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
+  assert8(newer.length === 0, `\u914D\u7F6E\u6E08\u307F\u306E\u751F\u6210\u7269\u304C\u3001\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\uFF08${version}\uFF09\u3088\u308A\u65B0\u3057\u3044\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${newer.join(", ")}`);
+  assert8(conflicts.length === 0, `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
   reportConnectionDiffs(inspected, connectedCommands(config, inspected.scripts));
   reportRenameDiffs(inspected.scripts);
   writeFiles(root, updates);
   console.log(updates.size === 0 ? `\u751F\u6210\u7269\u306F\u6700\u65B0\u3067\u3059\uFF08${version}\uFF09\u3002\u5909\u66F4\u3057\u307E\u305B\u3093` : "\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
 }
 async function apply(root, inspected, feedback, checkCommand) {
-  assert7(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  assert7(checkCommand !== undefined || inspected.scripts.check !== undefined, "\u5168\u4F53check\u304C\u672A\u6307\u5B9A\u3067\u3059\u3002--check-command\u306B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(checkCommand !== undefined || inspected.scripts.check !== undefined, "\u5168\u4F53check\u304C\u672A\u6307\u5B9A\u3067\u3059\u3002--check-command\u306B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   const config = readConfig(root);
   const retryCommand = [
     process.execPath,
@@ -1066,7 +1243,7 @@ async function apply(root, inspected, feedback, checkCommand) {
     feedback,
     ...checkCommand === undefined ? [] : ["--check-command", checkCommand]
   ].map(shellQuote).join(" ");
-  const run = commandRunner(join6(import.meta.dir, "runtime.mjs"), retryCommand);
+  const run = commandRunner(join7(import.meta.dir, "runtime.mjs"), retryCommand);
   await classification(root, config, run);
   const commands = {
     ...connectedCommands(config, inspected.scripts),
@@ -1074,10 +1251,10 @@ async function apply(root, inspected, feedback, checkCommand) {
   };
   for (const [name, command] of Object.entries(commands)) {
     const optOut = name === "mutation" ? "\u3002.feedback-loop.json\u306Emutation\u3092false\u306B\u3059\u308B\u3068\u3001mutation\u3092\u63A5\u7D9A\u3057\u307E\u305B\u3093" : "";
-    assert7(inspected.scripts[name] === undefined || inspected.scripts[name] === command, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${optOut}`);
+    assert8(inspected.scripts[name] === undefined || inspected.scripts[name] === command, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${optOut}`);
   }
   const { updates, conflicts } = planGeneratedFiles(root, generatedFiles(config, inspected.packageManager), "apply");
-  assert7(conflicts.length === 0, `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}`);
+  assert8(conflicts.length === 0, `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}`);
   const dependency = mutatorToAdd(config, inspected);
   const instructions = planAgentInstructions(root, inspected.packageManager, checkCommand);
   const current = dependency === undefined ? inspected : addDevDependencies(root, inspected.packageManager, [dependency]);
@@ -1100,20 +1277,20 @@ function readJunit(report) {
     return readFileSync4(report, "utf8");
   } catch (error) {
     if (hasErrorCode(error, "ENOENT")) {
-      assert7.fail("\u6BD4\u8F03\u306E\u30B3\u30DE\u30F3\u30C9\u304CJUnit\u3092\u66F8\u304B\u305A\u306B\u7D42\u308F\u308A\u307E\u3057\u305F");
+      assert8.fail("\u6BD4\u8F03\u306E\u30B3\u30DE\u30F3\u30C9\u304CJUnit\u3092\u66F8\u304B\u305A\u306B\u7D42\u308F\u308A\u307E\u3057\u305F");
     }
     throw error;
   }
 }
 async function compareTests(root, argv) {
-  assert7(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
+  assert8(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
   const config = readConfig(root);
-  assert7(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
-  const run = commandRunner(join6(import.meta.dir, "runtime.mjs"), "setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+  assert8(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
+  const run = commandRunner(join7(import.meta.dir, "runtime.mjs"), "setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
   const { all } = await classification(root, config, run);
-  const temp = mkdtempSync(join6(tmpdir(), "feedback-loop-compare-"));
+  const temp = mkdtempSync(join7(tmpdir(), "feedback-loop-compare-"));
   try {
-    const report = join6(temp, "junit.xml");
+    const report = join7(temp, "junit.xml");
     await run([...argv, "--reporter=junit", "--reporter-outfile", report], {
       cwd: root,
       stdout: "capture",
@@ -1130,6 +1307,10 @@ async function compareTests(root, argv) {
     rmSync(temp, { recursive: true, force: true });
   }
 }
+function inspectTestTargets(root, options) {
+  const run = commandRunner(join7(import.meta.dir, "runtime.mjs"), "setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+  return testTargets(root, options, run);
+}
 var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9> [\u5F15\u6570]
 
 \u64CD\u4F5C:
@@ -1145,6 +1326,11 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
   compare-tests  \u901A\u5E38check\u306EBun\u5B9F\u884C\u3068\u5206\u985E\u306E\u4E00\u89A7\u3092\u7167\u5408\u3057\u307E\u3059
                 -- bun test [\u901A\u5E38check\u3068\u540C\u3058\u5F15\u6570]
 
+  test-targets  testGlobs\u306B\u5F53\u305F\u308B\u30D5\u30A1\u30A4\u30EB\u306E\u3046\u3061\u3001\u578B\u691C\u67FB\u3068lint\u306E\u5BFE\u8C61\u306E\u5916\u306E\u3082\u306E\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u306F\u5909\u66F4\u3057\u307E\u305B\u3093
+                --tsconfig <\u578B\u691C\u67FB\u304C\u4F7F\u3046tsconfig\u306E--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\uFF08\u8907\u6570\u6307\u5B9A\u53EF\uFF09
+                --linter <oxlint|biome|eslint>
+                --lint-path <lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u306E--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\uFF08\u8907\u6570\u6307\u5B9A\u53EF\u3001--linter\u3068\u4F75\u7528\uFF09
+
 \u5171\u901A:
   --repo <\u30D1\u30B9>   Git checkout\u306E\u4E2D\u3067\u3001\u5BFE\u8C61\u306Epackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9
   -h, --help      \u3053\u306E\u4E00\u89A7\u3092\u8868\u793A\u3057\u307E\u3059`;
@@ -1155,12 +1341,13 @@ function splitArgv(argv) {
   const separator = argv.indexOf("--");
   return separator < 0 ? { options: argv, testArgv: [], separated: false } : { options: argv.slice(0, separator), testArgv: argv.slice(separator + 1), separated: true };
 }
+var repeatable = new Set(["--package", "--tsconfig", "--lint-path"]);
 function parseOptions(args) {
   const values = new Map;
   for (let i = 0;i < args.length; i += 1) {
     const key = args[i];
-    assert7(key, "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
-    assert7(key === "--package" || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
+    assert8(key, "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
+    assert8(repeatable.has(key) || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
     if (key === "--update") {
@@ -1181,7 +1368,10 @@ async function setup({
     "--repo": [root = ""] = [],
     "--feedback-command": [feedback = ""] = [],
     "--check-command": [checkCommand] = [],
-    "--package": packages = []
+    "--package": packages = [],
+    "--tsconfig": tsconfigs = [],
+    "--linter": [linter] = [],
+    "--lint-path": lintPaths = []
   } = Object.fromEntries(values);
   const operations = {
     inspect: setupOperation((repo) => {
@@ -1191,24 +1381,25 @@ async function setup({
     install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), "--package"),
     apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback, checkCommand), "--feedback-command", "--check-command"),
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
-    "compare-tests": setupOperation((repo) => compareTests(repo, testArgv), "--")
+    "compare-tests": setupOperation((repo) => compareTests(repo, testArgv), "--"),
+    "test-targets": setupOperation((repo) => inspectTestTargets(repo, { tsconfigs, linter, lintPaths }), "--tsconfig", "--linter", "--lint-path")
   };
   const operation = name === "apply" && values.delete("--update") ? "apply --update" : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert7(definition, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u3067\u3059");
+  assert8(definition, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u3067\u3059");
   for (const [key, supplied] of values) {
-    assert7(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
-    assert7(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);
+    assert8(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+    assert8(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);
   }
-  assert7(isAbsolute3(root), "--repo\u306Bpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059");
-  assert7(!separated || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+  assert8(isAbsolute4(root), "--repo\u306Bpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059");
+  assert8(!separated || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
   gitRoot(root);
-  const repo = realpathSync3(root);
-  assert7(existsSync5(join6(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  const repo = realpathSync4(root);
+  assert8(existsSync6(join7(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   await definition.run(repo);
 }
 try {
-  assert7(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
+  assert8(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
   const input = splitArgv(process.argv.slice(2));
   if (input.options.some((arg) => arg === "--help" || arg === "-h")) {
     console.log(usage);

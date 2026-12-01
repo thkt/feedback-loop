@@ -22,6 +22,8 @@ import { generatedVersion, installedFiles, runtimePath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, ReportedFailure } from './command.ts';
+import { testTargets } from './test-targets.ts';
+import type { TestTargetOptions } from './test-targets.ts';
 import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
 // build.tsが生成時にdefineで埋め込みます。このファイルは生成したsetup.mjsから実行します。
@@ -383,6 +385,14 @@ async function compareTests(root: string, argv: string[]) {
   }
 }
 
+function inspectTestTargets(root: string, options: TestTargetOptions) {
+  const run = commandRunner(
+    join(import.meta.dir, 'runtime.mjs'),
+    'setup.mjs test-targetsを同じ引数で再実行',
+  );
+  return testTargets(root, options, run);
+}
+
 const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
 
 操作:
@@ -397,6 +407,11 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
 
   compare-tests  通常checkのBun実行と分類の一覧を照合します
                 -- bun test [通常checkと同じ引数]
+
+  test-targets  testGlobsに当たるファイルのうち、型検査とlintの対象の外のものをJSONで表示します。ファイルは変更しません
+                --tsconfig <型検査が使うtsconfigの--repoからの相対パス>（複数指定可）
+                --linter <oxlint|biome|eslint>
+                --lint-path <lintのコマンドが検査するパスの--repoからの相対パス>（複数指定可、--linterと併用）
 
 共通:
   --repo <パス>   Git checkoutの中で、対象のpackage.jsonがあるディレクトリの絶対パス
@@ -414,12 +429,14 @@ function splitArgv(argv: string[]) {
     : { options: argv.slice(0, separator), testArgv: argv.slice(separator + 1), separated: true };
 }
 
+const repeatable = new Set(['--package', '--tsconfig', '--lint-path']);
+
 function parseOptions(args: string[]) {
   const values = new Map<string, string[]>();
   for (let i = 0; i < args.length; i += 1) {
     const key = args[i];
     assert(key, '空の引数は指定できません');
-    assert(key === '--package' || !values.has(key), `${key}が重複しています`);
+    assert(repeatable.has(key) || !values.has(key), `${key}が重複しています`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
     if (key === '--update') {
@@ -443,6 +460,9 @@ async function setup({
     '--feedback-command': [feedback = ''] = [],
     '--check-command': [checkCommand] = [],
     '--package': packages = [],
+    '--tsconfig': tsconfigs = [],
+    '--linter': [linter] = [],
+    '--lint-path': lintPaths = [],
   } = Object.fromEntries(values);
   const operations: Record<string, ReturnType<typeof setupOperation>> = {
     inspect: setupOperation((repo) => {
@@ -457,10 +477,16 @@ async function setup({
     ),
     'apply --update': setupOperation((repo) => update(repo, inspectManaged(repo))),
     'compare-tests': setupOperation((repo) => compareTests(repo, testArgv), '--'),
+    'test-targets': setupOperation(
+      (repo) => inspectTestTargets(repo, { tsconfigs, linter, lintPaths }),
+      '--tsconfig',
+      '--linter',
+      '--lint-path',
+    ),
   };
   const operation = name === 'apply' && values.delete('--update') ? 'apply --update' : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert(definition, '操作はinspect・install・apply・compare-testsです');
+  assert(definition, '操作はinspect・install・apply・compare-tests・test-targetsです');
   for (const [key, supplied] of values) {
     assert(
       key === '--repo' || definition.options.includes(key),

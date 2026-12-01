@@ -353,6 +353,7 @@ for (const args of [['--help'], ['-h'], ['apply', '--help']]) {
     expect(result.stdout).toMatch(/^  install /m);
     expect(result.stdout).toMatch(/^  apply /m);
     expect(result.stdout).toMatch(/^  compare-tests /m);
+    expect(result.stdout).toMatch(/^  test-targets /m);
     expect(result.stdout).toContain('--package <oxlint|oxfmt|fallow>@<バージョン>');
     expect(result.stdout).toContain('--feedback-command <check:feedbackに設定する診断用コマンド>');
     expect(result.stderr).toBe('');
