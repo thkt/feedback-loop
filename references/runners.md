@@ -47,11 +47,11 @@ Bunの記録器は、テストが読み込んだモジュールに加えて、`n
 | Bun | `.feedback-loop-records/records.json`の`tests`の下で、どのテストファイルの`inputs`にも鍵として無いパスを候補にする。鍵は、テストが読んだファイルの`--repo`からの相対パスである。パスの後ろにNUL文字と`list`か`tree`が付いた鍵は、ディレクトリの一覧を表す。JSONでは`\u0000list`のように表示される。この鍵はファイルのパスと照らさない |
 | Vitest | ファイルを1つずつ`vitest related <パス> --run --passWithNoTests -t '^feedback-loop-never-matches$'`へ渡し、`No affected test files found`を表示したパスを候補にする。`.feedback-loop.json`の`testArgs`も渡す。`-t`の正規表現はどのテスト名にも当たらないため、テストの本体は実行しない。ただし、届く先のテストファイルはimportする。費用はファイル1つにつきVitestの起動1回である。`experimental.recordDependencies`を有効にしたrepoでは、Vitestはこの照会で依存記録だけを使う |
 
-候補には、テストが読むファイルも入りうる。ファイル読込みと子プロセスで読むファイルは、Vitestのimport graphに現れない。Bunの記録にも、記録器が拾えない読み込みで読むファイルは現れない。候補には、テストではなくテストの実行系が読むファイルも入りうる。Bunのpreloadとそのimport先、Vitestの`globalSetup`、実行系が自動で読む`.env`の類がこれに当たる。そのため、候補を読まずに`ignoredChanges`へ入れない。入れると、そのファイルを変えても、読むテストが選ばれないまま成功になる。導入担当は候補をすべて読み、テストからの参照を検索して、次の表で扱いを決める。参照を検索する先には、`bunfig.toml`の`[test]`の`preload`と、`vitest.config.*`の`globalSetup`と`setupFiles`も含める。テストの実行系が読むファイルは、テストのコードを検索しても見つからない。
+候補には、テストが読むファイルも入りうる。ファイル読込みと子プロセスで読むファイルは、Vitestのimport graphに現れない。Bunの記録にも、記録器が拾えない読み込みで読むファイルは現れない。候補には、テストではなくテストの実行系が読むファイルも入りうる。Bunのpreloadとそのimport先、Vitestの`globalSetup`、実行系が自動で読む`.env`の類がこれに当たる。そのため、候補を読まずに`ignoredChanges`へ入れない。入れると、そのファイルを変えても、テストが選ばれないまま成功になる。テストが読むファイルでは読むテストが、テストの実行系が読むファイルでは全qualityが選ばれない。導入担当は候補をすべて読み、テストからの参照を検索して、次の表で扱いを決める。参照を検索する先には、`bunfig.toml`の`[test]`の`preload`と、`vitest.config.*`の`globalSetup`と`setupFiles`も含める。テストの実行系へ引数で渡す`--preload`も含める。その引数は、package.jsonのtest scriptと、`.feedback-loop.json`の`testArgs`と`bunArgs`に書かれる。テストの実行系が読むファイルは、テストのコードを検索しても見つからない。
 
 | 候補を読むもの | 扱い |
 | --- | --- |
-| どのテストもテストの実行系も、ファイル読込みと子プロセスのどちらでも読まない | `ignoredChanges`へ足す |
+| どのテストもテストの実行系も読まない | `ignoredChanges`へ足す |
 | テストの実行系が読む | `globalChanges`へ足す。そのファイルは全qualityの結果を変える。`ignoredChanges`へ入れると、変えてもqualityが選ばれないまま成功になる |
 | qualityのテストが読む | `dependencies`で、そのファイルと読むテストの対応を指定する |
 | assuranceのテストだけが読む | `ignoredChanges`と`dependencies`のどちらにも足さず、候補のまま残す。`check:affected`はassuranceを実行しないため、Bunの依存記録にassuranceの記録は無く、qualityへの`dependencies`でも対応を指定できない。テストが読むファイルなので、`ignoredChanges`にも入れない。残したファイルを変えると、`check:affected`は全qualityを実行する |
