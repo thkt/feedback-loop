@@ -1,11 +1,26 @@
+import type { observation, combinations as product } from './transitions.ts';
+import type { ProofContext } from './types.ts';
 // Differential checks against the archived baseline. All writes use the caller's disposable tree.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 
-function snapshotHook({ temp }, distribution, commitFixture) {
+function snapshotHook(
+  { temp }: ProofContext,
+  distribution: string,
+  commitFixture: (root: string) => void,
+) {
   const root = join(temp, 'hook-snapshot');
   const log = join(temp, 'hook-checked');
   mkdirSync(root);
@@ -36,7 +51,7 @@ if(dir==='a') writeFileSync('../b/data', process.env.HOOK_SNAPSHOT_NEXT);`,
   for (const [initial, next, expected] of [
     ['dirty', 'base', 'a\nb\n'],
     ['base', 'dirty', 'a\n'],
-  ]) {
+  ] as const) {
     for (const version of [distribution, resolve(import.meta.dir, '..')]) {
       writeFileSync(log, '');
       writeFileSync(join(root, 'b/data'), initial);
@@ -59,11 +74,11 @@ if(dir==='a') writeFileSync('../b/data', process.env.HOOK_SNAPSHOT_NEXT);`,
   );
 }
 
-async function vitestResults({ temp, sources }, observe) {
+async function vitestResults({ temp, sources }: ProofContext, observe: typeof observation) {
   const root = join(temp, 'vitest-report-contract');
   mkdirSync(root);
   symlinkSync(resolve(import.meta.dir, '../node_modules'), join(root, 'node_modules'));
-  const quality = ['one.test.ts', 'two.test.ts'];
+  const quality: [string, string] = ['one.test.ts', 'two.test.ts'];
   for (const file of quality) writeFileSync(join(root, file), '');
   const apis = await Promise.all(sources.map((dir) => import(join(dir, 'vitest.ts'))));
   const candidates = [
@@ -79,7 +94,7 @@ async function vitestResults({ temp, sources }, observe) {
   let cases = 0;
   const scenarios = candidates.map((names) => ({
     names,
-    changed: [quality[0]],
+    changed: [quality[0]] as readonly string[],
     kind: 'some',
     fail: false,
   }));
@@ -88,13 +103,13 @@ async function vitestResults({ temp, sources }, observe) {
     ['some', [quality[0]]],
     ['exempt', ['mutator.accepted.json']],
     ['none', []],
-  ]) {
+  ] as const) {
     for (const fail of [false, true]) scenarios.push({ names: quality, kind, changed, fail });
   }
   for (const { names, changed, kind, fail } of scenarios) {
     const outcomes = [];
     for (const api of apis) {
-      const messages = [];
+      const messages: unknown[][] = [];
       const oldLog = console.log;
       console.log = (...args) => messages.push(args);
       try {
@@ -113,11 +128,11 @@ async function vitestResults({ temp, sources }, observe) {
               allowSkipped: true,
             },
             changes: { changed, outside: [], untracked: [], lockfileChanges: [] },
-            run: async (argv) => {
+            run: async (argv: string[]) => {
               messages.push(['started']);
               if (fail) throw new Error('execution failed');
               const file = argv
-                .find((arg) => arg.startsWith('--outputFile='))
+                .find((arg) => arg.startsWith('--outputFile='))!
                 .slice('--outputFile='.length);
               writeFileSync(
                 file,
@@ -136,22 +151,24 @@ async function vitestResults({ temp, sources }, observe) {
         console.log = oldLog;
       }
     }
-    assert.deepEqual(...outcomes);
+    assert.equal(outcomes.length, 2);
+    assert.deepEqual(outcomes[1], outcomes[0]);
+    const [first] = outcomes;
+    assert(first);
     const runnable = kind === 'all' || kind === 'some';
-    assert.equal(outcomes[0].messages.filter(([s]) => s === 'started').length, Number(runnable));
-    if (!runnable) assert.equal(outcomes[0].value.value.kind, kind);
-    else if (fail)
-      assert.deepEqual(outcomes[0].value, { error: 'Error', message: 'execution failed' });
+    assert.equal(first.messages.filter(([s]) => s === 'started').length, Number(runnable));
+    if (!runnable) assert.equal(first.value.value.kind, kind);
+    else if (fail) assert.deepEqual(first.value, { error: 'Error', message: 'execution failed' });
     else if (
       names.length &&
-      names.every((name) => quality.includes(name)) &&
+      names.every((name) => name !== null && quality.includes(name)) &&
       names.includes(quality[0])
     ) {
-      assert.deepEqual(outcomes[0].value.value, { kind: 'ran', full: kind === 'all' });
-      assert.deepEqual(outcomes[0].messages.at(-1), [
+      assert.deepEqual(first.value.value, { kind: 'ran', full: kind === 'all' });
+      assert.deepEqual(first.messages.at(-1), [
         `quality選択: ${new Set(names).size}件（Vitestの実行結果）`,
       ]);
-    } else assert(outcomes[0].value.error);
+    } else assert(first.value.error);
     cases++;
   }
   console.log(
@@ -159,16 +176,34 @@ async function vitestResults({ temp, sources }, observe) {
   );
 }
 
-function warmDistributionSnapshot({ temp }, distribution, commitFixture) {
+function warmDistributionSnapshot(
+  { temp }: ProofContext,
+  distribution: string,
+  commitFixture: (root: string) => void,
+) {
   const root = join(temp, 'distribution-snapshot');
   mkdirSync(root);
   const installed = 'scripts/feedback-loop';
   mkdirSync(join(root, installed), { recursive: true });
   const runtime = join(installed, 'runtime.mjs');
-  const pins = (name) => JSON.parse(readFileSync(join(import.meta.dir, '../tests/fixtures/distribution-' + name + '.json'), 'utf8'));
-  for (const [name, ref] of [['0.5.6','v0.5.6'], ['baseline','854785f1096de501e58a28faf1420dd173e89570']]) {
+  const pins = (name: string) =>
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dir, '../tests/fixtures/distribution-' + name + '.json'),
+        'utf8',
+      ),
+    );
+  for (const [name, ref] of [
+    ['0.5.6', 'v0.5.6'],
+    ['baseline', '854785f1096de501e58a28faf1420dd173e89570'],
+  ] as const) {
     for (const [path, hash] of Object.entries(pins(name))) {
-      assert.equal(createHash('sha256').update(execFileSync('git', ['show', ref + ':' + path])).digest('hex'), hash);
+      assert.equal(
+        createHash('sha256')
+          .update(execFileSync('git', ['show', ref + ':' + path]))
+          .digest('hex'),
+        hash,
+      );
     }
   }
   const originalHash = createHash('sha256')
@@ -197,11 +232,11 @@ test('distribution checksum',()=>{
   for (const [version, status] of [
     [distribution, 0],
     [resolve(import.meta.dir, '..'), 1],
-  ]) {
+  ] as const) {
     for (const file of [runtime, join(installed, 'record-modules.ts')])
       cpSync(join(version, file), join(root, file));
     rmSync(join(root, '.feedback-loop-records'), { recursive: true, force: true });
-    function check(mode, expectedStatus) {
+    function check(mode: string, expectedStatus: number) {
       writeFileSync(join(root, 'release-mode'), mode);
       const result = spawnSync(process.execPath, [runtime, 'affected'], {
         cwd: root,
@@ -215,7 +250,7 @@ test('distribution checksum',()=>{
     assert.match(check('warm', 0).stdout, /quality選択: 1件/);
     assert.deepEqual(
       Object.keys(
-        JSON.parse(readFileSync(join(root, '.feedback-loop-records/records.json'))).tests,
+        JSON.parse(readFileSync(join(root, '.feedback-loop-records/records.json'), 'utf8')).tests,
       ),
       ['release.test.ts'],
     );
@@ -235,7 +270,11 @@ test('distribution checksum',()=>{
   );
 }
 
-function wrappedScript({ temp }, distribution, commitFixture) {
+function wrappedScript(
+  { temp }: ProofContext,
+  distribution: string,
+  commitFixture: (root: string) => void,
+) {
   const setup = 'plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs';
   const command = 'bun scripts/feedback-loop/runtime.mjs affected';
   const script = "echo '" + command + "'";
@@ -280,7 +319,7 @@ function wrappedScript({ temp }, distribution, commitFixture) {
       test,
       "import {test} from 'bun:test'; test('test', () => {throw Error('reader-test-failed')});",
     );
-    const run = (...args) => {
+    const run = (...args: string[]) => {
       const out = spawnSync(process.execPath, args, {
         cwd: root,
         encoding: 'utf8',
@@ -308,13 +347,18 @@ function wrappedScript({ temp }, distribution, commitFixture) {
     assert.equal(pasted.status, 1);
     assert.match(pasted.stderr, /Script not found "quality"/i);
     assert.equal(run('run', 'quality check', '--json').status, 0);
-    writeFileSync(pkg, JSON.stringify({scripts: { first: classification, second: classification }}));
+    writeFileSync(
+      pkg,
+      JSON.stringify({ scripts: { first: classification, second: classification } }),
+    );
     const configPath = join(root, '.feedback-loop.json');
-    const config = JSON.parse(readFileSync(configPath));
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
     config.collect = ['node', '-e', 'console.log(JSON.stringify(["first.test.ts"]))'];
     writeFileSync(configPath, JSON.stringify(config));
     const preload = join(root, 'observe-read.cjs');
-    writeFileSync(preload, `
+    writeFileSync(
+      preload,
+      `
 const fs = require('node:fs');
 const read = fs.readFileSync;
 fs.readFileSync = function(path, ...args) {
@@ -323,21 +367,30 @@ fs.readFileSync = function(path, ...args) {
   }
   return read.call(this, path, ...args);
 };
-require('node:module').syncBuiltinESMExports();`);
-    const changedEvent = spawnSync('node', ['--require', preload, 'scripts/feedback-loop/runtime.mjs', 'classification'], {
-      cwd: root, env: {...process.env, npm_lifecycle_event: 'first'}, encoding: 'utf8',
-    });
+require('node:module').syncBuiltinESMExports();`,
+    );
+    const changedEvent = spawnSync(
+      'node',
+      ['--require', preload, 'scripts/feedback-loop/runtime.mjs', 'classification'],
+      {
+        cwd: root,
+        env: { ...process.env, npm_lifecycle_event: 'first' },
+        encoding: 'utf8',
+      },
+    );
     assert.ifError(changedEvent.error);
     assert.equal(changedEvent.status, 0, changedEvent.stderr);
     assert.match(changedEvent.stderr, /収集: [^\n]+; 再実行: bun run second/);
   }
-  console.log('Both distributions run the script named "quality check", but pasting their suggested retry exits 1.');
+  console.log(
+    'Both distributions run the script named "quality check", but pasting their suggested retry exits 1.',
+  );
   console.log(
     'Counterexample: apply preserves a script that only prints the expected command. The script exits 0 while the selected failing test exits 1 through the runtime, in both versions.',
   );
 }
 
-async function statPolicies({ temp, sources, expose }) {
+async function statPolicies({ temp, sources, expose }: ProofContext) {
   const dir = join(temp, 'stat-policy');
   mkdirSync(dir);
   writeFileSync(join(dir, 'file'), 'contents');
@@ -410,7 +463,7 @@ for (let mode = 0; mode <= 0xffff; mode++) {
   for (const dir of sources) await expose(dir, 'records.ts', ['inputHash']);
   await expose(sources[0], 'records.ts', ['typeHash']);
   await expose(sources[1], 'records.ts', ['specialTypes']);
-  for (const runtime of [process.execPath, 'node']) {
+  for (const runtime of [process.execPath, 'node'] as const) {
     execFileSync(runtime, [probe, dir, ...sources], { encoding: 'utf8' });
   }
   console.log(
@@ -418,7 +471,7 @@ for (let mode = 0; mode <= 0xffff; mode++) {
   );
 }
 
-function installRequests({ temp }, distribution) {
+function installRequests({ temp }: ProofContext, distribution: string) {
   const root = join(temp, 'install-requests');
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -451,7 +504,7 @@ fs.writeFileSync('package.json', JSON.stringify(pkg));`,
     [['fallow@1.0.0', 'fallow@2.0.0'], 1, []],
     [['oxlint@1.0.0', 'oxlint@2.0.0'], 1, []],
     [['fallow@1.0.0', '@other/tool@2.0.0'], 1, []],
-  ]) {
+  ] as const) {
     const observations = [];
     for (const version of [distribution, resolve(import.meta.dir, '..')]) {
       const pkg = {
@@ -474,23 +527,28 @@ fs.writeFileSync('package.json', JSON.stringify(pkg));`,
       );
       assert.ifError(proc.error);
       assert.equal(proc.status, expectedStatus, proc.stderr);
-      const call = existsSync(log) ? JSON.parse(readFileSync(log)) : [];
+      const call = existsSync(log) ? JSON.parse(readFileSync(log, 'utf8')) : [];
       assert.deepEqual(
         call,
         added.length ? ['install', '--save-dev', '--save-exact', ...added] : [],
       );
-      const after = JSON.parse(readFileSync(manifest));
+      const after = JSON.parse(readFileSync(manifest, 'utf8'));
       assert.deepEqual(after.dependencies, pkg.dependencies);
       observations.push([proc.status, proc.stdout, proc.stderr, call, after]);
     }
-    assert.deepEqual(...observations);
+    assert.equal(observations.length, 2);
+    assert.deepEqual(observations[1], observations[0]);
   }
   console.log(
     'Six install plans match on exit, diagnostics, exact package-manager argv and manifest; a matching devDependency masks a conflicting regular dependency.',
   );
 }
 
-async function directoryListings({ temp, sources, expose }, observe, combinations) {
+async function directoryListings(
+  { temp, sources, expose }: ProofContext,
+  observe: typeof observation,
+  combinations: typeof product,
+) {
   const root = join(temp, 'directory-listings');
   for (const dir of ['nested/deep', '.git', '.feedback-loop-records', 'empty']) {
     mkdirSync(join(root, dir), { recursive: true });
@@ -512,14 +570,14 @@ async function directoryListings({ temp, sources, expose }, observe, combination
   for (const [dir, ignored, kind] of combinations(
     ['', 'nested', 'empty', 'missing'],
     ['', 'nested', 'nested/deep', 'a'],
-    ['list', 'tree'],
+    ['list', 'tree'] as const,
   )) {
     const absolute = join(root, dir);
-    const ws = { top: root, root, ignored: (path) => path === ignored };
+    const ws = { top: root, root, ignored: (path: string) => path === ignored };
     const old = await observe(() =>
       kind === 'tree'
         ? before.treePaths(ws, absolute)
-        : before.listedNames(ws, absolute).map((entry) => entry.name),
+        : before.listedNames(ws, absolute).map((entry: { name: string }) => entry.name),
     );
     const now = await observe(() => after.listedPaths(ws, absolute, kind));
     assert.deepEqual(now, old);
@@ -528,14 +586,17 @@ async function directoryListings({ temp, sources, expose }, observe, combination
   const ws = { top: root, root, ignored: () => false };
   const listed = after.listedPaths(ws, root, 'tree');
   assert(listed.includes('nested/link-to-root') && listed.includes('broken'));
-  assert(!listed.some((p) => p.startsWith('nested/link-to-root/') || p.startsWith('.git')));
+  assert(!listed.some((p: string) => p.startsWith('nested/link-to-root/') || p.startsWith('.git')));
   console.log(
     count +
       ' ordered directory listings and read errors agree, including a symlink cycle and ignored subtrees.',
   );
 }
 
-async function retryDiagnostics({ temp, sources, expose }, combinations) {
+async function retryDiagnostics(
+  { temp, sources, expose }: ProofContext,
+  combinations: typeof product,
+) {
   const root = join(temp, 'retry-diagnostics');
   mkdirSync(root);
   const apis = await Promise.all(
@@ -547,11 +608,11 @@ async function retryDiagnostics({ temp, sources, expose }, combinations) {
   const pkg = join(root, 'package.json');
   const event = process.env.npm_lifecycle_event;
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'targetPackageManager');
-  function setEvent(name) {
+  function setEvent(name?: string) {
     if (name === undefined) delete process.env.npm_lifecycle_event;
     else process.env.npm_lifecycle_event = name;
   }
-  function compareInvocations(op, legacy) {
+  function compareInvocations(op: string, legacy: string) {
     let count = 0;
     for (const [name, manager, options] of combinations(
       [undefined, '', 'custom', legacy],
@@ -559,7 +620,8 @@ async function retryDiagnostics({ temp, sources, expose }, combinations) {
       [[], ['--json'], ['--base', "topic's branch"]],
     )) {
       setEvent(name);
-      globalThis.targetPackageManager = manager;
+      (globalThis as typeof globalThis & { targetPackageManager?: string }).targetPackageManager =
+        manager;
       const [old, now] = apis.map((api) => api.retryCommand(root, op, options));
       assert.equal(now, old);
       count++;
@@ -595,7 +657,8 @@ async function retryDiagnostics({ temp, sources, expose }, combinations) {
     }
     const body = path + ' classification';
     setEvent(undefined);
-    globalThis.targetPackageManager = 'bun';
+    (globalThis as typeof globalThis & { targetPackageManager?: string }).targetPackageManager =
+      'bun';
     writeFileSync(
       pkg,
       JSON.stringify({ scripts: { 'test:affected': body, 'test:classification': body } }),
@@ -605,7 +668,9 @@ async function retryDiagnostics({ temp, sources, expose }, combinations) {
     }
   } finally {
     if (previous) Object.defineProperty(globalThis, 'targetPackageManager', previous);
-    else delete globalThis.targetPackageManager;
+    else
+      delete (globalThis as typeof globalThis & { targetPackageManager?: string })
+        .targetPackageManager;
     setEvent(event);
   }
   console.log(
@@ -613,17 +678,35 @@ async function retryDiagnostics({ temp, sources, expose }, combinations) {
   );
 }
 
-async function jsonReaders({ temp, sources }, distribution, observe) {
+async function jsonReaders(
+  { temp, sources }: ProofContext,
+  distribution: string,
+  observe: typeof observation,
+) {
   const root = join(temp, 'json-boundaries');
   mkdirSync(root);
   execFileSync('git', ['init', '-q', root]);
-  const readers = await Promise.all(sources.map(async (directory) => ({
-    config: (await import(join(directory, 'config.ts'))).readConfig,
-    inspect: (await import(join(directory, 'inspect.ts'))).inspect,
-  })));
+  const readers = await Promise.all(
+    sources.map(async (directory) => ({
+      config: (await import(join(directory, 'config.ts'))).readConfig,
+      inspect: (await import(join(directory, 'inspect.ts'))).inspect,
+    })),
+  );
   const hook = 'plugins/setup-feedback-loop/hooks/commit-hook.mjs';
-  const inputs = ['', '{', 'null', 'false', '0', '"text"', '[]', '{}',
-    '{"scripts":[]}', '{"scripts":{"check":"run"}}', '{"tool_input":null}', '{"tool_input":{"command":0}}'];
+  const inputs = [
+    '',
+    '{',
+    'null',
+    'false',
+    '0',
+    '"text"',
+    '[]',
+    '{}',
+    '{"scripts":[]}',
+    '{"scripts":{"check":"run"}}',
+    '{"tool_input":null}',
+    '{"tool_input":{"command":0}}',
+  ];
   for (const input of inputs) {
     writeFileSync(join(root, 'package.json'), input);
     writeFileSync(join(root, '.feedback-loop.json'), input);
@@ -633,19 +716,23 @@ async function jsonReaders({ temp, sources }, distribution, observe) {
     }
     assert.deepEqual(seen[1], seen[0], input);
     const outcomes = [distribution, resolve(import.meta.dir, '..')].map((version) => {
-      const result = spawnSync(process.execPath, [join(version, hook)], { cwd: root, input, encoding: 'utf8' });
+      const result = spawnSync(process.execPath, [join(version, hook)], {
+        cwd: root,
+        input,
+        encoding: 'utf8',
+      });
       assert.ifError(result.error);
-      return [result.status, result.stdout, result.stderr];
+      return [result.status, result.stdout, result.stderr] as const;
     });
-    assert.equal(outcomes[0][0], 0);
-    assert.equal(outcomes[0][1], '');
-    if (input === '{') assert.match(outcomes[0][2], /package\.json/);
+    assert.equal(outcomes[0]![0], 0);
+    assert.equal(outcomes[0]![1], '');
+    if (input === '{') assert.match(outcomes[0]![2], /package\.json/);
     assert.deepEqual(outcomes[1], outcomes[0], input);
   }
   console.log(inputs.length * 3 + ' config, package inspection and hook JSON observations match.');
 }
 
-async function recordKeyRoundTrip({ temp, sources }) {
+async function recordKeyRoundTrip({ temp, sources }: ProofContext) {
   const root = join(temp, 'verified-key-roundtrip');
   mkdirSync(root);
   execFileSync('git', ['init', '-q', root]);
@@ -662,58 +749,102 @@ async function recordKeyRoundTrip({ temp, sources }) {
     assert.equal(saved.files.ordinary, saved.files['__proto__']);
     assert.deepEqual([...openVerified(root, changes).unchanged], ['ordinary', 'constructor']);
   }
-  console.log('Both versions persist the digest of a file named __proto__ but do not reuse it after reopening.');
+  console.log(
+    'Both versions persist the digest of a file named __proto__ but do not reuse it after reopening.',
+  );
 }
 
-async function assuranceControl({ sources, expose, temp }) {
+async function assuranceControl({ sources, expose, temp }: ProofContext) {
   for (const dir of sources) {
     const { reachByVitest } = await expose(dir, 'vitest.ts', ['reachByVitest']);
     for (const recorded of [false, true]) {
-      const calls = [];
+      const calls: unknown[] = [];
       const context = {
-        config: { experimental: { recordDependencies: true } },
+        config: { experimental: { recordDependencies: true } } as {
+          experimental: { recordDependencies: boolean };
+          related?: string[];
+        },
         async getRelevantTestSpecifications() {
           const saved = this.config.experimental.recordDependencies;
-          const control = this.config.related[0].endsWith('/runtime.mjs');
+          const control = this.config.related![0]!.endsWith('/runtime.mjs');
           calls.push([control, saved]);
           const hit = control ? !saved : saved === recorded;
           return hit ? [{ moduleId: 'a' }] : [];
         },
       };
-      const reach = await reachByVitest(context, {
-        root: temp, config: { assurance: [{ path: 'a' }] }, quality: ['q'], changes: { outside: [] },
-      }, ['input']);
-      assert.deepEqual(calls, [[true, true], [false, false], [false, true], [true, false]]);
+      const reach = await reachByVitest(
+        context,
+        {
+          root: temp,
+          config: { assurance: [{ path: 'a' }] },
+          quality: ['q'],
+          changes: { outside: [] },
+        },
+        ['input'],
+      );
+      assert.deepEqual(calls, [
+        [true, true],
+        [false, false],
+        [false, true],
+        [true, false],
+      ]);
       assert.equal(reach.reachesAssurance.has('input'), recorded);
     }
   }
-  console.log('The same assurance target is rejected for a graph-only hit and accepted for a recorded hit; both versions perform the control query in both cases.');
+  console.log(
+    'The same assurance target is rejected for a graph-only hit and accepted for a recorded hit; both versions perform the control query in both cases.',
+  );
 }
 
-async function changedDirectories({ sources, expose }, combinations) {
+async function changedDirectories({ sources, expose }: ProofContext, combinations: typeof product) {
   const [old, now] = await Promise.all([
     expose(sources[0], 'records.ts', ['changedDuringRun', 'changedInput']),
     expose(sources[1], 'records.ts', ['changedDuringRun']),
   ]);
   const files = ['a/b/left', 'a/b/right', 'a/c', '../outside/file'];
-  const keys = ['.', '..', '/', 'a', 'a/b', 'a/c', '../outside', 'a/b/left', 'a/.',
-    'a/b/right', '../outside/file'].flatMap((name) =>
-    [name, name + '\0list', name + '\0tree', name + '\0unknown', name + '\0tree\0extra']);
+  const keys = [
+    '.',
+    '..',
+    '/',
+    'a',
+    'a/b',
+    'a/c',
+    '../outside',
+    'a/b/left',
+    'a/.',
+    'a/b/right',
+    '../outside/file',
+  ].flatMap((name) => [
+    name,
+    name + '\0list',
+    name + '\0tree',
+    name + '\0unknown',
+    name + '\0tree\0extra',
+  ]);
   let checked = 0;
   // insert, remove, edit, stable missing: each produces a different combination
   // of direct and listing updates. Repeat with the opposite encounter order.
-  const rows = [[undefined, 'hash'], ['hash', undefined], ['old', 'new'], ['missing', 'missing']];
+  const rows = [
+    [undefined, 'hash'],
+    ['hash', undefined],
+    ['old', 'new'],
+    ['missing', 'missing'],
+  ];
   for (const changes of combinations(rows, rows, rows, rows)) {
     for (const filesInOrder of [files, files.toReversed()]) {
-      const before = new Map(), after = new Map();
+      const before = new Map(),
+        after = new Map();
       filesInOrder.forEach((name) => {
-        const [was, next] = changes[files.indexOf(name)];
+        const [was, next] = changes[files.indexOf(name)]!;
         if (was !== undefined) before.set(name, was);
         if (next !== undefined) after.set(name, next);
       });
       const reference = old.changedDuringRun(before, after);
       const matches = now.changedDuringRun(before, after);
-      assert.deepEqual(keys.map(matches), keys.map((key) => old.changedInput(reference, key)));
+      assert.deepEqual(
+        keys.map(matches),
+        keys.map((key) => old.changedInput(reference, key)),
+      );
       checked += keys.length;
     }
   }
@@ -721,9 +852,15 @@ async function changedDirectories({ sources, expose }, combinations) {
   const counts = [old, now].map((api) => {
     const dirname = posix.dirname;
     let count = 0;
-    posix.dirname = (path) => { count++; return dirname(path); };
-    try { api.changedDuringRun(new Map(), siblings); }
-    finally { posix.dirname = dirname; }
+    posix.dirname = (path) => {
+      count++;
+      return dirname(path);
+    };
+    try {
+      api.changedDuringRun(new Map(), siblings);
+    } finally {
+      posix.dirname = dirname;
+    }
     return count;
   });
   assert.deepEqual(counts, [640, 132]);
@@ -731,27 +868,54 @@ async function changedDirectories({ sources, expose }, combinations) {
   console.log(checked + ' per-file, directory listing and recursive listing decisions match.');
 }
 
-async function placementRules({ sources }, observe, combinations) {
+async function placementRules(
+  { sources }: ProofContext,
+  observe: typeof observation,
+  combinations: typeof product,
+) {
   const versions = await Promise.all(sources.map((dir) => import(join(dir, 'installed.ts'))));
-  const files = ['scripts/runtime.mjs', 'scripts/record-modules.ts', 'scripts/mutation-preload.ts', 'references/improve-tests.md'];
+  const files = [
+    'scripts/runtime.mjs',
+    'scripts/record-modules.ts',
+    'scripts/mutation-preload.ts',
+    'references/improve-tests.md',
+  ];
   let cases = 0;
-  for (const [manager, runner, mutation] of combinations(['bun', 'npm', 'pnpm'], ['bun', 'vitest'], [false, true])) {
+  for (const [manager, runner, mutation] of combinations(
+    ['bun', 'npm', 'pnpm'] as const,
+    ['bun', 'vitest'] as const,
+    [false, true],
+  )) {
     const enabled = [true, runner === 'bun', runner === 'bun' && mutation, mutation];
     for (let mask = 0; mask < 16; mask++) {
-      async function readPlan({ installedFiles, packageManagerToken }) {
-        const reads = [];
-        const result = await observe(() => [...installedFiles((path) => {
-          reads.push(path);
-          if (mask & (1 << files.indexOf(path))) throw new Error('unreadable ' + path);
-          return path + packageManagerToken.repeat(2);
-        }, manager, runner, mutation)]);
+      async function readPlan({
+        installedFiles,
+        packageManagerToken,
+      }: typeof import('../src/installed.ts')) {
+        const reads: string[] = [];
+        const result = await observe(() => [
+          ...installedFiles(
+            (path) => {
+              reads.push(path);
+              if (mask & (1 << files.indexOf(path))) throw new Error('unreadable ' + path);
+              return path + packageManagerToken.repeat(2);
+            },
+            manager,
+            runner,
+            mutation,
+          ),
+        ]);
         const expected = files.filter((_, index) => enabled[index]);
         const failed = expected.findIndex((path) => mask & (1 << files.indexOf(path)));
         assert.deepEqual(reads, failed < 0 ? expected : expected.slice(0, failed + 1));
         if (failed < 0) {
           const bodies = expected.map((path) => path + packageManagerToken.repeat(2));
           bodies[0] = files[0] + manager.repeat(2);
-          assert.deepEqual(result.value.map(([, body]) => body), bodies);
+          assert(result.value);
+          assert.deepEqual(
+            result.value.map(([, body]) => body),
+            bodies,
+          );
         } else assert.equal(result.message, 'unreadable ' + expected[failed]);
         return [reads, result];
       }
@@ -761,10 +925,9 @@ async function placementRules({ sources }, observe, combinations) {
     }
   }
   console.log(cases + ' placement read traces, installed bytes and first errors match.');
-
 }
 
-async function instructionPlans({ sources, temp }, combinations) {
+async function instructionPlans({ sources, temp }: ProofContext, combinations: typeof product) {
   const root = join(temp, 'instructions');
   const nested = join(root, "owner's package");
   mkdirSync(nested, { recursive: true });
@@ -773,14 +936,21 @@ async function instructionPlans({ sources, temp }, combinations) {
   let plans = 0;
   const fenced = '~~~text\n## 変更後の確認\n~~~\n';
   writeFileSync(join(root, 'CLAUDE.local.md'), 'private instructions');
-  for (const [dir, agents, claude, check] of combinations([root, nested],
-    [undefined, '', 'previous', 'previous\r\n', fenced], [undefined, '', 'instructions', '~~~text\n@AGENTS.md\n~~~\n'], [undefined, 'custom --verify'])) {
-    for (const [name, value] of [['AGENTS.md', agents], ['CLAUDE.md', claude]]) {
+  for (const [dir, agents, claude, check] of combinations(
+    [root, nested],
+    [undefined, '', 'previous', 'previous\r\n', fenced],
+    [undefined, '', 'instructions', '~~~text\n@AGENTS.md\n~~~\n'],
+    [undefined, 'custom --verify'],
+  )) {
+    for (const [name, value] of [
+      ['AGENTS.md', agents],
+      ['CLAUDE.md', claude],
+    ] as const) {
       if (value !== undefined) writeFileSync(join(root, name), value);
       else rmSync(join(root, name), { force: true });
     }
     const recorded = planners.map(({ planAgentInstructions }) => {
-      const logs = [];
+      const logs: string[] = [];
       const log = console.log;
       console.log = (message) => logs.push(message);
       try {
@@ -790,22 +960,25 @@ async function instructionPlans({ sources, temp }, combinations) {
       }
     });
     assert.deepEqual(recorded[1], recorded[0]);
-    const writes = recorded[0].writes.map(([path]) => path.split('/').at(-1));
+    const writes = recorded[0]!.writes.map(([path]) => path.split('/').at(-1));
     if (agents === fenced) assert(!writes.includes('AGENTS.md'));
     if (claude === undefined) assert(!writes.includes('CLAUDE.md'));
     if (claude === '') assert(writes.includes('CLAUDE.md'));
     if (claude?.startsWith('~~~')) assert(!writes.includes('CLAUDE.md'));
     plans++;
   }
-  console.log(plans + ' instruction placements match. Markers solely inside fenced examples suppress both real instructions.');
+  console.log(
+    plans +
+      ' instruction placements match. Markers solely inside fenced examples suppress both real instructions.',
+  );
 }
 
 export async function compareBoundaries(
-  context,
-  distribution,
-  commitFixture,
-  observe,
-  combinations,
+  context: ProofContext,
+  distribution: string,
+  commitFixture: (root: string) => void,
+  observe: typeof observation,
+  combinations: typeof product,
 ) {
   warmDistributionSnapshot(context, distribution, commitFixture);
   snapshotHook(context, distribution, commitFixture);
@@ -826,6 +999,7 @@ export async function compareBoundaries(
       context.expose(dir, 'record-modules.ts', [i ? 'moduleLoader' : 'loaders', 'recordedPattern']),
     ),
   );
+  assert(old && now);
   const endings = ['', 'js', 'ts', 'jsx', 'tsx', 'j', 's', 'JS', 'json', 'jsx\n'];
   let cases = 0;
   for (const [prefix, end, parent] of combinations(['', 'm', 'c', 'cm', 'mm'], endings, [
@@ -856,6 +1030,7 @@ export async function compareBoundaries(
   for (const files of [[], ...combinations(inputs, inputs, inputs, inputs)]) {
     const [before, after] = apis.map((api) => Array.from(api.batches(files)));
     assert.deepEqual(after, before);
+    assert(after);
     assert.deepEqual(after.flat(), files);
     batches++;
   }

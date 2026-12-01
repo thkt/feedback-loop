@@ -1,4 +1,6 @@
-import { compareBoundaries } from './observations.mjs';
+import type { FileUpdate } from '../src/records.ts';
+import type { ProofContext, HistoricalModule, OldState } from './types.ts';
+import { compareBoundaries } from './observations.ts';
 // Additional observations on both sides of the production entry points.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -14,7 +16,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-function commitFixture(root) {
+function commitFixture(root: string) {
   execFileSync('git', ['add', '.'], { cwd: root });
   execFileSync(
     'git',
@@ -35,16 +37,17 @@ function commitFixture(root) {
   );
 }
 
-async function observation(run) {
+export async function observation<T>(run: () => T) {
   try {
     return { value: await run() };
   } catch (error) {
+    assert(error instanceof Error);
     return { error: error.name, message: error.message };
   }
 }
 
-function reportFor(cases) {
-  const count = (rows) =>
+function reportFor(cases: (string | undefined)[][]) {
+  const count = (rows: (string | undefined)[]) =>
     'tests="' +
     rows.length +
     '" skipped="' +
@@ -73,28 +76,45 @@ function reportFor(cases) {
   );
 }
 
-function oldFileUpdate(state) {
+function oldFileUpdate(state: OldState): FileUpdate {
   if (state.status === 'excluded') return 'keep';
   return state.modules ?? 'drop';
 }
 
-export function projectOldMap(states) {
+export function projectOldMap(states: Map<string, OldState>): Map<string, FileUpdate>;
+export function projectOldMap(
+  states: Map<string, OldState> | undefined,
+): Map<string, FileUpdate> | undefined;
+export function projectOldMap(states: Map<string, OldState> | undefined) {
   return states && new Map([...states].map(([file, state]) => [file, oldFileUpdate(state)]));
 }
 
-export function combinations(...axes) {
-  return axes.reduce(
+export function combinations<T extends unknown[]>(
+  ...axes: { [K in keyof T]: readonly T[K][] }
+): T[] {
+  return axes.reduce<unknown[][]>(
     (rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])),
-    [[]],
-  );
+    [[]] as unknown[][],
+  ) as T[];
 }
 
-async function compareBatches({ temp, sources, expose, baseline }) {
+async function compareBatches({ temp, sources, expose, baseline }: ProofContext) {
   const [old, now] = await Promise.all([
     expose(sources[0], 'bun.ts', ['statesAfterSuccess', 'statesAfterFailure']),
     expose(sources[1], 'bun.ts', ['applyBatch']),
   ]);
-  async function updates(batch, previous, outcome) {
+  async function updates(
+    batch: {
+      root: string;
+      path: string;
+      candidates: Set<string>;
+      partial: boolean;
+      allowSkipped: boolean;
+      recorded: Map<string, Set<string>>;
+    },
+    previous: Map<string, Set<string>>,
+    outcome: { code: number; stderr: string },
+  ) {
     const states = new Map();
     const valid = await now.applyBatch(batch, previous, outcome, states);
     if (!valid) assert.equal(states.size, 0);
@@ -151,18 +171,36 @@ async function compareBatches({ temp, sources, expose, baseline }) {
   }
   // Failed partial batches may have more recorder keys than report keys.
   // Keep the matching success case as a control for the stricter equality check.
-  const extraRecord = new Map([['a', new Set(['read-a'])], ['unknown', new Set(['read-extra'])]]);
-  const batch = { root, path, candidates, partial: true, allowSkipped: true, recorded: extraRecord };
+  const extraRecord = new Map([
+    ['a', new Set(['read-a'])],
+    ['unknown', new Set(['read-extra'])],
+  ]);
+  const batch = {
+    root,
+    path,
+    candidates,
+    partial: true,
+    allowSkipped: true,
+    recorded: extraRecord,
+  };
   writeFileSync(path, reportFor([['a', 'failure']]));
   const failed = await updates(batch, previous, { code: 1, stderr });
-  assert.deepEqual(failed, new Map([['a', new Set(['prior', 'read-a'])], ['b', 'keep']]));
+  assert.deepEqual(
+    failed,
+    new Map<string, Set<string> | string>([
+      ['a', new Set(['prior', 'read-a'])],
+      ['b', 'keep'],
+    ]),
+  );
   writeFileSync(path, reportFor([['a', 'passed']]));
-  await assert.rejects(updates(batch, previous, { code: 0, stderr }),
-    /読み込んだテストとJUnitのファイル集合が一致しません/);
+  await assert.rejects(
+    updates(batch, previous, { code: 0, stderr }),
+    /読み込んだテストとJUnitのファイル集合が一致しません/,
+  );
   console.log(batches + ' Bun batch results, states and errors match ' + baseline);
 }
 
-async function compareHooks({ sources, expose }) {
+async function compareHooks({ sources, expose }: ProofContext) {
   const hooks = await Promise.all(
     sources.map((directory) =>
       expose(directory, 'commit-hook.ts', ['invokesGitCommit'], '\nmain();'),
@@ -188,8 +226,8 @@ async function compareHooks({ sources, expose }) {
       for (const third of lines) {
         const command = [first, second, third].join('\n');
         assert.equal(
-          hooks[0].invokesGitCommit(command),
-          hooks[1].invokesGitCommit(command),
+          hooks[0]!.invokesGitCommit(command),
+          hooks[1]!.invokesGitCommit(command),
           command,
         );
         commands++;
@@ -204,36 +242,63 @@ async function compareHooks({ sources, expose }) {
   );
 }
 
-function compareSetupOutput(entries, root, args) {
-  const results = entries.map(entry => {
-    const result = spawnSync(process.execPath, [entry, ...args], { cwd: root, encoding: 'utf8', timeout: 15000 });
+function compareSetupOutput(entries: string[], root: string, args: string[]) {
+  const results = entries.map((entry) => {
+    const result = spawnSync(process.execPath, [entry, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 15000,
+    });
     assert.ifError(result.error);
-    return { code: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr };
+    return {
+      code: result.status,
+      signal: result.signal,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    };
   });
-  assert.deepEqual(results[1], results[0], JSON.stringify(args));
-  return results[0];
+  assert.deepEqual(results[1]!, results[0]!, JSON.stringify(args));
+  return results[0]!;
 }
 
-function compareTargetReports(entries, root) {
+function compareTargetReports(entries: string[], root: string) {
   for (const file of ['first.test.ts', 'other.test.ts']) writeFileSync(join(root, file), '');
   const bin = join(root, 'node_modules/.bin');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, 'tsc'), '#!/bin/sh\nif [ "$1" = --showConfig ]; then echo "{}"; else echo "$PWD/first.test.ts"; fi\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'eslint'), `#!/bin/sh\nif [ "$1" = --print-config ]; then echo '{"rules":{"x":"error"}}'; fi\n`, { mode: 0o755 });
+  writeFileSync(
+    join(bin, 'tsc'),
+    '#!/bin/sh\nif [ "$1" = --showConfig ]; then echo "{}"; else echo "$PWD/first.test.ts"; fi\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, 'eslint'),
+    `#!/bin/sh\nif [ "$1" = --print-config ]; then echo '{"rules":{"x":"error"}}'; fi\n`,
+    { mode: 0o755 },
+  );
   const typeArgs = ['--tsconfig', 'a.json', '--tsconfig', 'b.json'];
   const lintArgs = ['--linter', 'eslint', '--lint-path', 'first.test.ts', '--lint-path', 'missing'];
-  const run = args => compareSetupOutput(entries, root, ['test-targets', '--repo', root, ...args]);
+  const run = (args: string[]) =>
+    compareSetupOutput(entries, root, ['test-targets', '--repo', root, ...args]);
   const result = run([...typeArgs, ...lintArgs]);
   assert.equal(result.code, 0, result.stderr);
   const report = JSON.parse(result.stdout);
-  assert.deepEqual(report.typecheck, { checker: 'tsc', tsconfigs: ['a.json', 'b.json'], outside: ['other.test.ts'] });
+  assert.deepEqual(report.typecheck, {
+    checker: 'tsc',
+    tsconfigs: ['a.json', 'b.json'],
+    outside: ['other.test.ts'],
+  });
   assert.deepEqual(report.lint, { linter: 'eslint', outside: ['other.test.ts'] });
-  for (const args of [['--lint-path', '.'], ['--linter', 'eslint'], ['--tsconfig', root], [...lintArgs, '--linter', 'biome']]) {
+  for (const args of [
+    ['--lint-path', '.'],
+    ['--linter', 'eslint'],
+    ['--tsconfig', root],
+    [...lintArgs, '--linter', 'biome'],
+  ]) {
     assert.equal(run(args).code, 1);
   }
 }
 
-function compareSetup({ temp }) {
+function compareSetup({ temp }: ProofContext) {
   // Use the distributed executable without importing or substituting its option parser.
   const repo = resolve(import.meta.dir, '..');
   const installed = 'plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs';
@@ -243,7 +308,10 @@ function compareSetup({ temp }) {
   mkdirSync(join(temp, 'main-setup'));
   for (const file of ['setup.mjs', 'runtime.mjs']) {
     const path = installed.replace('setup.mjs', file);
-    writeFileSync(join(temp, 'main-setup', file), execFileSync('git', ['show', setupBaseline + ':' + path], { cwd: repo }));
+    writeFileSync(
+      join(temp, 'main-setup', file),
+      execFileSync('git', ['show', setupBaseline + ':' + path], { cwd: repo }),
+    );
   }
   const entries = [before, join(repo, installed)];
   const setupRoot = join(temp, 'setup-cli');
@@ -305,15 +373,15 @@ function compareSetup({ temp }) {
     }),
   );
   for (const result of results) assert.ifError(result.error);
-  assert.equal(results[0].status, 1);
-  assert.equal(results[1].status, 0, results[1].stderr);
-  assert.match(results[1].stderr, /外の変更はありません/);
+  assert.equal(results[0]!.status, 1);
+  assert.equal(results[1]!.status, 0, results[1]!.stderr);
+  assert.match(results[1]!.stderr, /外の変更はありません/);
   console.log(
     'Counterexample: the 2818-line historical revision rejects mutation --check-changes on a clean tree.',
   );
 }
 
-async function compareVersions({ sources }) {
+async function compareVersions({ sources }: ProofContext) {
   // Distinguish a parsed version string from the numeric comparison it passes through.
   for (const directory of sources) {
     const { generatedVersion } = await import(join(directory, 'installed.ts'));
@@ -329,7 +397,7 @@ async function compareVersions({ sources }) {
   );
 }
 
-function lostSave({ temp, current, original }) {
+function lostSave({ temp, current, original }: ProofContext) {
   const cache = join(temp, 'snapshot');
   mkdirSync(cache);
   execFileSync('git', ['init', '-q', cache]);
@@ -344,9 +412,9 @@ function lostSave({ temp, current, original }) {
     for (const [session, name] of [
       [left, 'a'],
       [right, 'b'],
-    ]) {
-      const ran = new Map([[name, new Set()]]);
-      if (api === original) session.save({ ran, failed: [], changedAfterRun: [] });
+    ] as const) {
+      const ran = new Map([[name, new Set<string>()]]);
+      if ('records' in session) session.save({ ran, failed: [], changedAfterRun: [] });
       else session.save(ran, [], true);
       assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).tests), [name]);
     }
@@ -356,7 +424,7 @@ function lostSave({ temp, current, original }) {
   );
 }
 
-async function compareClassification({ temp, sources, baseline }) {
+async function compareClassification({ temp, sources, baseline }: ProofContext) {
   const root = join(temp, 'classify');
   mkdirSync(join(root, 'nested'), { recursive: true });
   for (const path of ['a.test.ts', 'b.spec.ts', 'nested/c.test.ts', 'helper.ts']) {
@@ -402,7 +470,7 @@ async function compareClassification({ temp, sources, baseline }) {
   console.log(cases + ' classifications and mismatch diagnostics match ' + baseline);
 }
 
-function compareUpgrade({ temp, baseline }) {
+function compareUpgrade({ temp, baseline }: ProofContext) {
   const repo = resolve(import.meta.dir, '..');
   const root = join(temp, 'upgrade');
   const scripts = 'scripts/feedback-loop';
@@ -429,7 +497,7 @@ function compareUpgrade({ temp, baseline }) {
   );
   execFileSync('git', ['init', '-q', root]);
   commitFixture(root);
-  function install(old) {
+  function install(old: boolean) {
     for (const name of ['runtime.mjs', 'record-modules.ts']) {
       const path = join(scripts, name);
       const bytes = old
@@ -469,7 +537,9 @@ function compareUpgrade({ temp, baseline }) {
   assert.match(run(), /quality選択: 2件/);
   writeFileSync(data, 'recovered');
   assert.match(run('fail'), /quality選択: 1件/);
-  console.log('Failed upgrade: the successful reader record survives, retry runs both, and the next edit selects the reader alone.');
+  console.log(
+    'Failed upgrade: the successful reader record survives, retry runs both, and the next edit selects the reader alone.',
+  );
   writeFileSync(data, '2');
   restoreCache();
   const first = run();
@@ -478,15 +548,17 @@ function compareUpgrade({ temp, baseline }) {
   writeFileSync(data, '3');
   assert.match(run(), /quality選択: 1件/);
   // Establish both records independently on the same working tree, then replay identical inputs.
-  function warmTrace(old) {
+  function warmTrace(old: boolean) {
     install(old);
     rmSync(cache, { recursive: true, force: true });
     writeFileSync(data, '1');
     assert.match(run(), /quality選択: 2件/);
-    return [
-      ['2', 0],
-      ['', 1],
-    ].map(([value, status]) => {
+    return (
+      [
+        ['2', 0],
+        ['', 1],
+      ] as const
+    ).map(([value, status]) => {
       writeFileSync(data, value);
       const output = run('fail', status);
       const executed = [...output.matchAll(/\((pass|fail)\) (data|constant)\b/g)].map((match) =>
@@ -511,28 +583,47 @@ function compareUpgrade({ temp, baseline }) {
   // Only the earlier observations differ in which test read data.txt.
   writeFileSync(data, 'initial');
   writeFileSync(join(root, 'other.txt'), 'fixed');
-  writeFileSync(join(root, 'read.ts'), `
+  writeFileSync(
+    join(root, 'read.ts'),
+    `
 import { readFileSync } from 'node:fs';
-export const read = (name: string) => readFileSync(process.env[name]!, 'utf8');`);
-  const pathsFor = reader => ({
+export const read = (name: string) => readFileSync(process.env[name]!, 'utf8');`,
+  );
+  const pathsFor = (reader: string) => ({
     reader: reader === 'reader' ? 'data.txt' : 'other.txt',
     other: reader === 'other' ? 'data.txt' : 'other.txt',
   });
-  writeFileSync(join(root, 'package.json'), JSON.stringify({scripts: {'test:file': 'bun test --timeout 60000'}}));
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ scripts: { 'test:file': 'bun test --timeout 60000' } }),
+  );
   for (const name of ['reader', 'other']) {
-    writeFileSync(join(root, name + '.test.ts'), `
+    writeFileSync(
+      join(root, name + '.test.ts'),
+      `
 import { test, expect } from 'bun:test';
 import { read } from './read.ts';
-test('${name}', () => expect(read('${name}')).toBeTruthy());`);
+test('${name}', () => expect(read('${name}')).toBeTruthy());`,
+    );
   }
   commitFixture(root);
   const coverage = join(temp, 'coverage');
   for (const name of ['reader', 'other']) {
-    const traces = ['reader', 'other'].map(reader => {
-      rmSync(coverage, {recursive: true, force: true});
-      execFileSync(process.execPath, ['run', 'test:file', './' + name + '.test.ts',
-        '--coverage', '--coverage-reporter=lcov', '--coverage-dir', coverage],
-        {cwd: root, env: {...process.env, ...pathsFor(reader)}, stdio: 'pipe'});
+    const traces = ['reader', 'other'].map((reader) => {
+      rmSync(coverage, { recursive: true, force: true });
+      execFileSync(
+        process.execPath,
+        [
+          'run',
+          'test:file',
+          './' + name + '.test.ts',
+          '--coverage',
+          '--coverage-reporter=lcov',
+          '--coverage-dir',
+          coverage,
+        ],
+        { cwd: root, env: { ...process.env, ...pathsFor(reader) }, stdio: 'pipe' },
+      );
       const text = readFileSync(join(coverage, 'lcov.info'), 'utf8');
       assert.match(text, /^SF:.*read\.ts$/m);
       return text;
@@ -552,14 +643,18 @@ test('${name}', () => expect(read('${name}')).toBeTruthy());`);
       assert.equal(diff, expectedDiff);
       const output = run('pass', 0, pathsFor('pass'));
       assert.match(output, /quality選択: 1件/);
-      assert.deepEqual([...output.matchAll(/\(pass\) (reader|other)\b/g)].map(m => m[1]), [reader]);
+      assert.deepEqual(
+        [...output.matchAll(/\(pass\) (reader|other)\b/g)].map((m) => m[1]),
+        [reader],
+      );
     }
   }
-  console.log('Identical per-test LCOV, sources, Git changes and invocation select opposite tests after different read histories in both versions.');
-
+  console.log(
+    'Identical per-test LCOV, sources, Git changes and invocation select opposite tests after different read histories in both versions.',
+  );
 }
 
-function interruptedApply({ temp }, distribution) {
+function interruptedApply({ temp }: ProofContext, distribution: string) {
   const repo = resolve(import.meta.dir, '..');
   const skill = 'plugins/setup-feedback-loop/skills/setup-feedback-loop';
   for (const [index, dist] of [distribution, repo].entries()) {
@@ -614,7 +709,7 @@ function interruptedApply({ temp }, distribution) {
   );
 }
 
-function verifySameOutput({ temp, baseline }) {
+function verifySameOutput({ temp, baseline }: ProofContext) {
   const repo = resolve(import.meta.dir, '..');
   const root = join(temp, 'same-output');
   mkdirSync(root);
@@ -635,7 +730,7 @@ function verifySameOutput({ temp, baseline }) {
   });
   assert.equal(lines(), 5668);
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'));
-  for (const script of ['typecheck', 'check:generated']) {
+  for (const script of ['typecheck', 'check:generated'] as const) {
     execFileSync(process.execPath, ['run', script], { cwd: root, stdio: 'pipe' });
   }
   console.log(
@@ -644,10 +739,15 @@ function verifySameOutput({ temp, baseline }) {
   return root;
 }
 
-async function compareArguments({ sources, expose, baseline }) {
+async function compareArguments({ sources, expose, baseline }: ProofContext) {
   const apis = await Promise.all(
     sources.map((dir) =>
-      expose(dir, 'runtime.ts', ['changedRequest', 'jsonRequested', 'mutationRequest'], '\ntry {\n  const [operation'),
+      expose(
+        dir,
+        'runtime.ts',
+        ['changedRequest', 'jsonRequested', 'mutationRequest'],
+        '\ntry {\n  const [operation',
+      ),
     ),
   );
   const tokens = [
@@ -663,7 +763,7 @@ async function compareArguments({ sources, expose, baseline }) {
   ];
   let cases = 0;
   for (const argv of combinations(tokens, tokens, tokens)) {
-    for (const name of ['changedRequest', 'jsonRequested']) {
+    for (const name of ['changedRequest', 'jsonRequested'] as const) {
       const [old, current] = await Promise.all(
         apis.map((api) => observation(() => api[name](argv))),
       );
@@ -674,46 +774,58 @@ async function compareArguments({ sources, expose, baseline }) {
   const mutationTokens = ['', '--', '--key', '--with-assurance', '--check-changes', 'file'];
   for (const tail of combinations(mutationTokens, mutationTokens, mutationTokens, mutationTokens)) {
     const argv = ['module', ...tail];
-    const [old, current] = await Promise.all(apis.map(api => observation(() => api.mutationRequest(argv))));
+    const [old, current] = await Promise.all(
+      apis.map((api) => observation(() => api.mutationRequest(argv))),
+    );
     assert.deepEqual(current, old, JSON.stringify(argv));
     cases++;
   }
   console.log(cases + ' runtime argument values and diagnostics match ' + baseline);
 }
 
-async function compareComparisonStartup({ sources, expose, temp }) {
-  const apis = await Promise.all(sources.map(dir =>
-    expose(dir, 'runtime.ts', ['operations'], '\ntry {\n  const [operation')));
+async function compareComparisonStartup({ sources, expose, temp }: ProofContext) {
+  const apis = await Promise.all(
+    sources.map((dir) => expose(dir, 'runtime.ts', ['operations'], '\ntry {\n  const [operation')),
+  );
   const root = join(temp, 'invalid-comparison-config');
   mkdirSync(root);
   writeFileSync(join(root, '.feedback-loop.json'), '{');
   const saved = process.env.FEEDBACK_LOOP_BASE;
   const manager = Object.getOwnPropertyDescriptor(globalThis, 'targetPackageManager');
-  const cases = combinations(['affected', 'changed'], [[], ['--base', 'explicit'], ['--base=']], ['', '  ', ' topic ']);
+  const cases = combinations(
+    ['affected', 'changed'] as const,
+    [[], ['--base', 'explicit'], ['--base=']],
+    ['', '  ', ' topic '],
+  );
   try {
-    globalThis.targetPackageManager = 'bun';
+    (globalThis as typeof globalThis & { targetPackageManager?: string }).targetPackageManager =
+      'bun';
     for (const [operation, options, variable] of cases) {
       const args = operation === 'affected' ? options : [...options, '--', 'command'];
       const observations = [];
       for (const api of apis) {
         process.env.FEEDBACK_LOOP_BASE = variable;
         const result = await observation(() => api.operations[operation](root, args));
-        observations.push([result, process.env.FEEDBACK_LOOP_BASE]);
+        observations.push([result, process.env.FEEDBACK_LOOP_BASE] as const);
       }
       assert.deepEqual(observations[1], observations[0]);
-      assert.equal(observations[0][1], options[0] === '--base=' ? variable : undefined);
-      assert(observations[0][0].error);
+      assert.equal(observations[0]![1], options[0] === '--base=' ? variable : undefined);
+      assert(observations[0]![0].error);
     }
   } finally {
     if (saved === undefined) delete process.env.FEEDBACK_LOOP_BASE;
     else process.env.FEEDBACK_LOOP_BASE = saved;
     if (manager) Object.defineProperty(globalThis, 'targetPackageManager', manager);
-    else delete globalThis.targetPackageManager;
+    else
+      delete (globalThis as typeof globalThis & { targetPackageManager?: string })
+        .targetPackageManager;
   }
-  console.log(cases.length + ' comparison startup failures preserve diagnostics and environment consumption.');
+  console.log(
+    cases.length + ' comparison startup failures preserve diagnostics and environment consumption.',
+  );
 }
 
-async function compareTermination({ sources, expose, baseline }) {
+async function compareTermination({ sources, expose, baseline }: ProofContext) {
   const apis = await Promise.all(
     sources.map((dir) => expose(dir, 'command.ts', ['commandResult', 'exitStatus'])),
   );
@@ -727,13 +839,14 @@ async function compareTermination({ sources, expose, baseline }) {
   const flag = [false, true];
   const results = [...statuses, { error: new Error('spawn') }];
   let cases = 0;
-  function run(api, args) {
+  function run(api: HistoricalModule<'commandResult'>, args: unknown[]) {
     const log = console.error;
-    const messages = [];
+    const messages: unknown[] = [];
     try {
       console.error = (...parts) => messages.push(parts);
       return { value: api.commandResult(...args), messages };
     } catch (error) {
+      assert(error instanceof Error);
       return { error: error.constructor.name, message: error.message, messages };
     } finally {
       console.error = log;
@@ -753,13 +866,13 @@ async function compareTermination({ sources, expose, baseline }) {
       reports,
       report,
     ];
-    assert.deepEqual(run(apis[1], args), run(apis[0], args), JSON.stringify(args));
+    assert.deepEqual(run(apis[1]!, args), run(apis[0]!, args), JSON.stringify(args));
     cases++;
   }
   console.log(cases + ' command termination outcomes and diagnostics match ' + baseline);
 }
 
-export async function compareTransitions(context) {
+export async function compareTransitions(context: ProofContext) {
   const distribution = verifySameOutput(context);
   await compareBoundaries(context, distribution, commitFixture, observation, combinations);
   const mutators = await Promise.all(
@@ -786,7 +899,9 @@ export async function compareTransitions(context) {
     argumentsToCheck.length + ' mutation timeout values and diagnostics match ' + context.baseline,
   );
   // Selecting the final alias is sufficient only after validating every occurrence.
-  const vitest = await Promise.all(context.sources.map(dir => import(join(dir, 'mutator-vitest.ts'))));
+  const vitest = await Promise.all(
+    context.sources.map((dir) => import(join(dir, 'mutator-vitest.ts'))),
+  );
   const flags = ['', '-c', '--config', '--config=a=b', '-c=', 'path', '--configX'];
   const configs = combinations(flags, flags, flags, flags);
   const outputDir = join(context.temp, 'vitest-config-probe');
@@ -794,15 +909,20 @@ export async function compareTransitions(context) {
   for (const testArgs of configs) {
     const results = [];
     for (const api of vitest) {
-      results.push(await observation(() => {
-        const write = api.vitestRunnerArgs(context.temp, { testArgs });
-        const argv = write(['a[b].test.ts'], outputDir);
-        return [argv, readFileSync(join(outputDir, 'vitest.config.mjs'), 'utf8')];
-      }));
+      results.push(
+        await observation(() => {
+          const write = api.vitestRunnerArgs(context.temp, { testArgs });
+          const argv = write(['a[b].test.ts'], outputDir);
+          return [argv, readFileSync(join(outputDir, 'vitest.config.mjs'), 'utf8')];
+        }),
+      );
     }
-    assert.deepEqual(results[0], results[1], JSON.stringify(testArgs));
+    assert.deepEqual(results[0]!, results[1]!, JSON.stringify(testArgs));
   }
-  console.log(configs.length + ' Vitest config argument sequences match including diagnostics and generated config.');
+  console.log(
+    configs.length +
+      ' Vitest config argument sequences match including diagnostics and generated config.',
+  );
   await compareComparisonStartup(context);
   await compareArguments(context);
   await compareClassification(context);

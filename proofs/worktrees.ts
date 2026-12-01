@@ -1,15 +1,22 @@
-import { combinations } from './transitions.mjs';
+import type { ProofContext, RecordsApi } from './types.ts';
+import { combinations } from './transitions.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, parse } from 'node:path';
 
-export async function compareWorktrees({ temp, original, current, baseline, sources }) {
+export async function compareWorktrees({
+  temp,
+  original,
+  current,
+  baseline,
+  sources,
+}: ProofContext) {
   const main = join(temp, 'main-tree');
   const peer = join(temp, 'peer-tree');
   const subject = join(temp, 'subject-tree');
   mkdirSync(main);
-  function git(...args) {
+  function git(...args: string[]) {
     execFileSync(
       'git',
       [
@@ -30,9 +37,9 @@ export async function compareWorktrees({ temp, original, current, baseline, sour
   git('commit', '--allow-empty', '-qm', 'fixture');
   git('worktree', 'add', '-q', '--detach', peer);
   git('worktree', 'add', '-q', '--detach', subject);
-  const record = (dir) => join(current.recordsDirectory(dir), 'records.json');
+  const record = (dir: string) => join(current.recordsDirectory(dir), 'records.json');
   const files = ['y', 'x', 'x', 'none'];
-  function writeSnapshot(dir, mode, i, basis) {
+  function writeSnapshot(dir: string, mode: string, i: number, basis: string) {
     const file = record(dir);
     rmSync(file, { force: true });
     if (mode === 'missing') return;
@@ -50,16 +57,17 @@ export async function compareWorktrees({ temp, original, current, baseline, sour
     };
     writeFileSync(file, JSON.stringify({ version: 4, tests }));
   }
-  function observe(api, a, b, local) {
+  function observe(api: RecordsApi, a: string, b: string, local: string) {
     const basis = api.treeState(subject, [], []).basis;
     const dirs = [main, peer, subject];
-    [a, b, local].forEach((mode, i) => writeSnapshot(dirs[i], mode, i, basis));
+    [a, b, local].forEach((mode, i) => writeSnapshot(dirs[i]!, mode, i, basis));
     const session = api.openRecords(
       subject,
       { changed: [], outside: [], ancestorLockfiles: [] },
       files,
     );
-    const old = api === original;
+    const old = 'records' in session;
+    assert.equal(old, api === original);
     const entries = old ? session.records.records : session.previous;
     const reason = old ? session.records.reason : session.fullRunReason;
     const count = old ? session.records.stale : session.stale;
@@ -98,7 +106,12 @@ export async function compareWorktrees({ temp, original, current, baseline, sour
   await compareLocks(main, git, sources, baseline);
 }
 
-async function compareLocks(main, git, sources, baseline) {
+async function compareLocks(
+  main: string,
+  git: (...args: string[]) => void,
+  sources: [string, string],
+  baseline: string,
+) {
   const app = join(main, 'packages', 'app');
   mkdirSync(app, { recursive: true });
   writeFileSync(join(main, 'packages/pnpm-lock.yaml'), 'tracked');
@@ -121,7 +134,7 @@ async function compareLocks(main, git, sources, baseline) {
     for (const [dir, present] of [
       [app, local],
       [join(main, 'packages'), middle],
-    ]) {
+    ] as const) {
       const file = join(dir, 'bun.lock');
       if (present) writeFileSync(file, 'untracked');
       else rmSync(file, { force: true });

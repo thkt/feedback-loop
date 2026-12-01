@@ -1,6 +1,15 @@
-import { compareWorktrees } from './worktrees.mjs';
-import { compareTransitions, projectOldMap } from './transitions.mjs';
-// Run with bun proofs/compare.mjs. Both versions operate on the same disposable Git checkout.
+import type { FileUpdate } from '../src/records.ts';
+import type {
+  ProofContext,
+  RecordsApi,
+  HistoricalModule,
+  HistoricalSession,
+  OldState,
+  Change,
+} from './types.ts';
+import { compareWorktrees } from './worktrees.ts';
+import { compareTransitions, projectOldMap } from './transitions.ts';
+// Run with bun proofs/compare.ts. Both versions operate on the same disposable Git checkout.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -70,7 +79,7 @@ try {
       ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'walk-input'],
       { cwd: root },
     );
-  function listingHashes(api) {
+  function listingHashes(api: RecordsApi) {
     rmSync(record, { force: true });
     const session = api.openRecords(
       root,
@@ -78,7 +87,7 @@ try {
       tests,
     );
     const ran = new Map([['first', new Set([listKey, treeKey])]]);
-    if (api === original) session.save({ ran, failed: [], changedAfterRun: [] });
+    if ('records' in session) session.save({ ran, failed: [], changedAfterRun: [] });
     else session.save(ran, [], true);
     return JSON.parse(readFileSync(record, 'utf8')).tests.first.inputs;
   }
@@ -111,10 +120,10 @@ try {
     'Counterexample: adding an empty grandchild changes the recursive listing hash in both versions while Git inventory and shallow hash stay equal.',
   );
 
-  function seedRecord(fixture, basis) {
+  function seedRecord(fixture: string | undefined, basis: string) {
     rmSync(record, { recursive: true, force: true });
     if (fixture === 'directory') mkdirSync(record);
-    else if (['valid', 'mixed', 'stale'].includes(fixture)) {
+    else if (fixture !== undefined && ['valid', 'mixed', 'stale'].includes(fixture)) {
       const entries = Object.fromEntries(
         tests.map((file) => [
           file,
@@ -129,7 +138,8 @@ try {
     } else if (fixture !== undefined) writeFileSync(record, fixture);
   }
 
-  function visibleSession(session, old) {
+  function visibleSession(session: HistoricalSession) {
+    const old = 'records' in session;
     const previous = old ? session.records.records : session.previous;
     const reason = old ? session.records.reason : session.fullRunReason;
     const count = old ? session.records.stale : session.stale;
@@ -140,7 +150,7 @@ try {
     };
   }
 
-  function changeInput(event) {
+  function changeInput(event: string) {
     if (event === 'edited' || event === 'restored') writeFileSync(absolute, 'new');
     if (event === 'restored') {
       assert.equal(readFileSync(absolute, 'utf8'), 'new');
@@ -149,15 +159,16 @@ try {
     if (event === 'removed') rmSync(absolute);
   }
 
-  function observe(api, fixture, event) {
+  function observe(api: RecordsApi, fixture: string | undefined, event: string) {
     writeFileSync(absolute, 'original');
     const basis = api.treeState(root, [], []).basis;
     seedRecord(fixture, basis);
     const before = event === 'enters-diff' ? [] : [input];
     const changes = { changed: before, outside: [], ancestorLockfiles: [] };
     const session = api.openRecords(root, changes, tests);
-    const old = api === original;
-    const { prior, reason, stale } = visibleSession(session, old);
+    const old = 'records' in session;
+    assert.equal(old, api === original);
+    const { prior, reason, stale } = visibleSession(session);
     const inputs = session.inputsOf({
       modules: [],
       reads: [absolute],
@@ -166,7 +177,7 @@ try {
     });
     const ran = new Map([
       ['first', inputs],
-      ['empty-inputs', new Set()],
+      ['empty-inputs', new Set<string>()],
       ['parent-list', new Set(['data\0list'])],
       ['ancestor-list', new Set(['.\0list'])],
       ['ancestor-tree', new Set(['.\0tree'])],
@@ -178,11 +189,17 @@ try {
     changeInput(event);
     const save = () => {
       if (old) session.save({ ran, failed, changedAfterRun: after });
-      else session.save(new Map([...ran, ...failed.map((file) => [file, 'drop'])]), after, true);
+      else
+        session.save(
+          new Map<string, FileUpdate>([...ran, ...failed.map((file) => [file, 'drop'] as const)]),
+          after,
+          true,
+        );
     };
     let saved;
     if (fixture === 'directory') {
       assert.throws(save, (error) => {
+        assert(error instanceof Error && 'code' in error);
         saved = { code: error.code, message: error.message };
         return error.code === 'EISDIR';
       });
@@ -200,7 +217,7 @@ try {
   // Check the actual adapters on both sides of the per-key Lean model.
   const currentSnapshot = join(temp, 'current');
   cpSync(resolve(import.meta.dir, '../src'), currentSnapshot, { recursive: true });
-  async function expose(directory, file, symbols, stopBefore) {
+  const expose: ProofContext['expose'] = async (directory, file, symbols, stopBefore) => {
     const path = join(directory, 'probe-' + symbols.join('-') + '-' + file);
     let source = readFileSync(join(directory, file), 'utf8');
     if (stopBefore !== undefined) {
@@ -212,15 +229,16 @@ try {
     const api = await import(pathToFileURL(path).href);
     for (const symbol of symbols) assert(Object.hasOwn(api, symbol), symbol);
     return api;
-  }
-  function observeCall(fn) {
+  };
+  function observeCall(fn: () => unknown) {
     try {
       return { result: fn() };
     } catch (error) {
+      assert(error instanceof Error);
       return { name: error.name, message: error.message };
     }
   }
-  const sources = [join(temp, 'src'), currentSnapshot];
+  const sources: [string, string] = [join(temp, 'src'), currentSnapshot];
   const oldConfig = await import(pathToFileURL(join(sources[0], 'config.ts')).href);
   const patterns = [
     '*',
@@ -246,12 +264,25 @@ try {
     'scripts/feedback-loop/runtime.mjs',
     'bun.lock',
   ];
+  const defaults = readConfig(resolve(import.meta.dir, '..'));
+  const baseChanges = {
+    comparison: 'HEAD',
+    changed: [],
+    outside: [],
+    untracked: [],
+    ancestorLockfiles: [],
+    lockfileChanges: [],
+  };
+  const unexpectedRun = (): never => {
+    throw new Error('unexpected command execution');
+  };
   let globCases = 0;
   for (const path of paths) {
     for (const first of patterns) {
       for (const second of patterns) {
         const globs = [first, second];
         const config = {
+          ...defaults,
           testGlobs: globs,
           ignoredChanges: globs,
           globalChanges: globs,
@@ -263,10 +294,13 @@ try {
         assert.equal(matchesAny(path, globs), oldConfig.isTestFile(path, config));
         assert.equal(matchesAny(path, globs), oldConfig.ignoresChange(path, config));
         assert.equal(
-          isFullRunInput(path, { lockfileChanges: [] }, config),
+          isFullRunInput(path, { ...baseChanges, lockfileChanges: [] }, config),
           oldConfig.requiresFullRun(path, config),
         );
-        assert.equal(isFullRunInput(path, { lockfileChanges: [path] }, config), true);
+        assert.equal(
+          isFullRunInput(path, { ...baseChanges, lockfileChanges: [path] }, config),
+          true,
+        );
         assert.deepEqual(mappedTests(path, config), oldConfig.mappedTests(path, config));
         globCases++;
       }
@@ -276,13 +310,14 @@ try {
     globCases +
       ' ordered glob pairs and paths preserve classification, exemptions, full runs and duplicate dependency targets.',
   );
-  await compareWorktrees({ temp, original, current, baseline, sources });
+  await compareWorktrees({ temp, expose, original, current, baseline, sources });
   await compareTransitions({ temp, sources, expose, baseline, original, current });
   const [oldRecorder, newRecorder] = await Promise.all(
     sources.map((directory) =>
       expose(directory, 'record-modules.ts', ['fileReaders', 'readKind', 'recordLine']),
     ),
   );
+  assert(oldRecorder && newRecorder);
   assert.deepEqual(newRecorder.fileReaders, oldRecorder.fileReaders);
   let recorderCases = 1;
   for (const name of [...oldRecorder.fileReaders, 'file']) {
@@ -300,8 +335,8 @@ try {
       },
     ]) {
       assert.deepEqual(
-        observeCall(() => newRecorder.readKind(name, options)),
-        observeCall(() => oldRecorder.readKind(name, options)),
+        observeCall((): unknown => newRecorder.readKind(name, options)),
+        observeCall((): unknown => oldRecorder.readKind(name, options)),
       );
       recorderCases++;
     }
@@ -326,10 +361,10 @@ try {
       ['owner', 3, kind],
       ['owner', 'path', kind, 'extra'],
     ]) {
-      const args = [JSON.stringify(fields), 'record.jsonl'];
+      const args = [JSON.stringify(fields), 'record.jsonl'] as const;
       assert.deepEqual(
-        observeCall(() => newRecorder.recordLine(...args)),
-        observeCall(() => oldRecorder.recordLine(...args)),
+        observeCall((): unknown => newRecorder.recordLine(...args)),
+        observeCall((): unknown => oldRecorder.recordLine(...args)),
       );
       recorderCases++;
     }
@@ -344,7 +379,7 @@ try {
   const project = join(parent, 'app');
   mkdirSync(project, { recursive: true });
   const lockfiles = ['bun.lock', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'];
-  function seedLocks(directory, mask) {
+  function seedLocks(directory: string, mask: number) {
     for (const [i, file] of lockfiles.entries()) {
       const path = join(directory, file);
       if (mask & (1 << i)) writeFileSync(path, '');
@@ -393,22 +428,24 @@ try {
   const { recordUpdates: oldUpdates } = await expose(sources[0], 'bun.ts', ['recordUpdates']);
   const recordChanges = { changed: [], outside: [], ancestorLockfiles: [] };
   // Keep the same two open sessions across trials: each save starts with its own seed.
-  function recordWriter(api, seeded) {
+  function recordWriter(api: RecordsApi, seeded: boolean) {
     const basis = api.treeState(root, [], []).basis;
     const tests = seeded ? { second: { basis, inputs: {} }, retained: { basis, inputs: {} } } : {};
     writeFileSync(record, JSON.stringify({ version: 4, tests }));
     const session = api.openRecords(root, recordChanges, ['first', 'second']);
-    return (batch, settled) => {
-      if (api === original) session.save({ ...oldUpdates(batch, settled), changedAfterRun: [] });
+    return (batch: Map<string, OldState>, settled: boolean) => {
+      if ('records' in session)
+        session.save({ ...oldUpdates(batch, settled), changedAfterRun: [] });
       else session.save(projectOldMap(batch), [], settled);
       return readFileSync(record, 'utf8').replaceAll(basis, '<basis>');
     };
   }
-  const writers = [false, true].map((seeded) =>
-    [original, current].map((api) => recordWriter(api, seeded)));
+  const writers = [false, true].map(
+    (seeded) => [recordWriter(original, seeded), recordWriter(current, seeded)] as const,
+  );
   const states = [
     ...['running', 'excluded', 'skipped'].map((status) => ({ status })),
-    { status: 'passed', modules: new Set() },
+    { status: 'passed', modules: new Set<string>() },
     { status: 'passed', modules: new Set([input]) },
     { status: 'failed', modules: undefined },
     { status: 'failed', modules: new Set([input]) },
@@ -431,7 +468,7 @@ try {
   console.log(updatesCompared + ' serialized Bun cache updates match ' + baseline);
 
   const originalGit = await import(pathToFileURL(join(temp, 'src/git.ts')).href);
-  const git = (...args) => execFileSync('git', args, { cwd: root });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
   writeFileSync(join(directory, 'tracked'), 'initial');
   git('add', 'data/tracked');
   git('-c', 'user.name=Proof', '-c', 'user.email=proof@localhost', 'commit', '-qm', 'fixture');
@@ -440,30 +477,28 @@ try {
   writeFileSync(join(root, 'outside'), '');
   let gitCases = 0;
   for (const cwd of [root, directory]) {
-    for (const [operation, args] of [
-      ['changesSince', ['HEAD', false]],
-      ['changesSince', ['HEAD', true]],
-      ['changesWithStatus', ['HEAD']],
-      ['untrackedOutsideRoot', []],
-      ['untrackedAmong', [[]]],
-      ['untrackedAmong', [['new file']]],
-    ]) {
-      assert.deepEqual(
-        await currentGit[operation](cwd, ...args),
-        await originalGit[operation](cwd, ...args),
-        operation,
-      );
+    const probes: ((api: typeof currentGit) => Promise<unknown>)[] = [
+      (api) => api.changesSince(cwd, 'HEAD', false),
+      (api) => api.changesSince(cwd, 'HEAD', true),
+      (api) => api.changesWithStatus(cwd, 'HEAD'),
+      (api) => api.untrackedOutsideRoot(cwd),
+      (api) => api.untrackedAmong(cwd, []),
+      (api) => api.untrackedAmong(cwd, ['new file']),
+    ];
+    for (const probe of probes) {
+      assert.deepEqual(await probe(currentGit), await probe(originalGit), String(probe));
       gitCases++;
     }
   }
 
   const changeReaders = await Promise.all(sources.map((dir) => import(join(dir, 'changes.ts'))));
-  const gitFailure = async (call) => {
+  const gitFailure = async (call: () => unknown) => {
     try {
       await call();
       return undefined;
     } catch (error) {
-      return [error.name, error.code, error.message];
+      assert(error instanceof Error);
+      return [error.name, 'code' in error ? error.code : undefined, error.message] as const;
     }
   };
   for (const commit of ['missing-comparison', 'HEAD']) {
@@ -495,7 +530,7 @@ try {
           () => changeReaders[0].affectedChanges(root, base, 'bun'),
           () => changeReaders[1].affectedChanges(root, base, 'bun'),
         ],
-      ]) {
+      ] as const) {
         const first = await gitFailure(before);
         assert(first && first[2].includes('chosen baseとHEADの分岐点'), JSON.stringify(first));
         assert.deepEqual(await gitFailure(after), first);
@@ -509,13 +544,13 @@ try {
   const { selectQuality: previousSelection } = await import(
     pathToFileURL(join(temp, 'src/selection.ts')).href
   );
-  const defaults = readConfig(resolve(import.meta.dir, '..'));
+
   const quality = ['first', 'second'];
   let selections = 0;
-  for (const runner of ['bun', 'vitest']) {
+  for (const runner of ['bun', 'vitest'] as const) {
     for (const path of ['first', 'outside', 'nonexistent', 'mutator.accepted.json']) {
       for (let mask = 0; mask < 1024; mask++) {
-        const bit = (index) => Boolean(mask & (1 << index));
+        const bit = (index: number) => Boolean(mask & (1 << index));
         const config = {
           ...defaults,
           runner,
@@ -526,18 +561,20 @@ try {
         };
         const ctx = {
           root,
+          run: unexpectedRun,
           quality,
           config,
           verified: new Set(bit(4) ? [path] : []),
           changes: {
+            ...baseChanges,
             changed: [path],
             outside: bit(5) ? ['../x'] : [],
             lockfileChanges: [],
             untracked: bit(6) ? [path] : [],
           },
         };
-        async function observeSelection(select) {
-          const calls = [];
+        async function observeSelection(select: typeof selectQuality) {
+          const calls: unknown[] = [];
           const result = await select(ctx, {
             fullRunReason: bit(7) ? 'record unavailable' : undefined,
             async reach(changes, known) {
@@ -566,27 +603,44 @@ try {
   console.log(gitCases + ' Git observations and ' + selections + ' selections match ' + baseline);
   // Outside and unrecorded tests both run, but only unrecorded tests suppress the
   // untracked-file advice. Compare ordered selections and the actual console output.
-  const selectionApis = await Promise.all(sources.map((directory) =>
-    import(pathToFileURL(join(directory, 'selection.ts')).href)));
+  const selectionApis = await Promise.all(
+    sources.map((directory) => import(pathToFileURL(join(directory, 'selection.ts')).href)),
+  );
   for (const api of selectionApis) {
     const changed = ['first', 'ignored'];
     const ctx = {
-      root, quality, config: { ...defaults, runner: 'bun', dependencies: [], globalChanges: [], ignoredChanges: ['ignored', 'late'] },
-      verified: new Set(), changes: { changed, outside: [], untracked: [], lockfileChanges: [] },
+      root,
+      quality,
+      config: {
+        ...defaults,
+        runner: 'bun',
+        dependencies: [],
+        globalChanges: [],
+        ignoredChanges: ['ignored', 'late'],
+      },
+      verified: new Set(),
+      changes: { changed, outside: [], untracked: [], lockfileChanges: [] },
     };
-    const selected = await api.selectQuality(ctx, { async reach(requests) {
-      await Promise.resolve();
-      changed.push('late');
-      requests[1].targets.push('second');
-      return { reached: new Map(), unrecorded: [], always: [] };
-    } });
+    const selected = await api.selectQuality(ctx, {
+      async reach(requests: Change[]) {
+        await Promise.resolve();
+        changed.push('late');
+        requests[1]!.targets.push('second');
+        return { reached: new Map(), unrecorded: [], always: [] };
+      },
+    });
     assert.deepEqual(selected.files, quality);
     assert.deepEqual(selected.ignoredButUsed, []);
   }
-  console.log('Warnings use the requested paths and runner evidence even if the input list or explicit targets change during the query.');
+  console.log(
+    'Warnings use the requested paths and runner evidence even if the input list or explicit targets change during the query.',
+  );
   for (const api of selectionApis) {
     const ctx = {
-      root, quality, config: defaults, verified: new Set(),
+      root,
+      quality,
+      config: defaults,
+      verified: new Set(),
       changes: { changed: [], outside: [], untracked: [], lockfileChanges: [] },
     };
     const selected = await api.selectQuality(ctx, {
@@ -597,20 +651,34 @@ try {
   let evidenceCases = 0;
   for (const queried of [false, true]) {
     for (let mask = 0; mask < 64; mask++) {
-      const files = (shift) => quality.filter((_, index) => mask & (1 << (index + shift)));
-      const [unrecorded, outside, local] = [0, 2, 4].map(files);
+      const files = (shift: number) => quality.filter((_, index) => mask & (1 << (index + shift)));
+      const [unrecorded, outside, local] = [files(0), files(2), files(4)];
       for (const changed of [[], ['input'], ['input', 'input']]) {
         const ctx = {
-          root, config: { ...defaults, runner: 'bun', dependencies: [], ignoredChanges: [], globalChanges: [] },
-          quality, verified: new Set(), changes: { changed, outside: [], untracked: ['input'], lockfileChanges: [] },
+          root,
+          config: {
+            ...defaults,
+            runner: 'bun',
+            dependencies: [],
+            ignoredChanges: [],
+            globalChanges: [],
+          },
+          quality,
+          verified: new Set(),
+          changes: { changed, outside: [], untracked: ['input'], lockfileChanges: [] },
         };
         const observations = [];
         for (const [index, api] of selectionApis.entries()) {
           const reached = new Map([['input', local]]);
-          const evidence = { reached, unrecorded };
+          const evidence: { reached: typeof reached; unrecorded: string[]; always?: string[] } = {
+            reached,
+            unrecorded,
+          };
           if (index === 0 || outside.length) evidence.always = [...unrecorded, ...outside];
-          const selected = await api.selectQuality(ctx, { reach: async () => queried ? evidence : undefined });
-          const lines = [];
+          const selected = await api.selectQuality(ctx, {
+            reach: async () => (queried ? evidence : undefined),
+          });
+          const lines: string[] = [];
           const log = console.log;
           try {
             console.log = (line) => lines.push(line);
@@ -623,37 +691,71 @@ try {
         }
         assert.deepEqual(observations[1], observations[0]);
         if (queried && changed.length && !local.length) {
-          assert.equal(observations[0].selected.kind, 'all');
-          assert.equal(observations[0].lines.some(line => line.startsWith('未追跡のファイルが')), !unrecorded.length);
+          assert.equal(observations[0]!.selected.kind, 'all');
+          assert.equal(
+            observations[0]!.lines.some((line) => line.startsWith('未追跡のファイルが')),
+            !unrecorded.length,
+          );
         }
         evidenceCases++;
       }
     }
   }
-  console.log(evidenceCases + ' reach queries match, including skipped queries, selected order and untracked advice.');
+  console.log(
+    evidenceCases +
+      ' reach queries match, including skipped queries, selected order and untracked advice.',
+  );
   // One recorded edge per test. Count actual lookups independent of machine load.
   const sparsePaths = Array.from({ length: 512 }, (_, i) => 'src/' + i);
   const sparseQuality = sparsePaths.map((_, i) => 'test/' + i);
-  class CountedRecords extends Map {
+  class CountedRecords extends Map<string, Set<string>> {
     lookups = 0;
-    get(key) { this.lookups++; return super.get(key); }
+    get(key: string) {
+      this.lookups++;
+      return super.get(key);
+    }
   }
-  const sparseRecords = new CountedRecords(sparseQuality.map((file, i) => [file, new Set([sparsePaths[i]])]));
-  const sparse = await selectBunQuality({
-    root, config: { ...defaults, runner: 'bun', dependencies: [], globalChanges: [], ignoredChanges: [] },
-    quality: sparseQuality, verified: new Set(),
-    changes: { changed: sparsePaths, outside: [], untracked: [], lockfileChanges: [] },
-  }, sparseRecords);
+  const sparseRecords = new CountedRecords(
+    sparseQuality.map((file, i) => [file, new Set([sparsePaths[i]!])]),
+  );
+  const sparse = await selectBunQuality(
+    {
+      root,
+      run: unexpectedRun,
+      config: {
+        ...defaults,
+        runner: 'bun',
+        dependencies: [],
+        globalChanges: [],
+        ignoredChanges: [],
+      },
+      quality: sparseQuality,
+      verified: new Set(),
+      changes: {
+        ...baseChanges,
+        changed: sparsePaths,
+        outside: [],
+        untracked: [],
+        lockfileChanges: [],
+      },
+    },
+    sparseRecords,
+  );
   assert.equal(sparse.kind, 'some');
   assert.deepEqual(sparse.files, sparseQuality);
   assert.equal(sparseRecords.lookups, sparseQuality.length);
-  console.log('512 distinct changes and 512 tests select the same ordered list with 512 dependency-map lookups.');
+  console.log(
+    '512 distinct changes and 512 tests select the same ordered list with 512 dependency-map lookups.',
+  );
   // Keep the reach request, diagnostics and their path order visible across changes.
   const mixed = ['nonexistent', 'outside', 'first', 'assurance', 'mutator.accepted.json'];
   let mixedCases = 0;
-  for (const runner of ['bun', 'vitest']) {
+  for (const runner of ['bun', 'vitest'] as const) {
     const config = {
-      ...defaults, runner, globalChanges: ['outside'], ignoredChanges: ['nonexistent'],
+      ...defaults,
+      runner,
+      globalChanges: ['outside'],
+      ignoredChanges: ['nonexistent'],
       assurance: [{ path: 'assurance', reason: 'fixture' }],
       dependencies: [{ inputs: ['first'], tests: ['assurance'] }],
     };
@@ -661,11 +763,21 @@ try {
       const chosen = mixed.filter((_, index) => mask & (1 << index));
       for (const changed of [chosen, chosen.toReversed(), chosen.concat(chosen)]) {
         const ctx = {
-          root, quality, config, verified: new Set(['assurance']),
-          changes: { changed, outside: [], lockfileChanges: [], untracked: ['nonexistent'] },
+          root,
+          run: unexpectedRun,
+          quality,
+          config,
+          verified: new Set(['assurance']),
+          changes: {
+            ...baseChanges,
+            changed,
+            outside: [],
+            lockfileChanges: [],
+            untracked: ['nonexistent'],
+          },
         };
-        async function observe(select) {
-          const calls = [];
+        async function observe(select: typeof selectQuality) {
+          const calls: unknown[] = [];
           const result = await select(ctx, {
             async reach(changes, known) {
               calls.push([changes, known]);
@@ -739,7 +851,7 @@ try {
   } finally {
     chmodSync(ignored, 0o700);
   }
-  const classes = await classification(root, scanConfig);
+  const classes = await classification(root, scanConfig, unexpectedRun);
   assert.deepEqual(classes, await oldClassification(root, scanConfig));
   assert.deepEqual(classes.quality, ['real.test.ts']);
   assert.deepEqual(mutationTestFiles(root), bunTestFiles(root).sort());
@@ -760,19 +872,20 @@ try {
     '["real.test.ts"]',
     'bad\n' + 'x'.repeat(220),
   ]) {
-    async function collectWith(classify) {
-      const calls = [];
+    async function collectWith(classify: typeof classification) {
+      const calls: unknown[] = [];
       try {
         const result = await classify(
           root,
           { ...scanConfig, collect: ['probe'] },
           async (...args) => {
             calls.push(args);
-            return { stdout };
+            return { stdout, stderr: '', code: 0, signal: null };
           },
         );
         return { calls, result };
       } catch (error) {
+        assert(error instanceof Error);
         return { calls, error: [error.name, error.message] };
       }
     }
@@ -787,28 +900,36 @@ try {
   const observedChanges = await Promise.all(
     mutations.map((api) => api.changesOutsideImprovement(root, { ...scanConfig, base: 'HEAD' })),
   );
-  assert(observedChanges[0].some((reason) => reason.includes('削除')));
+  assert(observedChanges[0].some((reason: string) => reason.includes('削除')));
   assert.deepEqual(observedChanges[1], observedChanges[0]);
   console.log('10 collector outputs and 1 mutation change list match ' + baseline);
 
   const vitestAdapters = await Promise.all(
     sources.map((directory) => expose(directory, 'vitest.ts', ['reachByVitest'])),
   );
+  const [oldVitest, newVitest] = vitestAdapters;
+  assert(oldVitest && newVitest);
   let reachCases = 0;
   for (const records of [false, true]) {
     for (const graph of [[], ['q'], ['a'], ['a', 'a'], ['q', 'a'], ['unknown']]) {
       for (const saved of [[], ['q'], ['a'], ['q', 'a']]) {
         for (const sentinel of [[], ['q'], ['a'], ['a', 'q']]) {
-          async function reach(api) {
-            const calls = [];
-            const config = { experimental: { recordDependencies: records } };
+          async function reach(api: HistoricalModule<'reachByVitest'>) {
+            const calls: unknown[] = [];
+            const config: { experimental: { recordDependencies: boolean }; related?: string[] } = {
+              experimental: { recordDependencies: records },
+            };
             const context = {
               config,
               async getRelevantTestSpecifications() {
                 const record = config.experimental.recordDependencies;
-                const paths = config.related;
+                const paths = config.related!;
                 calls.push([record, paths]);
-                const files = paths[0].endsWith('/runtime.mjs') ? sentinel : record ? saved : graph;
+                const files = paths[0]!.endsWith('/runtime.mjs')
+                  ? sentinel
+                  : record
+                    ? saved
+                    : graph;
                 return files.map((moduleId) => ({ moduleId }));
               },
             };
@@ -825,13 +946,14 @@ try {
               );
               return { calls, result };
             } catch (error) {
+              assert(error instanceof Error);
               return { calls, error: [error.name, error.message] };
             }
           }
-          const original = await reach(vitestAdapters[0]);
+          const original = await reach(oldVitest);
           assert(original.calls.length > 0);
           assert.equal(Boolean(original.error), graph.includes('unknown'));
-          assert.deepEqual(await reach(vitestAdapters[1]), original);
+          assert.deepEqual(await reach(newVitest), original);
           reachCases++;
         }
       }
@@ -854,14 +976,24 @@ try {
     prepare: ['prepare'],
   };
   const accepted = join(root, 'mutator.accepted.json');
-  async function simulateMutation(api, statuses, key, config = mutationConfig, overrides = []) {
-    const calls = [];
-    async function run(argv, options) {
+  async function simulateMutation(
+    api: HistoricalModule<'mutationByKey' | 'mutation'>,
+    statuses: string[],
+    key?: string,
+    config: typeof mutationConfig = mutationConfig,
+    overrides: Record<string, unknown>[] = [],
+  ) {
+    const calls: unknown[] = [];
+    async function run(
+      argv: string[],
+      options: { cwd?: string; stdout?: string; allowFailure?: boolean },
+    ) {
       // argv and output policy are part of the observable contract.
       calls.push([argv, options.cwd, options.stdout, options.allowFailure]);
       if (argv[0] === 'collect') return { stdout: JSON.stringify([lang]) };
       if (argv[0] === 'prepare') return {};
       const dir = argv[argv.indexOf('--report-dir') + 1];
+      assert(dir);
       mkdirSync(dir, { recursive: true });
       const spot = { line: 1, column: 1 };
       const mutant = {
@@ -874,14 +1006,21 @@ try {
         join(dir, 'mutation.json'),
         JSON.stringify({
           files: {
-            [lang]: { source: '1', mutants: statuses.map((status, i) => ({ ...mutant, status, replacement: String(i + 2), ...overrides[i] })) },
+            [lang]: {
+              source: '1',
+              mutants: statuses.map((status, i) => ({
+                ...mutant,
+                status,
+                replacement: String(i + 2),
+                ...overrides[i],
+              })),
+            },
           },
         }),
       );
       return {};
     }
-    const execute =
-      api === oldMutator && key !== undefined ? api.mutationByKey : api.mutation;
+    const execute = api === oldMutator && key !== undefined ? api.mutationByKey : api.mutation;
     try {
       return {
         calls,
@@ -892,6 +1031,7 @@ try {
         }),
       };
     } catch (error) {
+      assert(error instanceof Error);
       return { calls, error: [error.name, error.message] };
     }
   }
@@ -916,7 +1056,8 @@ try {
     ]) {
       for (const key of [undefined, 'k', 'absent']) {
         const before = await simulateMutation(oldMutator, [status], key);
-        const savedReason = () => existsSync(accepted) ? readFileSync(accepted, 'utf8') : undefined;
+        const savedReason = () =>
+          existsSync(accepted) ? readFileSync(accepted, 'utf8') : undefined;
         assert.equal(savedReason(), stored);
         if (stored === undefined && key === 'k' && status === 'Killed') {
           assert.equal(before.result.verdict, 'killed');
@@ -933,8 +1074,13 @@ try {
   // the checker inputs in order, and which rows are suppressed by a type error on that key.
   const checker = join(root, 'node_modules/@mizchi/mutator-typecheck');
   mkdirSync(checker, { recursive: true });
-  writeFileSync(join(checker, 'package.json'), JSON.stringify({ main: './bun.js', type: 'module' }));
-  writeFileSync(join(checker, 'bun.js'), `
+  writeFileSync(
+    join(checker, 'package.json'),
+    JSON.stringify({ main: './bun.js', type: 'module' }),
+  );
+  writeFileSync(
+    join(checker, 'bun.js'),
+    `
     import { appendFileSync } from 'node:fs';
     import { join } from 'node:path';
     export function createBunChecker({ root }) {
@@ -946,26 +1092,47 @@ try {
         },
         close() { log('close'); }
       };
-    }`);
-  rmSync(accepted, {force: true});
+    }`,
+  );
+  rmSync(accepted, { force: true });
   writeFileSync(join(root, 'tsconfig.json'), '{}');
-  mkdirSync(join(root, 'scripts/feedback-loop'), {recursive: true});
+  mkdirSync(join(root, 'scripts/feedback-loop'), { recursive: true });
   writeFileSync(join(root, 'scripts/feedback-loop/mutation-preload.ts'), '');
   const bunConfig = { ...mutationConfig, runner: 'bun', bunArgs: [], bunWorkers: 1, testArgs: [] };
-  async function duplicate(api, statuses, key) {
+  async function duplicate(
+    api: HistoricalModule<'mutationByKey' | 'mutation'>,
+    statuses: string[],
+    key?: string,
+  ) {
     const file = join(root, 'checker.log');
     writeFileSync(file, '');
     const response = await simulateMutation(api, statuses, key, bunConfig);
     assert(!response.error, JSON.stringify(response.error));
-    return { ...response, checked: readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(x => JSON.parse(x)) };
+    return {
+      ...response,
+      checked: readFileSync(file, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((x) => JSON.parse(x)),
+    };
   }
-  for (const statuses of [['Killed','Survived','Timeout'], ['Survived','Killed','Timeout'], ['NoCoverage','Survived']]) {
+  for (const statuses of [
+    ['Killed', 'Survived', 'Timeout'],
+    ['Survived', 'Killed', 'Timeout'],
+    ['NoCoverage', 'Survived'],
+  ]) {
     for (const key of [undefined, 'k']) {
       const before = await duplicate(oldMutator, statuses, key);
       assert.deepEqual(await duplicate(newMutator, statuses, key), before);
       if (key === undefined) {
-        assert.deepEqual(before.result, {survived: [], uncovered: [], timedOut: [], errors: []});
-        assert.deepEqual(before.checked, [statuses.flatMap((s,i) => ['Survived','NoCoverage'].includes(s) ? [String(i+2)] : []), 'close']);
+        assert.deepEqual(before.result, { survived: [], uncovered: [], timedOut: [], errors: [] });
+        assert.deepEqual(before.checked, [
+          statuses.flatMap((s, i) =>
+            ['Survived', 'NoCoverage'].includes(s) ? [String(i + 2)] : [],
+          ),
+          'close',
+        ]);
       } else if (statuses[0] === 'Killed') {
         assert.deepEqual(before.checked, []);
         assert.equal(before.result.verdict, 'killed');
@@ -976,17 +1143,23 @@ try {
       }
     }
   }
-  console.log('Duplicate mutation keys: both versions query only the first keyed row; a list-mode type error suppresses every row sharing its key, even a timeout.');
+  console.log(
+    'Duplicate mutation keys: both versions query only the first keyed row; a list-mode type error suppresses every row sharing its key, even a timeout.',
+  );
   // Selecting by key early would mask an invalid location in an unrelated later row.
   for (const api of [oldMutator, newMutator]) {
     const result = await simulateMutation(api, ['Killed', 'Timeout'], 'k', mutationConfig, [
       {},
-      { id: 'other', location: { start: {line: 8, column: 1}, end: {line: 8, column: 2} } },
+      { id: 'other', location: { start: { line: 8, column: 1 }, end: { line: 8, column: 2 } } },
     ]);
     assert.equal(result.error?.[1], 'mutatorの報告の行がソースにありません: 8');
   }
-  console.log('A keyed mutation request rejects an unrelated later row with an out-of-source position in both versions.');
-  const reports = await Promise.all(sources.map((dir) => expose(dir, 'mutator.ts', ['readJudged'])));
+  console.log(
+    'A keyed mutation request rejects an unrelated later row with an out-of-source position in both versions.',
+  );
+  const reports = await Promise.all(
+    sources.map((dir) => expose(dir, 'mutator.ts', ['readJudged'])),
+  );
   // The public run API carries the instrumentation-time original, while its MTE
   // reporter reads source from disk. Both readers intentionally use that report.
   const mutatorRequire = createRequire(import.meta.resolve('@mizchi/mutator'));
@@ -995,32 +1168,56 @@ try {
   const sourceFile = join(temp, sourceName);
   const source = 'export const value = (n: number) => n + 1;';
   writeFileSync(sourceFile, source);
-  const mutant = instrument(sourceFile, source, { arid: false }).mutants.find(m => m.replacement === 'n - 1');
+  const mutant = instrument(sourceFile, source, { arid: false }).mutants.find(
+    (m: { replacement: string }) => m.replacement === 'n - 1',
+  );
   assert.equal(mutant.original, 'n + 1');
   for (const operator of ['+', '-']) {
     writeFileSync(sourceFile, source.replace('+', operator));
-    const report = formatMutationTestingJson({ scope: 'all', entries: [
-      { mutant, status: 'Survived', killedBy: [], coveredBy: [] },
-    ] }, temp);
+    const report = formatMutationTestingJson(
+      {
+        scope: 'all',
+        executed: 1,
+        dryRunFiles: [],
+        score: 0,
+        durationMs: 0,
+        notRun: { sampled: 0, budget: 0 },
+        entries: [{ source: 'run', mutant, status: 'Survived', killedBy: [], coveredBy: [] }],
+      },
+      temp,
+    );
     writeFileSync(join(temp, 'mutation.json'), JSON.stringify(report));
     for (const [i, api] of reports.entries()) {
-      const [row] = i === 0 ? api.readJudged({ report: temp, path: sourceName }) : api.readJudged(temp, sourceName);
+      const [row] =
+        i === 0
+          ? api.readJudged({ report: temp, path: sourceName })
+          : api.readJudged(temp, sourceName);
       assert.equal(row.item.original, 'n ' + operator + ' 1');
       assert.equal(row.item.key, mutant.key);
     }
   }
-  console.log('Real mutator 0.5.5 instrumented n + 1; after editing the source, its JSON and both readers report n - 1 for the same key.');
+  console.log(
+    'Real mutator 0.5.5 instrumented n + 1; after editing the source, its JSON and both readers report n - 1 for the same key.',
+  );
   const spot = { line: 2, column: 1 };
   const beyondSource = {
-    id: 'k', mutatorName: 'probe', replacement: '', status: 'Killed',
+    id: 'k',
+    mutatorName: 'probe',
+    replacement: '',
+    status: 'Killed',
     location: { start: spot, end: spot },
   };
   for (const [index, api] of reports.entries()) {
-    function inspectMutants(mutants) {
-      writeFileSync(join(temp, 'mutation.json'), JSON.stringify({
-        files: { [lang]: { source: '1', mutants } },
-      }));
-      return index === 0 ? api.readJudged({ report: temp, path: lang }) : api.readJudged(temp, lang);
+    function inspectMutants(mutants: unknown[]) {
+      writeFileSync(
+        join(temp, 'mutation.json'),
+        JSON.stringify({
+          files: { [lang]: { source: '1', mutants } },
+        }),
+      );
+      return index === 0
+        ? api.readJudged({ report: temp, path: lang })
+        : api.readJudged(temp, lang);
     }
     // Processing the first item individually would lose the later shape error.
     assert.throws(() => inspectMutants([beyondSource, {}]), /壊し方の形が想定と違います/);
@@ -1028,14 +1225,14 @@ try {
   }
   console.log('Both mutation readers validate every shape before looking up source positions.');
 
-
   const { readConfig: originalConfig } = await import(
     pathToFileURL(join(temp, 'src/config.ts')).href
   );
-  function configurationResult(read) {
+  function configurationResult(read: typeof readConfig) {
     try {
       return { value: read(root) };
     } catch (error) {
+      assert(error instanceof Error);
       return { name: error.name, message: error.message };
     }
   }
@@ -1056,7 +1253,7 @@ try {
     [{ path: 'x', reason: 'r' }],
     [{ inputs: ['x'], tests: ['t'] }],
   ];
-  for (const runner of ['bun', 'vitest']) {
+  for (const runner of ['bun', 'vitest'] as const) {
     for (const key of [...Object.keys(defaults), 'extra']) {
       for (const value of configValues) {
         const config = {
@@ -1098,6 +1295,7 @@ try {
   for (const api of [original, current]) {
     const restored = observe(api, fixtures.current, 'restored');
     assert.deepEqual(restored, observe(api, fixtures.current, 'unchanged'));
+    assert(typeof restored.saved === 'string');
     assert(Object.hasOwn(JSON.parse(restored.saved).tests, 'first'));
   }
   console.log(
@@ -1109,7 +1307,7 @@ try {
     const changes = { changed: [], outside: [], ancestorLockfiles: [] };
     seedRecord('current', api.treeState(root, [], []).basis);
     const session = api.openRecords(root, changes, tests);
-    const saveOne = (name, inputs = [], writer = session) => {
+    const saveOne = (name: string, inputs: string[] = [], writer = session) => {
       const ran = new Map([[name, new Set(inputs)]]);
       if (api === original) writer.save({ ran, failed: [], changedAfterRun: [] });
       else writer.save(ran, [], true);
@@ -1154,10 +1352,10 @@ try {
     } finally {
       rmSync(path, { force: true });
     }
-
   }
-  console.log('Both writers preserve prior bytes on a temporary-write failure. Retrying the same update reproduces its bytes; disjoint saves do not accumulate on one session or across overlapping sessions.');
-
+  console.log(
+    'Both writers preserve prior bytes on a temporary-write failure. Retrying the same update reproduces its bytes; disjoint saves do not accumulate on one session or across overlapping sessions.',
+  );
 
   // The relay counts bytes drained after exit. It cannot infer when those bytes
   // were written. End the writer before draining, with the entire input queued.
