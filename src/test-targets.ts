@@ -46,8 +46,7 @@ function parseJson(text: string, source: string): unknown {
   }
 }
 
-function nearestBin(repo: string, name: string) {
-  const top = gitRoot(repo);
+function nearestBin(repo: string, top: string, name: string) {
   for (let directory = repo; ; directory = dirname(directory)) {
     const candidate = join(directory, 'node_modules/.bin', name);
     if (existsSync(candidate)) {
@@ -107,11 +106,17 @@ function outsideOf(repo: string, tests: string[], listed: string[]) {
   return tests.filter((path) => !included.has(canonical(join(repo, path))));
 }
 
-function typecheck(repo: string, config: FeedbackConfig, tsconfigs: string[], tests: string[]) {
+function typecheck(
+  repo: string,
+  top: string,
+  config: FeedbackConfig,
+  tsconfigs: string[],
+  tests: string[],
+) {
   if (tsconfigs.length === 0) {
     return { unchecked: '型検査のtsconfigが指定されていません' } satisfies Unchecked;
   }
-  const tsc = nearestBin(repo, 'tsc');
+  const tsc = nearestBin(repo, top, 'tsc');
   if (tsc !== undefined) {
     const projects = tscProjects(tsc, repo, tsconfigs);
     const listed = projects.flatMap((project) =>
@@ -186,7 +191,7 @@ function linted(linter: string, bin: string, path: string, repo: string) {
   return linter !== 'eslint' || eslintHasEnabledRule(bin, path, repo);
 }
 
-function lint(repo: string, options: TestTargetOptions, tests: string[]) {
+function lint(repo: string, top: string, options: TestTargetOptions, tests: string[]) {
   const { linter, lintPaths } = options;
   if (linter === undefined) {
     return { unchecked: 'lintのコマンドが指定されていません' } satisfies Unchecked;
@@ -196,7 +201,7 @@ function lint(repo: string, options: TestTargetOptions, tests: string[]) {
       unchecked: `${linter}の対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです`,
     } satisfies Unchecked;
   }
-  const bin = nearestBin(repo, linter);
+  const bin = nearestBin(repo, top, linter);
   if (bin === undefined) {
     return {
       unchecked: `node_modules/.bin/${linter}が見つからないため、lintの対象は確かめられません`,
@@ -227,10 +232,11 @@ export async function testTargets(repo: string, options: TestTargetOptions, run:
   }
   const config = readConfig(repo);
   const { all } = await classification(repo, config, run);
+  const top = gitRoot(repo);
   console.log(
     JSON.stringify({
-      typecheck: typecheck(repo, config, options.tsconfigs, all),
-      lint: lint(repo, options, all),
+      typecheck: typecheck(repo, top, config, options.tsconfigs, all),
+      lint: lint(repo, top, options, all),
     }),
   );
 }

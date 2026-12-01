@@ -170,9 +170,9 @@ lintは、テストのファイルごとに次のように調べます。lintの
 
 - 引数の誤り。`--linter`を渡して`--lint-path`を渡さない場合と、`--lint-path`を`--linter`なしで渡す場合を含む
 - `.feedback-loop.json`を読めないとき、分類の失敗
-- `tsc`と`bun check`の0以外の終了。`--showConfig`と`--print-config`の出力をJSONとして読めないときを含む
+- `tsc`と`bun check`の0以外の終了。`--showConfig`の出力をJSONとして読めないときを含む
 - lintの0と1以外の終了。診断にlintの出力を含める
-- ESLintの`--print-config`の0以外の終了
+- ESLintの`--print-config`の0以外の終了と、その出力をJSONとして読めないとき
 
 ## ファイルの配置と接続
 
