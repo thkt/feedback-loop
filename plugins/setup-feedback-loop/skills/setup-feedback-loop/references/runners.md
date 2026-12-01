@@ -34,6 +34,30 @@ Bunの記録器は、テストが読み込んだモジュールに加えて、`n
 
 ドキュメントや作業メモのように、どのテストも読まないファイルは`ignoredChanges`へ指定する。指定がないと、そのファイルを変えるたびに全qualityを実行する。テストが通常のファイル読込みで読むファイルを`ignoredChanges`へ入れない。Vitestでは、そのファイルは依存関係に現れないため、変更しても選ばれないまま成功になる。Bunでも、記録器が拾えない読み込みで読むファイルは同じである。そのファイルは`dependencies`で対応を指定する。`ignoredChanges`に当たる変更が、`globalChanges`か`dependencies`に当たるか、依存関係でテストに届くと、`check:affected`はテストを実行する前に`ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: <パス>`を表示する。依存関係に現れない読み込みの食い違いは、この表示に出ない。
 
+導入時には、どのテストにも届かないファイルを探し、`ignoredChanges`の候補として挙げる。探すのは、導入の手順で最初の全件の`check:affected`が終了0で終わった後である。この実行は全qualityを実行するため、依存記録が全qualityの分そろう。探す対象は、`--repo`のディレクトリで`git ls-files --cached --others --exclude-standard`が返すファイルである。`--repo`の外の変更は、全qualityへ広げる理由にならない（[Gitのルートより下のpackage](contract.md#gitのルートより下のpackage)）。対象から、次のファイルをすべて除く。
+
+- `testGlobs`に当たるファイル
+- `globalChanges`に当たるファイルと、`dependencies`の`inputs`に当たるファイル
+- `package.json`、lockfile、`tsconfig.json`、`.feedback-loop.json`、`scripts/feedback-loop/`の下のファイル。これらは`ignoredChanges`に入れても、変えると全qualityを実行する
+- すでに`ignoredChanges`に当たるファイル
+- 壊し方の記録ファイル`mutator.accepted.json`
+
+残ったファイルから、runnerごとに次の方法で候補を挙げる。
+
+| runner | 候補の挙げ方 |
+| --- | --- |
+| Bun | `.feedback-loop-records/records.json`の`tests`の下で、どのテストファイルの`inputs`にも鍵として無いパスを候補にする。鍵は、テストが読んだファイルの`--repo`からの相対パスである。パスの後ろにNUL文字と`list`か`tree`が付いた鍵は、ディレクトリの一覧を表す。JSONでは`\u0000list`のように表示される。この鍵はファイルのパスと照らさない |
+| Vitest | ファイルを1つずつ`vitest related <パス> --run --passWithNoTests -t '^feedback-loop-never-matches$'`へ渡し、`No affected test files found`を表示したパスを候補にする。`.feedback-loop.json`の`testArgs`も渡す。`-t`の正規表現はどのテスト名にも当たらないため、テストの本体は実行しない。ただし、届く先のテストファイルはimportする。費用はファイル1つにつきVitestの起動1回である。`experimental.recordDependencies`を有効にしたrepoでは、Vitestはこの照会で依存記録だけを使う |
+
+候補には、テストが読むファイルも入りうる。ファイル読込みと子プロセスで読むファイルは、Vitestのimport graphに現れない。Bunの記録にも、記録器が拾えない読み込みで読むファイルは現れない。候補には、テストではなくテストの実行系が読むファイルも入りうる。Bunのpreloadとそのimport先、Vitestの`globalSetup`、実行系が自動で読む`.env`の類がこれに当たる。そのため、候補を読まずに`ignoredChanges`へ入れない。入れると、そのファイルを変えても、テストが選ばれないまま成功になる。テストが読むファイルでは読むテストが、テストの実行系が読むファイルでは全qualityが選ばれない。導入担当は候補をすべて読み、テストからの参照を検索して、次の表で扱いを決める。参照を検索する先には、`bunfig.toml`の`[test]`の`preload`と、`vitest.config.*`の`globalSetup`と`setupFiles`も含める。テストの実行系へ引数で渡す`--preload`も含める。その引数は、package.jsonのtest scriptと、`.feedback-loop.json`の`testArgs`と`bunArgs`に書かれる。テストの実行系が読むファイルは、テストのコードを検索しても見つからない。
+
+| 候補を読むもの | 扱い |
+| --- | --- |
+| どのテストもテストの実行系も読まない | `ignoredChanges`へ足す |
+| テストの実行系が読む | `globalChanges`へ足す。そのファイルは全qualityの結果を変える。`ignoredChanges`へ入れると、変えてもqualityが選ばれないまま成功になる |
+| qualityのテストが読む | `dependencies`で、そのファイルと読むテストの対応を指定する |
+| assuranceのテストだけが読む | `ignoredChanges`と`dependencies`のどちらにも足さず、候補のまま残す。`check:affected`はassuranceを実行しないため、Bunの依存記録にassuranceの記録は無く、qualityへの`dependencies`でも対応を指定できない。テストが読むファイルなので、`ignoredChanges`にも入れない。残したファイルを変えると、`check:affected`は全qualityを実行する |
+
 qualityのテストがassuranceのテストファイルを通常のファイル読込みで読む場合も、`dependencies`で対応を指定する。assuranceのテストファイルの変更は全qualityへ広がらないため、指定がないと、そのqualityは選ばれないまま成功になる。Vitestでは、assuranceのテストだけがimportするファイルも同じである。qualityのテストが、そのファイルをimport文以外の方法で使う場合は、`dependencies`で対応を指定する。ファイル読込み、子プロセス、`require`、実行時に組み立てたパスのimportがこれに当たる。
 
 ## Vitestの収集用コマンド

@@ -204,11 +204,48 @@ async function compareHooks({ sources, expose }) {
   );
 }
 
-function compareSetup({ temp, baseline }, distribution) {
+function compareSetupOutput(entries, root, args) {
+  const results = entries.map(entry => {
+    const result = spawnSync(process.execPath, [entry, ...args], { cwd: root, encoding: 'utf8', timeout: 15000 });
+    assert.ifError(result.error);
+    return { code: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr };
+  });
+  assert.deepEqual(results[1], results[0], JSON.stringify(args));
+  return results[0];
+}
+
+function compareTargetReports(entries, root) {
+  for (const file of ['first.test.ts', 'other.test.ts']) writeFileSync(join(root, file), '');
+  const bin = join(root, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'tsc'), '#!/bin/sh\nif [ "$1" = --showConfig ]; then echo "{}"; else echo "$PWD/first.test.ts"; fi\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'eslint'), `#!/bin/sh\nif [ "$1" = --print-config ]; then echo '{"rules":{"x":"error"}}'; fi\n`, { mode: 0o755 });
+  const typeArgs = ['--tsconfig', 'a.json', '--tsconfig', 'b.json'];
+  const lintArgs = ['--linter', 'eslint', '--lint-path', 'first.test.ts', '--lint-path', 'missing'];
+  const run = args => compareSetupOutput(entries, root, ['test-targets', '--repo', root, ...args]);
+  const result = run([...typeArgs, ...lintArgs]);
+  assert.equal(result.code, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.typecheck, { checker: 'tsc', tsconfigs: ['a.json', 'b.json'], outside: ['other.test.ts'] });
+  assert.deepEqual(report.lint, { linter: 'eslint', outside: ['other.test.ts'] });
+  for (const args of [['--lint-path', '.'], ['--linter', 'eslint'], ['--tsconfig', root], [...lintArgs, '--linter', 'biome']]) {
+    assert.equal(run(args).code, 1);
+  }
+}
+
+function compareSetup({ temp }) {
   // Use the distributed executable without importing or substituting its option parser.
   const repo = resolve(import.meta.dir, '..');
   const installed = 'plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs';
-  const before = join(distribution, installed);
+  // Help, error diagnostics and the new test-targets operation belong to this main revision.
+  const setupBaseline = 'ea284c72403a217f3fa63b3f115211603b76b184';
+  const before = join(temp, 'main-setup', 'setup.mjs');
+  mkdirSync(join(temp, 'main-setup'));
+  for (const file of ['setup.mjs', 'runtime.mjs']) {
+    const path = installed.replace('setup.mjs', file);
+    writeFileSync(join(temp, 'main-setup', file), execFileSync('git', ['show', setupBaseline + ':' + path], { cwd: repo }));
+  }
+  const entries = [before, join(repo, installed)];
   const setupRoot = join(temp, 'setup-cli');
   mkdirSync(setupRoot);
   execFileSync('git', ['init', '-q', setupRoot]);
@@ -220,6 +257,7 @@ function compareSetup({ temp, baseline }, distribution) {
     'apply --update',
     'install',
     'compare-tests',
+    'test-targets',
     'bogus',
     'toString',
   ]) {
@@ -235,20 +273,11 @@ function compareSetup({ temp, baseline }, distribution) {
       ['--package', '--repo', setupRoot],
       ['--feedback-command', '--repo', setupRoot],
     ]) {
-      const observations = [before, join(repo, installed)].map((entry) => {
-        const result = spawnSync(process.execPath, [entry, name, ...args], {
-          cwd: setupRoot,
-          encoding: 'utf8',
-          timeout: 15000,
-        });
-        assert.ifError(result.error);
-        return [result.status, result.signal, result.stdout, result.stderr];
-      });
-      assert.deepEqual(...observations, JSON.stringify([name, args]));
+      compareSetupOutput(entries, setupRoot, [name, ...args]);
       argvCases++;
     }
   }
-  console.log(argvCases + ' distributed setup CLI results match ' + baseline);
+  console.log(argvCases + ' distributed setup CLI results match ' + setupBaseline);
 
   // A historical implementation really falls below the target. Exercise it without
   // substituting it into the user's worktree or changing its dependencies.
@@ -267,6 +296,7 @@ function compareSetup({ temp, baseline }, distribution) {
       testGlobs: ['**/*.test.ts'],
     }),
   );
+  compareTargetReports(entries, setupRoot);
   commitFixture(setupRoot);
   const results = [smallRuntime, join(repo, runtimePath)].map((entry) =>
     spawnSync(process.execPath, [entry, 'mutation', '--check-changes'], {
@@ -779,7 +809,7 @@ export async function compareTransitions(context) {
   await compareBatches(context);
   await compareTermination(context);
   await compareHooks(context);
-  compareSetup(context, distribution);
+  compareSetup(context);
   interruptedApply(context, distribution);
   await compareVersions(context);
   lostSave(context);
