@@ -18,6 +18,7 @@ CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である�
 1. `inspect --repo /absolute/project`で既存構成を調べる。
    - `--repo`には対象の`package.json`があるディレクトリを渡す。Gitのルートより下にある場合の扱いは[呼出し仕様](references/contract.md#gitのルートより下のpackage)で確かめる。
    - 次の項目を実際のコードへ照合する：package manager・runtime・lockfile、lint・formatter・型検査・参照解析、通常テストの収集と準備、全体check・coverage・build・CI。
+   - 型検査のコマンドが使うtsconfigと、lintのコマンドが使うlintと検査するパスを控える。手順7の[型検査とlintの対象の照合](references/contract.md#型検査とlintの対象の照合)に渡す。lintのコマンドが設定のファイルを引数で指定するか、自前のスクリプトでlintを呼ぶ場合は、その設定とスクリプトも控える。
    - `packageManagerFrom`が`null`でなければ、祖先のlockfileで判定している。対象のpackageが、そのlockfileを持つworkspaceに属することを、workspaceの定義（`package.json`の`workspaces`、`pnpm-workspace.yaml`）で確かめる。属していなければ、導入を進めず利用者へ確認する。
    - 不明な項目は採用済みと推測しない。
    - `inspect`の`base`が`null`のrepoや、既定ブランチ以外へ取り込むrepoでは、比較元を利用者に確かめ、手順3で用意する`.feedback-loop.json`の[`base`](references/contract.md#導入設定)へ指定する。
@@ -52,11 +53,12 @@ CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である�
 7. 導入した反復コマンドの動作を確かめる。
    - `check:affected`を実行し、全qualityが実行され、assuranceが実行されないことを確かめる。Bunではその成功で、テストファイルごとの分離と`bunWorkers`の並列数での互換性も確かめる。
    - 全件の`check:affected`が終了0で終わった後に、[関連選択を補う](references/runners.md#関連選択を補う)に従い、どのテストにも届かないファイルを`ignoredChanges`の候補として挙げる。候補をすべて読み、扱いを決める。
-   - 候補と扱いを、パス・種類・理由の3列の表にまとめ、完了の報告で利用者に示す。種類は「`ignoredChanges`に足した」「`globalChanges`に足した」「`dependencies`に足した」「残した」のどれかである。導入のほかの操作の結果を同じ報告に示す場合は、同じ列の行として並べる。
+   - 候補と扱いを、パス・種類・理由の3列の表にまとめ、完了の報告で利用者に示す。種類は「`ignoredChanges`に足した」「`globalChanges`に足した」「`dependencies`に足した」「残した」のどれかである。`test-targets`の結果も、同じ表に同じ列の行として並べる。
+   - 全件の`check:affected`が終了0で終わった後に、[型検査とlintの対象の照合](references/contract.md#型検査とlintの対象の照合)の`test-targets`へ、手順1で控えたtsconfig・lint・lintが検査するパスを渡し、`testGlobs`に当たるファイルのうち型検査とlintの対象の外のものを調べる。lintのコマンドが設定のファイルを引数で指定するrepoと、自前のスクリプトでlintを呼ぶrepoでは、その設定とスクリプトを読んで結果を判断する。`outside`の各ファイルと、`unchecked`の各側を、パス・種類・理由の3列で前の項目の表に足す。種類は「型検査の対象の外」「lintの対象の外」「確かめられない」のどれかである。`unchecked`の行のパスには、型検査かlintのどちらの側かを書く。対象を広げるかは利用者が決める。tsconfigとlintの設定は書き換えない。
    - 候補の扱いを決めた後に、[導入したブランチでの関連選択の確認](references/contract.md#導入したブランチでの関連選択の確認)に従い、関連するqualityだけが選ばれることを確かめる。候補を`ignoredChanges`か`globalChanges`か`dependencies`へ足すと`.feedback-loop.json`が変わり、次の`check:affected`は全件になる。この全件の実行は、その節の手順1で成功させる。確かめた後に、確かめるために変えたソースを元へ戻す。
    - `check:feedback`を、導入先で反復に使う環境（Codexでは既定のサンドボックス）で全段通す。各段の個別の成功では代えない。
    - 採用した各検査が小さな既知の違反で診断を出して非ゼロで終わり、直すと通ることを確かめる。
-   - 次へ進む前に、上の確認がすべて済んだことを確かめる。候補をすべて読んで扱いを決めたこと、確認のために入れた違反を取り除いたこと、関連選択を確かめるために変えたソースを元へ戻したことも確かめる。
+   - 次へ進む前に、上の確認がすべて済んだことを確かめる。候補をすべて読んで扱いを決めたこと、`test-targets`の結果を表に足したこと、確認のために入れた違反を取り除いたこと、関連選択を確かめるために変えたソースを元へ戻したことも確かめる。
 8. [エージェントへの指示](references/agent-instructions.md)に従い、エージェント向けの検証指示を整える。
    - `apply`が`AGENTS.md`へ置いた節を確かめ、既存の検証指示と重なれば統合する。
    - `CLAUDE.md`の検証の指示は`AGENTS.md`へ移す。
@@ -69,7 +71,7 @@ CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である�
 
 `check:feedback`を手順7の環境で全段通し、対象repoの`AGENTS.md`に[エージェントへの指示](references/agent-instructions.md)の節を置くまで、導入を完了と報告しない。`CLAUDE.md`があるrepoでは、その先頭の`@AGENTS.md`も完了の条件に含める。これがないとClaude Codeは`AGENTS.md`を読まない。
 
-完了の報告には、手順7で関連選択を確かめた結果を書く。結果は、変えたソースと、選ばれたqualityのテストファイルである。同じ報告に、手順7でまとめた候補と扱いの表を示す。
+完了の報告には、手順7で関連選択を確かめた結果を書く。結果は、変えたソースと、選ばれたqualityのテストファイルである。同じ報告に、手順7でまとめた候補と扱いと`test-targets`の結果の表を示す。
 
 改善の手順を置いた導入先では、完了の報告で、手順を起動するきっかけ（CIか利用者のスケジュール）と、エージェントの認証とPRを作る権限は導入担当が用意することを伝え、[改善の手順の呼び出し](references/mutation.md#改善の手順の呼び出し)を示す。
 

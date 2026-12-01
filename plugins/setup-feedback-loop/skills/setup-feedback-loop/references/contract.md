@@ -110,6 +110,70 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs compare-tests --repo /absolute/project
 
 CLIがJUnitの出力引数を足して実行し、`{"missing":[],"extra":[]}`なら終了0、差があれば終了1を返します。`missing`は一覧にある未実行のファイル、`extra`は一覧にない実行済みのファイルです。テストが失敗してもJUnitがあれば照合し、一時ファイルは操作後に削除します。比較のコマンドが終わった後にJUnitが無ければ、`比較のコマンドがJUnitを書かずに終わりました`を表示して非ゼロ終了します。`bun test`がSIGINT・SIGTERM・SIGHUPのほかのシグナルで終わったときは、その前に`コマンドが<シグナル>で終わりました`を表示します。`test()`を1件も持たないファイルはJUnitに出ず`missing`に出るため、本文を読んで判断します。
 
+## 型検査とlintの対象の照合
+
+`.feedback-loop.json`のあるrepoで、分類の`all`に入るテストのファイルのうち、型検査の対象の外のものとlintの対象の外のものを示します。VitestとBunテストは型を検査せずにテストを実行するため、対象の外のテストのファイルでは、実行時に例外を出さない型の誤りがどの検査にもかかりません。操作はファイルを変えません。対象を広げるかは導入先が決めます。
+
+```sh
+bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs test-targets --repo /absolute/project --tsconfig tsconfig.json --linter oxlint --lint-path src --lint-path tests
+```
+
+| 引数 | 値 |
+| --- | --- |
+| `--tsconfig <パス>` | 型検査のコマンドが`-p`か`-b`で渡すtsconfigの、`--repo`からの相対パス。指定の無いコマンドなら`tsconfig.json`。ディレクトリなら、その下の`tsconfig.json`を使う。複数を指定できる |
+| `--linter <名前>` | lintのコマンドが使うlint。`oxlint`・`biome`・`eslint`のどれか |
+| `--lint-path <パス>` | lintのコマンドが検査するパスの、`--repo`からの相対パス。コマンドが`.`を検査するなら`.`。複数を指定でき、`--linter`を渡すときは1つ以上要る |
+
+操作はpackage scriptsを読まず、使うtsconfigとlintは導入担当が引数で渡します。lintのコマンドが設定のファイルを引数で指定するrepoと、自前のスクリプトでlintを呼ぶrepoでは、操作はその設定とスクリプトを読まないため、導入担当が読んで判断します。
+
+型検査は次の順に調べます。
+
+1. `tsc`を、`--repo`からGitのルートまでの各ディレクトリの`node_modules/.bin/tsc`から、近い順に探す。
+2. `tsc`が見つかれば、各tsconfigの`tsc --showConfig -p <tsconfig>`の`references`をたどり、参照先のtsconfigも調べる。参照先がディレクトリなら、その下の`tsconfig.json`を使う。
+3. 調べる各tsconfigの`tsc --listFilesOnly -p <tsconfig>`の和集合に無いテストのファイルを、対象の外とする。
+4. `tsc`が無く、`.feedback-loop.json`の`runner`が`bun`なら、`--repo`で`PATH`から見つかる`bun`で`bun check --no-script -b --listFilesOnly -p <tsconfig>`を実行し、その和集合に無いテストのファイルを対象の外とする。`-b`で、`references`の参照先のソースも一覧に入る。
+5. 一覧の絶対パスの行だけを読み、テストのファイルのパスと一緒に、シンボリックリンクを解決してから比べる。
+
+lintは、テストのファイルごとに次のように調べます。lintの実行ファイルは`tsc`と同じ探し方をします。設定のファイルを指定する引数は渡さず、各lintの既定の探し方で設定を読ませます。
+
+| 場合 | 扱い |
+| --- | --- |
+| どの`--lint-path`とも同じでなく、その下にも無い | lintを走らせずに対象の外とする |
+| oxlintの`<実行ファイル> <パス>`の標準出力に`No files found to lint`がある | 対象の外とする |
+| Biomeの`<実行ファイル> lint <パス>`の標準エラーに`These paths were provided but ignored`がある | 対象の外とする |
+| ESLintの`<実行ファイル> <パス>`の標準出力に`File ignored because`がある | 対象の外とする。無視の指定に当たったときと、どの設定の`files`にも当たらないときの両方で出る |
+| ESLintが無視せず、`<実行ファイル> --print-config <パス>`の`rules`に`off`と`0`でない規則が無い | 対象の外とする。ESLint 9は、設定の`files`に当たらない`.js`のファイルを規則なしで検査し、何も表示せずに終了0で終わる |
+| 上のどれでもなく、終了0か1 | 対象の中とする。oxlintとBiomeは、無視したときも違反があったときも終了1で終わるため、終了コードでは見分けない |
+
+結果は、標準出力に1行のJSONで示します。確かめられない側は`{"unchecked": "<理由>"}`になります。
+
+```json
+{"typecheck":{"checker":"tsc","tsconfigs":["tsconfig.json"],"outside":["tests/e2e/b.test.ts"]},"lint":{"linter":"oxlint","outside":[]}}
+```
+
+| キー | 値 |
+| --- | --- |
+| `checker` | `tsc`か`bun check` |
+| `tsconfigs` | 調べたtsconfigのファイルの、`--repo`からの相対パスの配列。`tsc`では`references`でたどった参照先を含み、`bun check`では`--tsconfig`で渡したものだけを並べる |
+| `linter` | `--linter`の名前 |
+| `outside` | 対象の外のテストのファイルの、`--repo`からの相対パスの配列 |
+
+| 確かめられない場合 | 理由 |
+| --- | --- |
+| `--tsconfig`が無い | `型検査のtsconfigが指定されていません` |
+| `tsc`が無く、`runner`が`bun`でない | `node_modules/.bin/tscがなく、runnerがbunでないため、型検査の対象は確かめられません` |
+| `--linter`が無い | `lintのコマンドが指定されていません` |
+| `--linter`が3つのどれでもない | `<名前>の対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです` |
+| lintの実行ファイルが見つからない | `node_modules/.bin/<名前>が見つからないため、lintの対象は確かめられません` |
+
+調べ終えたら終了0で終わります。対象の外のファイルがあっても、確かめられない側があっても終了0です。対象の外のファイルは失敗ではなく、広げるかを利用者が決めるためです。次の場合は、診断を表示して終了1で終わります。
+
+- 引数の誤り。`--linter`を渡して`--lint-path`を渡さない場合と、`--lint-path`を`--linter`なしで渡す場合を含む
+- `.feedback-loop.json`を読めないとき、分類の失敗
+- `tsc`と`bun check`の0以外の終了。`--showConfig`と`--print-config`の出力をJSONとして読めないときを含む
+- lintの0と1以外の終了。診断にlintの出力を含める
+- ESLintの`--print-config`の0以外の終了
+
 ## ファイルの配置と接続
 
 ```sh
