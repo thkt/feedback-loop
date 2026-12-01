@@ -326,6 +326,55 @@ test('lintの実行ファイルがrepoからGitのルートまでに無ければ
   });
 });
 
+function nested(directory: string, inner: Record<string, string>) {
+  return {
+    'package.json': '{"private":true}\n',
+    ...Object.fromEntries(
+      Object.entries(inner).map(([path, body]) => [`${directory}/${path}`, body]),
+    ),
+  };
+}
+
+function inDirectory(f: Fixture, directory: string): Fixture {
+  return { ...f, repo: join(f.repo, directory) };
+}
+
+test('repoがGitのルートの下にあり、tscとlintの実行ファイルがGitのルートにだけあれば、それを使って対象を確かめる', async () => {
+  const inner = {
+    ...files,
+    '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }),
+  };
+  await fixture(nested('workspace', inner), async (f) => {
+    await linkTools(f, 'tsc', 'oxlint');
+    expect(
+      report(inDirectory(f, 'workspace'), [
+        '--tsconfig',
+        'tsconfig.json',
+        '--linter',
+        'oxlint',
+        '--lint-path',
+        'src',
+        '--lint-path',
+        'tests',
+      ]),
+    ).toMatchObject({
+      typecheck: { checker: 'tsc', tsconfigs: ['tsconfig.json'], outside: ['tests/e2e/b.test.ts'] },
+      lint: { linter: 'oxlint', outside: ['tests/e2e/b.test.ts'] },
+    });
+  });
+});
+
+test('lintの実行ファイルがGitのルートの外にだけあれば、それを使わずにlintの対象を確かめられない理由を示す', async () => {
+  await fixture(files, async (f) => {
+    await fakeTool({ ...f, repo: dirname(f.repo) }, 'biome', fakeBiome);
+    expect(report(f, ['--linter', 'biome', '--lint-path', '.'])).toMatchObject({
+      lint: {
+        unchecked: 'node_modules/.bin/biomeが見つからないため、lintの対象は確かめられません',
+      },
+    });
+  });
+});
+
 test('--linterを渡して--lint-pathを渡さないと、引数の誤りとして終了1になる', async () => {
   await fixture(files, async (f) => {
     const result = testTargets(f, ['--linter', 'oxlint']);
