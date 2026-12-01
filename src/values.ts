@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -10,27 +11,52 @@ export function assertObject(value: unknown): asserts value is Record<string, un
   assert(isRecord(value), 'オブジェクトが必要です');
 }
 
-/** nameは診断に書く、値の出どころである。設定のキーなどを渡す。 */
-export function assertStringArray(value: unknown, name: string): asserts value is string[] {
-  assert(
+export function isStringArray(value: unknown): value is string[] {
+  return (
     Array.isArray(value) &&
-      value.every((item) => typeof item === 'string' && item.trim().length > 0),
-    `${name}は空でない文字列の配列で指定してください`,
+    value.every((item) => typeof item === 'string' && item.trim().length > 0)
   );
 }
 
-/** repoの外を指さず、./で始まらず、区切りが/だけのrepo相対パスか。 */
-function isRepoRelativePath(path: string) {
-  return (
-    !isAbsolute(path) &&
-    !path.split('/').includes('..') &&
-    !path.startsWith('./') &&
-    !path.includes('\\')
-  );
+/** nameは診断に書く、値の出どころである。設定のキーなどを渡す。 */
+export function assertStringArray(value: unknown, name: string): asserts value is string[] {
+  assert(isStringArray(value), `${name}は空でない文字列の配列で指定してください`);
 }
 
 export function assertRepoRelativePath(path: string) {
-  assert(isRepoRelativePath(path), `repo相対パスが必要です: ${path}`);
+  assert(
+    !isAbsolute(path) &&
+      !path.split('/').includes('..') &&
+      !path.startsWith('./') &&
+      !path.includes('\\'),
+    `repo相対パスが必要です: ${path}`,
+  );
+}
+
+export function existingText(path: string) {
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+}
+
+export function readJson(path: string | number): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+export function tryRead<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+export function readObject(path: string | number) {
+  const value = readJson(path);
+  assertObject(value);
+  return value;
+}
+
+export function optionalObject(path: string | number) {
+  return tryRead(() => readObject(path));
 }
 
 /** 値がすべて文字列のオブジェクトであることを確かめ、その写しを返す。 */
@@ -42,6 +68,17 @@ export function stringRecord(value: unknown): Record<string, string> {
     result[key] = item;
   }
   return result;
+}
+
+/** name=value と name value の両方を、指定順に読む。欠けた値の扱いは各操作が決める。 */
+export function* optionValues(args: string[], ...names: string[]) {
+  for (const [index, arg] of args.entries()) {
+    const equals = arg.indexOf('=');
+    const name = equals < 0 ? arg : arg.slice(0, equals);
+    if (names.includes(name)) {
+      yield { name, value: equals < 0 ? args[index + 1] : arg.slice(equals + 1) };
+    }
+  }
 }
 
 /** シェルへ貼っても1つの引数として読まれる形にする。記号を含まない引数はそのまま返す。 */

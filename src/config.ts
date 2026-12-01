@@ -1,60 +1,21 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assertObject, assertRepoRelativePath, assertStringArray, hasErrorCode } from './values.ts';
-import { installedDirectory } from './installed.ts';
-import { lockfileNames } from './lockfiles.ts';
+import {
+  readObject,
+  assertObject,
+  assertRepoRelativePath,
+  assertStringArray,
+  hasErrorCode,
+} from './values.ts';
 
-export type FeedbackConfig = {
-  runner: 'bun' | 'vitest';
-  base: string | undefined;
-  collect: string[] | undefined;
-  testGlobs: string[];
-  assurance: { path: string; reason: string }[];
-  prepare: string[];
-  bunArgs: string[];
-  bunWorkers: number;
-  testArgs: string[];
-  allowSkipped: boolean;
-  mutation: boolean;
-  commitHook: boolean;
-  globalChanges: string[];
-  ignoredChanges: string[];
-  dependencies: { inputs: string[]; tests: string[] }[];
-};
+export type FeedbackConfig = ReturnType<typeof readConfig>;
 
-// FeedbackConfigのキーと過不足があれば型検査で失敗します。
-const configKeys = {
-  runner: true,
-  base: true,
-  collect: true,
-  testGlobs: true,
-  assurance: true,
-  prepare: true,
-  bunArgs: true,
-  bunWorkers: true,
-  testArgs: true,
-  allowSkipped: true,
-  mutation: true,
-  commitHook: true,
-  globalChanges: true,
-  ignoredChanges: true,
-  dependencies: true,
-} satisfies Record<keyof FeedbackConfig, true>;
-
-export function readConfig(root: string): FeedbackConfig {
-  const value: unknown = JSON.parse(readFileSync(join(root, '.feedback-loop.json'), 'utf8'));
-  assertObject(value);
-  const unknownKeys = Object.keys(value).filter((key) => !Object.hasOwn(configKeys, key));
-  assert(
-    unknownKeys.length === 0,
-    `.feedback-loop.jsonの未知のキーです: ${unknownKeys.join(', ')}`,
-  );
-  assert(value.runner === 'bun' || value.runner === 'vitest', 'runnerはbunまたはvitestです');
-  if (value.base !== undefined) {
-    assert(typeof value.base === 'string' && value.base.trim().length > 0, '比較元baseが必要です');
-  }
+export function readConfig(root: string) {
+  const value = readObject(join(root, '.feedback-loop.json'));
   const {
+    runner,
+    base,
     collect,
     testGlobs,
     prepare = [],
@@ -68,8 +29,18 @@ export function readConfig(root: string): FeedbackConfig {
     commitHook = true,
     assurance: assuranceValue = [],
     dependencies: dependenciesValue = [],
+    ...unknown
   } = value;
-  if (collect !== undefined || value.runner === 'vitest') {
+  const unknownKeys = Object.keys(unknown);
+  assert(
+    unknownKeys.length === 0,
+    `.feedback-loop.jsonの未知のキーです: ${unknownKeys.join(', ')}`,
+  );
+  assert(runner === 'bun' || runner === 'vitest', 'runnerはbunまたはvitestです');
+  if (base !== undefined) {
+    assert(typeof base === 'string' && base.trim().length > 0, '比較元baseが必要です');
+  }
+  if (collect !== undefined || runner === 'vitest') {
     assertStringArray(collect, 'collect');
     assert(collect.length > 0, '収集コマンドは空にできません');
   }
@@ -83,16 +54,16 @@ export function readConfig(root: string): FeedbackConfig {
   assert(typeof mutation === 'boolean', 'mutationはbooleanです');
   assert(typeof commitHook === 'boolean', 'commitHookはbooleanです');
   assertStringArray(bunArgs, 'bunArgs');
-  assert(value.runner === 'bun' || bunArgs.length === 0, 'VitestにはbunArgsを指定できません');
+  assert(runner === 'bun' || bunArgs.length === 0, 'VitestにはbunArgsを指定できません');
   assert(
     typeof bunWorkers === 'number' && Number.isSafeInteger(bunWorkers) && bunWorkers > 0,
     'bunWorkersは正の安全な整数で指定してください',
   );
   assert(
-    value.runner === 'bun' || value.bunWorkers === undefined,
+    runner === 'bun' || value.bunWorkers === undefined,
     'VitestにはbunWorkersを指定できません',
   );
-  if (value.runner === 'bun') {
+  if (runner === 'bun') {
     assert(
       ![...bunArgs, ...testArgs].some((arg) => /^--(?:no-)?(?:isolate|parallel)(?:=|$)/.test(arg)),
       'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください',
@@ -124,8 +95,8 @@ export function readConfig(root: string): FeedbackConfig {
   globalChanges.forEach(assertRepoRelativePath);
   ignoredChanges.forEach(assertRepoRelativePath);
   return {
-    runner: value.runner,
-    base: value.base,
+    runner,
+    base,
     collect,
     testGlobs,
     assurance,
@@ -139,7 +110,7 @@ export function readConfig(root: string): FeedbackConfig {
     globalChanges,
     ignoredChanges,
     dependencies,
-  };
+  } satisfies Record<string, unknown> & { runner: 'bun' | 'vitest' };
 }
 
 // *は同階層、**は階層をまたぐglobです。正規表現の記号はリテラルとして扱います。
@@ -150,38 +121,17 @@ const globTokens: Record<string, string> = {
   '?': '[^/]',
 };
 
-function matches(path: string, glob: string): boolean {
-  const pattern = glob.replace(
-    /\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g,
-    (token) => globTokens[token] ?? `\\${token}`,
-  );
-  return new RegExp(`^${pattern}$`).test(path);
+export function matchesAny(path: string, globs: string[]): boolean {
+  return globs.some((glob) => {
+    const pattern = glob.replace(
+      /\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g,
+      (token) => globTokens[token] ?? `\\${token}`,
+    );
+    return new RegExp(`^${pattern}$`).test(path);
+  });
 }
 
 export const mutantsRecordFile = 'mutator.accepted.json';
-
-const fullRunGlobs = [
-  'package.json',
-  ...lockfileNames,
-  'tsconfig.json',
-  '.feedback-loop.json',
-  `${installedDirectory}/**`,
-];
-
-// 通常checkが収集するテストファイルか判定します。
-export function isTestFile(path: string, config: FeedbackConfig): boolean {
-  return config.testGlobs.some((glob) => matches(path, glob));
-}
-
-// 記録や依存グラフに現れるかによらず、全qualityを実行する入力か判定します。
-export function requiresFullRun(path: string, config: FeedbackConfig): boolean {
-  return [...fullRunGlobs, ...config.globalChanges].some((glob) => matches(path, glob));
-}
-
-// テストに影響しないと設定で宣言した入力か判定します。
-export function ignoresChange(path: string, config: FeedbackConfig): boolean {
-  return config.ignoredChanges.some((glob) => matches(path, glob));
-}
 
 export function isAssurance(path: string, config: FeedbackConfig): boolean {
   return config.assurance.some((entry) => entry.path === path);
@@ -189,30 +139,39 @@ export function isAssurance(path: string, config: FeedbackConfig): boolean {
 
 export function mappedTests(path: string, config: FeedbackConfig): string[] {
   return config.dependencies
-    .filter((entry) => entry.inputs.some((glob) => matches(path, glob)))
+    .filter((entry) => matchesAny(path, entry.inputs))
     .flatMap((entry) => entry.tests);
 }
 
-// gitは、ファイルでないパスも変更として返す。壊れたsymlink、ディレクトリへのsymlink、入れ子のrepoがこれに当たる。
-// ディレクトリを渡されたlintは、その中の全ファイルを対象にする。
-export function isFile(path: string) {
+// Gitの候補では長すぎるパスも対象外。依存記録ではその読み取りエラーを保存側へ返す。
+export function pathStat(path: string, use: 'candidate' | 'record') {
   try {
-    return statSync(path).isFile();
+    return statSync(path, { throwIfNoEntry: false });
   } catch (error) {
-    // 実在しないパスだけを対象から外す。親がファイルに変わったパスは、BunではENOTDIRになる。長すぎる名前のファイルは在りえない。
-    // 権限がないなど、読めない理由がほかにあれば、対象0件の成功にせず失敗させる。
-    if (['ENOENT', 'ENOTDIR', 'ENAMETOOLONG'].some((code) => hasErrorCode(error, code))) {
-      return false;
+    // 親が通常ファイルのとき、BunはENOTDIRを投げ、Nodeはundefinedを返す。
+    if (
+      hasErrorCode(error, 'ENOTDIR') ||
+      (use === 'candidate' && hasErrorCode(error, 'ENAMETOOLONG'))
+    ) {
+      return undefined;
     }
     throw error;
   }
 }
 
+export function isFile(path: string) {
+  return pathStat(path, 'candidate')?.isFile() ?? false;
+}
+
+export function relativeInside(root: string, absolute: string): string | undefined {
+  const local = relative(root, absolute);
+  return local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)
+    ? undefined
+    : local.split(sep).join('/');
+}
+
 export function repoPath(root: string, path: string): string {
   const absolute = resolve(root, path);
   const canonical = existsSync(absolute) ? realpathSync(absolute) : absolute;
-  const local = relative(root, canonical);
-  return local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local)
-    ? local.split(sep).join('/')
-    : absolute;
+  return relativeInside(root, canonical) ?? absolute;
 }

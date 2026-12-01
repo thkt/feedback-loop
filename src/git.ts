@@ -1,3 +1,4 @@
+import type { ComparisonBase } from './changes.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { posix, resolve } from 'node:path';
@@ -71,7 +72,7 @@ export function defaultBase(root: string): DefaultBase {
 }
 
 /** 比較元とHEADに分岐点がない。浅いcloneや、履歴を共有しないbranchがこれに当たる。 */
-export class NoMergeBase extends Error {}
+class NoMergeBase extends Error {}
 
 function git(root: string, args: string[]): Promise<string> {
   return new Promise((done, fail) => {
@@ -90,8 +91,68 @@ function git(root: string, args: string[]): Promise<string> {
   });
 }
 
+type DiffBase = string | ComparisonBase;
+
+function mergeBase(root: string, base: DiffBase) {
+  const commit = typeof base === 'string' ? base : base.commit;
+  return git(root, ['merge-base', commit, 'HEAD']).catch((error: unknown) => {
+    if (typeof base !== 'string') {
+      assert.fail(
+        `${base.subject}とHEADの分岐点を求められません: ${base.ref}（${errorMessage(error)}）`,
+      );
+    }
+    throw new NoMergeBase(errorMessage(error));
+  });
+}
+
 function nulSeparated(text: string): string[] {
   return text.split('\0').filter((path) => path !== '');
+}
+
+function prefixOf(root: string) {
+  return git(root, ['rev-parse', '--show-prefix']).then((prefix) => prefix.trim());
+}
+
+function untrackedPaths(root: string, wholeTree: boolean, paths: string[] = []) {
+  const scope = wholeTree ? ['--', ':/'] : paths.length ? ['--', ...paths] : [];
+  return git(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    ...(wholeTree ? ['--full-name'] : []),
+    '-z',
+    ...scope,
+  ]).then(nulSeparated);
+}
+
+function outsideRoot(prefix: string, paths: string[]) {
+  return paths
+    .filter((path) => !path.startsWith(prefix))
+    .map((path) => posix.relative(prefix, path));
+}
+
+async function trackedChanges(
+  root: string,
+  base: DiffBase,
+  format: '--name-only' | '--name-status',
+  existingOnly = false,
+) {
+  const [merged, untracked, prefix] = await Promise.all([
+    mergeBase(root, base),
+    untrackedPaths(root, format === '--name-status'),
+    prefixOf(root),
+  ]);
+  const comparison = merged.trim();
+  const fields = await git(root, [
+    'diff',
+    format,
+    '--no-renames',
+    '--no-relative',
+    ...(existingOnly ? ['--diff-filter=d'] : []),
+    '-z',
+    comparison,
+  ]).then(nulSeparated);
+  return { fields, untracked, prefix, comparison };
 }
 
 /**
@@ -101,104 +162,43 @@ function nulSeparated(text: string): string[] {
  * --no-renames により rename は旧パスと新パスの両方を数える。
  * existingOnlyなら、削除したパスと改名前のパスを含めない。
  */
-export async function changesSince(
-  root: string,
-  base: string,
-  existingOnly = false,
-): Promise<{
-  comparison: string;
-  changed: string[];
-  outside: string[];
-  untracked: string[];
-  top: string;
-}> {
-  // 未追跡の一覧とrootの位置は分岐点に依存しないので、merge-baseと並行して求める。
-  const [merged, untracked, shown] = await Promise.all([
-    git(root, ['merge-base', base, 'HEAD']).catch((error: unknown) => {
-      throw new NoMergeBase(errorMessage(error));
-    }),
-    git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
-    git(root, ['rev-parse', '--show-prefix']),
-  ]);
-  const comparison = merged.trim();
-  // Gitのルートからのパスを1回で得て、rootの中と外に分ける。
-  // --no-relative は、利用者の設定 diff.relative が有効でもルートからのパスを返すために渡す。
-  const tracked = nulSeparated(
-    await git(root, [
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '--no-relative',
-      // 削除したパスを除く。--no-renamesのもとでは、改名前のパスも削除として除かれる。
-      ...(existingOnly ? ['--diff-filter=d'] : []),
-      '-z',
-      comparison,
-    ]),
+export async function changesSince(root: string, base: DiffBase, existingOnly = false) {
+  const { fields, untracked, prefix, comparison } = await trackedChanges(
+    root,
+    base,
+    '--name-only',
+    existingOnly,
   );
-  // rootがGitのルートなら空で、その下ならworkspace/のように/で終わる。
-  const prefix = shown.trim();
   const up = '../'.repeat(prefix.split('/').filter(Boolean).length);
-  const inside = tracked.filter((path) => path.startsWith(prefix));
-  const untrackedInside = nulSeparated(untracked);
+  const inside = fields
+    .filter((path) => path.startsWith(prefix))
+    .map((path) => path.slice(prefix.length));
   return {
     comparison,
-    changed: [...new Set([...inside.map((path) => path.slice(prefix.length)), ...untrackedInside])],
-    untracked: untrackedInside,
-    // rootからの相対パスへそろえる。rootがGitのルートより2階層以上深いと、up + pathは../../apps/xの形になる。
-    outside: tracked
-      .filter((path) => !path.startsWith(prefix))
-      .map((path) => posix.relative(prefix, path)),
+    changed: [...new Set([...inside, ...untracked])],
+    untracked,
+    outside: outsideRoot(prefix, fields),
     top: resolve(root, up),
   };
 }
 
 /** pathsのうち、未追跡のファイルを返す。pathsはrootからの相対パスで、rootの外でもよい。 */
 export async function untrackedAmong(root: string, paths: string[]): Promise<string[]> {
-  return paths.length === 0
-    ? []
-    : nulSeparated(
-        await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]),
-      );
+  return paths.length === 0 ? [] : untrackedPaths(root, false, paths);
 }
 
 export async function untrackedOutsideRoot(root: string): Promise<string[]> {
-  const [shown, untracked] = await Promise.all([
-    git(root, ['rev-parse', '--show-prefix']),
-    git(root, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']),
-  ]);
-  const prefix = shown.trim();
-  return nulSeparated(untracked)
-    .filter((path) => !path.startsWith(prefix))
-    .map((path) => posix.relative(prefix, path));
+  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, true)]);
+  return outsideRoot(prefix, untracked);
 }
 
-export async function changesWithStatus(
-  root: string,
-  base: string,
-): Promise<{ status: string; path: string }[]> {
-  const [merged, shown, untracked] = await Promise.all([
-    git(root, ['merge-base', base, 'HEAD']).catch((error: unknown) => {
-      throw new NoMergeBase(errorMessage(error));
-    }),
-    git(root, ['rev-parse', '--show-prefix']),
-    git(root, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']),
-  ]);
-  const prefix = shown.trim();
+export async function changesWithStatus(root: string, base: DiffBase) {
+  const { fields, untracked, prefix } = await trackedChanges(root, base, '--name-status');
   const fromRoot = (path: string) => posix.relative(prefix, path);
-  const fields = nulSeparated(
-    await git(root, [
-      'diff',
-      '--name-status',
-      '--no-renames',
-      '--no-relative',
-      '-z',
-      merged.trim(),
-    ]),
-  );
   return [
     ...fields.flatMap((status, index) =>
       index % 2 === 0 ? [{ status, path: fromRoot(fields[index + 1] ?? '') }] : [],
     ),
-    ...nulSeparated(untracked).map((path) => ({ status: 'A', path: fromRoot(path) })),
+    ...untracked.map((path) => ({ status: 'A', path: fromRoot(path) })),
   ];
 }

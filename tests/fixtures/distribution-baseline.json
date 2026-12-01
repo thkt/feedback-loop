@@ -1,0 +1,17 @@
+{
+  "plugins/setup-feedback-loop/hooks/commit-hook.mjs": "68a2558988167bc99971e7ada11a831431406155f030dd09a9c578d0f4ffd91b",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/agent-instructions.md": "e0e840f1cc7b5a6ac6feb99a8641224efa6834e3c5a53807ce0bd43bdc1f91c5",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/contract.md": "d608e8fe83c5ae3c3c51fd91de959f432fdeb519ec7ba9e91dde7d8a489ee6a5",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/mutation.md": "84a7db592b289d76b91c0131c511a99e541cbd63970ad86223235cc05c1fc1cc",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md": "c6d7e18c260543c9b6d848d35612b443cd462bcf37b2660a7af47edb4fb10d96",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md": "5137c30cb87f4b0ca1160adbcd680220b126aec1f346524cacdd464f4d66b75c",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/mutation-preload.ts": "ae5e518913d9355ead70d4993584cb89f10ea2d79121757ff5010b280c490e25",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/record-modules.ts": "1db74aa07316d914753274e04593e654be8253cb70abd6e15f46658b7e84ba8d",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "56b539c7b98c3b178ea7083ff17abaa81e90a4ce95ac8622f773bb8437cf4f66",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "f0283bca28b122d6a0230d1a9c05331898903cbbf8868364ddd307d0d92cccaa",
+  "scripts/feedback-loop/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
+  "scripts/feedback-loop/mutation-preload.ts": "ae5e518913d9355ead70d4993584cb89f10ea2d79121757ff5010b280c490e25",
+  "scripts/feedback-loop/record-modules.ts": "1db74aa07316d914753274e04593e654be8253cb70abd6e15f46658b7e84ba8d",
+  "scripts/feedback-loop/runtime.mjs": "bfaf2db708929efaf3798d2d6f4a1ba8ab6ecf0c6677b330a682503c279cc8c2"
+}

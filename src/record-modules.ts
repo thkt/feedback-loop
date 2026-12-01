@@ -17,43 +17,28 @@ const recordTopVariable = 'FEEDBACK_LOOP_RECORD_TOP';
 const recordOwnerVariable = 'FEEDBACK_LOOP_RECORD_TEST';
 
 const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
-const loaders = new Map<string, Bun.Loader>([
-  ['ts', 'ts'],
-  ['mts', 'ts'],
-  ['cts', 'ts'],
-  ['tsx', 'tsx'],
-  ['js', 'js'],
-  ['mjs', 'js'],
-  ['cjs', 'js'],
-  ['jsx', 'jsx'],
-]);
+function moduleLoader(path: string): Bun.Loader {
+  const extension = path.slice(path.lastIndexOf('.') + 1);
+  const loader = extension.replace(/^[cm](?=[jt]s$)/, '');
+  if (loader === 'ts' || loader === 'tsx' || loader === 'js' || loader === 'jsx') {
+    return loader;
+  }
+  throw new Error(`No loader for recorded module: ${path}`);
+}
 
+const listingReaders = ['readdir', 'opendir'];
+const pairedReaders = ['open', ...listingReaders, 'stat', 'lstat', 'exists', 'access'];
 const fileReaders = [
   'readFile',
   'readFileSync',
   'createReadStream',
-  'open',
-  'openSync',
-  'readdir',
-  'readdirSync',
-  'opendir',
-  'opendirSync',
-  'stat',
-  'statSync',
-  'lstat',
-  'lstatSync',
-  'exists',
-  'existsSync',
-  'access',
-  'accessSync',
+  ...pairedReaders.flatMap((name) => [name, `${name}Sync`]),
 ];
 const unrecordedSegments = new Set(['node_modules', '.git', '.feedback-loop-records']);
 const originalKey = Symbol.for('feedback-loop.record-modules.original');
 
-type InputKind = 'module' | 'read' | 'list' | 'tree';
-const inputKinds = new Set<unknown>(['module', 'read', 'list', 'tree']);
 const inputSets = { module: 'modules', read: 'reads', list: 'lists', tree: 'trees' } as const;
-const listingReaders = new Set(['readdir', 'readdirSync', 'opendir', 'opendirSync']);
+type InputKind = keyof typeof inputSets;
 export type RecordedInputs = Record<(typeof inputSets)[InputKind], Set<string>>;
 type Reader = (this: unknown, ...args: unknown[]) => unknown;
 type ReadListener = (name: string, args: unknown[]) => void;
@@ -82,7 +67,7 @@ export function recorderEnv(
 }
 
 function isInputKind(value: unknown): value is InputKind {
-  return inputKinds.has(value);
+  return typeof value === 'string' && Object.hasOwn(inputSets, value);
 }
 
 function recordLine(line: string, file: string): [string, string, InputKind] {
@@ -138,7 +123,7 @@ function insideTop(top: string, path: string): boolean {
 }
 
 function readKind(name: string, options: unknown): InputKind {
-  if (!listingReaders.has(name)) {
+  if (!listingReaders.includes(name.replace(/Sync$/, ''))) {
     return 'read';
   }
   return typeof options === 'object' && options !== null && ownValue(options, 'recursive') === true
@@ -293,10 +278,7 @@ async function register(recordDir: string, top: string) {
           process.env[recordOwnerVariable] = path;
         }
         recordModule(path);
-        const loader = loaders.get(path.slice(path.lastIndexOf('.') + 1));
-        if (loader === undefined) {
-          throw new Error(`No loader for recorded module: ${path}`);
-        }
+        const loader = moduleLoader(path);
         return { contents: readModule(path, 'utf8'), loader };
       });
     },
@@ -305,11 +287,6 @@ async function register(recordDir: string, top: string) {
 
 const activeRecordDir = process.env[recordDirVariable];
 const activeRecordTop = process.env[recordTopVariable];
-if (
-  activeRecordDir !== undefined &&
-  activeRecordDir !== '' &&
-  activeRecordTop !== undefined &&
-  activeRecordTop !== ''
-) {
+if (activeRecordDir && activeRecordTop) {
   await register(activeRecordDir, activeRecordTop);
 }

@@ -36,7 +36,8 @@ function generated(
   const result = spawnSync(executable, ['scripts/feedback-loop/runtime.mjs', mode, ...args], {
     cwd: f.repo,
     encoding: 'utf8',
-    timeout: 15000,
+    // 完走する対照・復旧の検査。取消後のpipeとPIDには別の制限がある。
+    timeout: 30000,
     env: baseEnv(f),
   });
   expect(result.error).toBeUndefined();
@@ -107,6 +108,7 @@ test('Bunの実行部が収集中にSIGTERMを受けると、収集のコマン�
   });
 }, 20000);
 
+// 実Vitestを使う対照実行と復旧も含むため、テスト全体にはtest:fileの制限を使う。
 test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
   const nodeFiles = collectingFiles(vitestConfig, vitestHeader, vitestFiles['test/b.test.ts']);
   await installedFixtureWithModules(nodeFiles, async (f) => {
@@ -114,7 +116,7 @@ test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマン
     await expectCollectionCancelled(f, nodeRuntime);
     expectRecovered(f, 'node');
   });
-}, 20000);
+});
 
 test('applyが収集中にSIGTERMを受けると、収集のコマンドが残らず、applyをやり直せば関連実行へ戻る', async () => {
   await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
@@ -170,5 +172,5 @@ test('a', () => expect(value).toBeGreaterThan(0));
         expect(repaired.stdout).toContain('quality選択:');
       },
     );
-  }, 20000);
+  });
 }

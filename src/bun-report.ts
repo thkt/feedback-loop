@@ -22,6 +22,10 @@ function junitCount(node: Bun.XML.Node, name: string, fallback?: string): number
   return result;
 }
 
+function hasReportedFailure(node: Bun.XML.Node) {
+  return junitCount(node, 'failures') > 0 || junitCount(node, 'errors', '0') > 0;
+}
+
 export function readBunSuites(text: string, root: string) {
   const report = Bun.XML.parse(text, { compact: false });
   assert(report.name === 'testsuites', 'Bun JUnitのrootがありません');
@@ -36,90 +40,72 @@ export function readBunSuites(text: string, root: string) {
   return { report, suites };
 }
 
-export type BunFileResult = {
-  tests: number;
-  passed: number;
-  skipped: number;
-  failed: boolean;
-  failedCases: number;
-};
-
-function fileResults(
-  report: Bun.XML.Node,
-  suites: Map<string, Bun.XML.Node>,
-  root: string,
-  candidates: Set<string>,
-) {
-  const results = new Map<string, BunFileResult>();
-  let tests = 0;
-  let skipped = 0;
-  for (const [owner, suite] of suites) {
-    const file = suite.attributes.file;
-    assert(candidates.has(owner), `JUnitに候補外のファイルがあります: ${file}`);
-    const suiteTests = junitCount(suite, 'tests');
-    const suiteSkipped = junitCount(suite, 'skipped');
-    const cases = testcases(suite);
-    assert(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
-    let skippedCases = 0;
-    let failedCases = 0;
-    for (const item of cases) {
-      assert(
-        item.attributes.file && repoPath(root, item.attributes.file) === owner,
-        `JUnitのtestcaseのファイルが一致しません: ${file}`,
-      );
-      if (elements(item, 'failure').length > 0 || elements(item, 'error').length > 0) {
-        failedCases++;
-      } else if (elements(item, 'skipped').length > 0) {
-        skippedCases++;
-      }
+function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
+  const file = suite.attributes.file;
+  const suiteTests = junitCount(suite, 'tests');
+  const suiteSkipped = junitCount(suite, 'skipped');
+  const cases = testcases(suite);
+  assert(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
+  let skippedCases = 0;
+  let failedCases = 0;
+  for (const item of cases) {
+    assert(
+      item.attributes.file && repoPath(root, item.attributes.file) === owner,
+      `JUnitのtestcaseのファイルが一致しません: ${file}`,
+    );
+    if (elements(item, 'failure').length > 0 || elements(item, 'error').length > 0) {
+      failedCases++;
+    } else if (elements(item, 'skipped').length > 0) {
+      skippedCases++;
     }
-    assert(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
-    tests += suiteTests;
-    skipped += suiteSkipped;
-    results.set(owner, {
-      tests: suiteTests,
-      passed: suiteTests - suiteSkipped - failedCases,
-      skipped: suiteSkipped,
-      failedCases,
-      failed:
-        failedCases > 0 ||
-        junitCount(suite, 'failures') > 0 ||
-        junitCount(suite, 'errors', '0') > 0,
-    });
   }
-  assert(
-    tests === junitCount(report, 'tests') && skipped === junitCount(report, 'skipped'),
-    'JUnitのファイル別件数と全体件数が一致しません',
-  );
-  return results;
+  assert(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
+  return {
+    tests: suiteTests,
+    passed: suiteTests - suiteSkipped - failedCases,
+    skipped: suiteSkipped,
+    failedCases,
+    failed: failedCases > 0 || hasReportedFailure(suite),
+  };
 }
 
-export function readBunFileResults(text: string, root: string, candidates: Set<string>) {
-  const { report, suites } = readBunSuites(text, root);
-  return fileResults(report, suites, root, candidates);
-}
+export type BunFileResult = ReturnType<typeof suiteResult>;
 
 // Bunの分岐でだけ呼びます。Node/Vitestの実行にはBunやXML依存を要求しません。
 export function readBunReport(
   text: string,
   root: string,
   candidates: Set<string>,
-  allowSkipped: boolean,
+  allowSkipped?: boolean,
 ) {
   const { report, suites } = readBunSuites(text, root);
-  const tests = junitCount(report, 'tests');
-  const skipped = junitCount(report, 'skipped');
-  assert(tests > 0 && skipped <= tests, 'JUnitの完了件数が不正または0件です');
-  assert(allowSkipped || skipped === 0, '許可されていないskipがあります');
+  if (allowSkipped !== undefined) {
+    const tests = junitCount(report, 'tests');
+    const skipped = junitCount(report, 'skipped');
+    assert(tests > 0 && skipped <= tests, 'JUnitの完了件数が不正または0件です');
+    assert(allowSkipped || skipped === 0, '許可されていないskipがあります');
+    assert(!hasReportedFailure(report), 'JUnitに失敗が記録されています');
+  }
+  const results = new Map<string, BunFileResult>();
+  let tests = 0;
+  let skipped = 0;
+  for (const [owner, suite] of suites) {
+    assert(candidates.has(owner), `JUnitに候補外のファイルがあります: ${suite.attributes.file}`);
+    const result = suiteResult(root, owner, suite);
+    results.set(owner, result);
+    tests += result.tests;
+    skipped += result.skipped;
+  }
   assert(
-    junitCount(report, 'failures') === 0 && junitCount(report, 'errors', '0') === 0,
-    'JUnitに失敗が記録されています',
+    tests === junitCount(report, 'tests') && skipped === junitCount(report, 'skipped'),
+    'JUnitのファイル別件数と全体件数が一致しません',
   );
-  const results = fileResults(report, suites, root, candidates);
-  for (const [owner, result] of results) {
-    assert(result.tests > 0, 'JUnitの完了件数が不正または0件です');
-    assert(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
-    assert(!result.failed, 'JUnitに失敗が記録されています');
+  if (allowSkipped !== undefined) {
+    for (const [owner, result] of results) {
+      assert(result.tests > 0, 'JUnitの完了件数が不正または0件です');
+      assert(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
+      assert(!result.failed, 'JUnitに失敗が記録されています');
+    }
   }
   return results;
 }

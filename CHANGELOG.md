@@ -4,6 +4,10 @@ setup-feedback-loop プラグインのバージョンごとに、導入済みの
 
 導入済みの repo を新しいバージョンへ上げる手順は、[README の「更新する」](README.md#更新する)にあります。各バージョンの PR の一覧は [GitHub の release](https://github.com/thkt/feedback-loop/releases) にあります。
 
+## [0.5.7] - 2026-12-01
+
+実行部を更新すると、最初の `check:affected` は旧版の依存記録を使わずにテストを再実行します。導入先で実行部の SHA-256 を照合している場合は、更新時に期待値を新版のものに変更してください。
+
 ## [0.5.6] - 2026-11-30
 
 ### 挙動の変更
@@ -701,3 +705,5 @@ Bun は、import されたファイルの`test()`を、import した側のテス
 [#310]: https://github.com/thkt/feedback-loop/pull/310
 [#164]: https://github.com/thkt/feedback-loop/issues/164
 [#266]: https://github.com/thkt/feedback-loop/issues/266
+
+[0.5.7]: https://github.com/thkt/feedback-loop/releases/tag/v0.5.7
