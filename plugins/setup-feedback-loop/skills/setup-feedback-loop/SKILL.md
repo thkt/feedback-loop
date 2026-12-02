@@ -9,14 +9,14 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 
 ## 導入前に確認する
 
-依頼の範囲、対象repoの指示・README・テスト方針、採用commit・設定・作業中差分を確認する。対象はnpm・pnpm・BunとVitest・Bunテストである。[呼出し仕様](references/contract.md)からCLIの入力・出力・失敗条件を確認する。
+依頼の範囲、対象repoの指示・README・テスト方針、採用commit・設定・作業中差分を確認する。対象はnpm・pnpm・BunとVitest・Bunテストである。CLIの操作と引数は `setup.mjs --help` で確認する。
 
 CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である。`${CLAUDE_SKILL_DIR}`はこのSKILL.mdのあるディレクトリの絶対パスで、Codex等の展開しない環境ではそのパスへ書き換える。Bun 1.4.5以上で`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`のように起動する。Bunが1.4.5より古ければ導入を止め、利用者にBun 1.4.5以上の用意を依頼する。`scripts/`の生成物は直接編集しない。
 
 ## 導入する
 
 1. `inspect --repo /absolute/project`で既存構成を調べる。
-   - `--repo`には対象の`package.json`があるディレクトリを渡す。Gitのルートより下にある場合の扱いは[呼出し仕様](references/contract.md#gitのルートより下のpackage)で確かめる。
+   - `--repo`には対象の`package.json`があるディレクトリを渡す。Gitのルートより下にある場合の扱いは[対象packageの指定](references/contract.md#gitのルートより下のpackage)で確かめる。
    - 次の項目を実際のコードへ照合する：package manager・runtime・lockfile、lint・formatter・型検査・参照解析、通常テストの収集と準備、全体check・coverage・build・CI。
    - 型検査のコマンドが使うtsconfigと、lintのコマンドが使うlintと検査するパスを控える。手順7の[型検査とlintの対象の照合](references/contract.md#型検査とlintの対象の照合)に渡す。lintのコマンドが設定のファイルを引数で指定するか、自前のスクリプトでlintを呼ぶ場合は、その設定とスクリプトも控える。
    - `packageManagerFrom`が`null`でなければ、祖先のlockfileで判定している。対象のpackageが、そのlockfileを持つworkspaceに属することを、workspaceの定義（`package.json`の`workspaces`、`pnpm-workspace.yaml`）で確かめる。属していなければ、導入を進めず利用者へ確認する。

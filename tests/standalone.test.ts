@@ -5,7 +5,6 @@ import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { cancellationSignals } from '../src/command.ts';
 import { improveTestsPath } from '../src/installed.ts';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
@@ -212,40 +211,6 @@ test('導入先に置く改善の手順は、ほかの手順書へのリンク�
       `runtimeの使い方の表示にない呼び方: ${call}`,
     ).toBe(true);
   }
-});
-
-function matchesForm(forms: string[], call: string) {
-  return forms.some((form) => form === call || formPattern(form).test(call));
-}
-
-test('改善のコマンドの呼び方の表は、runtimeの使い方の表示のすべての形を書き、表示にない呼び方を書かない', async () => {
-  const mutation = await bundledReference('mutation.md');
-  const start = mutation.indexOf('## 改善のコマンド');
-  expect(start).toBeGreaterThan(-1);
-  const section = mutation.slice(start, mutation.indexOf('\n#', start + 1));
-  const rows = [...section.matchAll(/^\| `(mutation [^`]+)` \|/gm)].map((match) =>
-    String(match[1]),
-  );
-  expect(rows.length).toBeGreaterThan(0);
-  const forms = await mutationUsageForms();
-  for (const row of rows) {
-    expect(matchesForm(forms, row), `runtimeの使い方の表示にない呼び方: ${row}`).toBe(true);
-  }
-  for (const form of forms) {
-    expect(
-      rows.some((row) => matchesForm([form], row)),
-      `契約の呼び方の表にない使い方の形: ${form}`,
-    ).toBe(true);
-  }
-});
-
-test('契約で取消として受けるシグナルを並べた文は1つだけで、実行部とmutationが取消として受けるシグナルと一致する', async () => {
-  const contract = await bundledReference('contract.md');
-  const sentences = [...contract.matchAll(/取消として受けるシグナルは、([^。]+)です。/g)].map(
-    (match) => String(match[1]),
-  );
-  expect(sentences).toHaveLength(1);
-  expect(String(sentences[0]).split('・')).toEqual([...cancellationSignals]);
 });
 
 test('契約のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {

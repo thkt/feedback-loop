@@ -14,7 +14,7 @@ claude plugin marketplace add thkt/feedback-loop
 claude plugin install setup-feedback-loop@feedback-loop
 ```
 
-導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。手順と呼び出し仕様は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)と[references](references/contract.md)にあります。
+導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)と[設定と動作確認](references/contract.md)にあります。
 
 プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
 
@@ -92,6 +92,8 @@ assurance は、`setup-feedback-loop`スキルを実行したエージェント�
 hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。hook が動かない場合と切り方の詳細は[commit の前の PreToolUse hook](references/agent-instructions.md#commitの前のpretooluse-hook)にあります。
 
 ## 開発
+
+CIは `proofs/*.lean` のモデルを検証します。モデルとTypeScript実装の対応は手作業で確認します。
 
 | 置き場所 | 内容 |
 | --- | --- |

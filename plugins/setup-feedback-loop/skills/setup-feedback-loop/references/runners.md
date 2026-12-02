@@ -2,7 +2,7 @@
 
 # 分類と関連テストの接続
 
-設定形式とコマンドの結果は[CLIと設定](contract.md)を使う。通常checkが収集する自動テストを既定のquality集合にし、内容を確認してassuranceに分類したファイルのパスを指定する。実サービス・手動検証等は別扱いのまま一覧へ残し、呼出し方と範囲を保つ。
+設定は[導入設定](contract.md#導入設定)に従う。通常checkが収集する自動テストを既定のquality集合にし、内容を確認してassuranceに分類したファイルのパスを指定する。実サービス・手動検証等は別扱いのまま一覧へ残し、呼出し方と範囲を保つ。
 
 qualityは要求、入出力、権限、保存、状態遷移、公開契約を確認する。assuranceは環境障害、中断・復帰、後始末、履歴保全、repo全体の整合等を主目的とする。異常系・DB・結合範囲・遅さだけでassuranceにしない。混在ファイルはqualityに残すか、必要性を確かめて分割する。意味分類をOxlintへ任せない。
 
@@ -16,9 +16,9 @@ qualityは要求、入出力、権限、保存、状態遷移、公開契約を�
 
 ## 関連選択を補う
 
-通常のファイル読込み、変数import、子プロセス、生成入力等で関連選択から漏れる範囲は、内容を確認して`dependencies`へ対応を指定する。全qualityに影響する共通入力は`globalChanges`へ指定する。Vitestの関連選択はimport graphだけを追うため、ファイル読込みと子プロセスの依存を`dependencies`で補う。Vitest 4.1.12では、`?raw`や`?url`のようなquery付きのimportで読むファイルは、関連選択でテストに届かない。そのファイルを変えると、全qualityを実行する。Vitest 5.1.0では、同じ変更がそのファイルをimportするテストに届く。4.1.12と5.1.0の間の版は確かめていない。全qualityを避けるには、そのファイルとテストの対応を`dependencies`で指定する。Vitestの`experimental.recordDependencies`を有効にしたrepoでの選び方は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。
+ファイル読込み、動的import、子プロセス、生成入力が関連選択から漏れる場合は、テストが実際に読む入力を確認し、入力とテストの対応を`dependencies`に指定する。全qualityに影響する共通入力は`globalChanges`に指定する。Vitestで`?raw`や`?url`を使う場合は、導入済みの版でそのファイルを変更して関連選択を確かめる。
 
-Bunの記録器は、テストが読み込んだモジュールに加えて、`node:fs`と`node:fs/promises`と`Bun.file`による読み込みを記録する。ファイルの読み込み、ディレクトリの一覧、パスの有無の確認がこれに当たり、テストが起動した子のBunの読み込みも含む。対象の関数と記録する範囲は、[導入後の呼出しと結果](contract.md#導入後の呼出しと結果)にある。記録器が拾えない次の読み込みは、`dependencies`か`globalChanges`で補う。
+Bunでは次の読み込みを使うテストを探し、`dependencies`か`globalChanges`で補う。
 
 - Bunでない子プロセスの読み込み
 - `Bun.Glob`による走査
@@ -30,9 +30,9 @@ Bunの記録器は、テストが読み込んだモジュールに加えて、`n
 - `dependencies`の`inputs`へ`src/**`等の広いglobを書くと、記録にない入力まで既知の入力と扱われる。その入力を読む別のテストは選ばれず、全qualityへも広がらない。`inputs`は、対応先のテストが実際に読む範囲に限る。対応が分からない入力は`dependencies`へ入れず、全qualityへ広がるままにする。
 - テストが`env`を置き換えて子Bunを起動すると、記録器を渡す`BUN_OPTIONS`が子へ届かない。子が読んだファイルは記録されず、そのテストは子の読む入力の変更で選ばれない。`env:`を指定して子プロセスを起動するテストを検索し、子へ`BUN_OPTIONS`を引き継ぐか、子が読む範囲を`dependencies`で補う。変数に入れた環境を渡す形は検索で漏れるため、子を起動するテストは本文を読む。
 
-ドキュメントや作業メモのように、どのテストも読まないファイルは`ignoredChanges`へ指定する。指定がないと、そのファイルを変えるたびに全qualityを実行する。テストが通常のファイル読込みで読むファイルを`ignoredChanges`へ入れない。Vitestでは、そのファイルは依存関係に現れないため、変更しても選ばれないまま成功になる。Bunでも、記録器が拾えない読み込みで読むファイルは同じである。そのファイルは`dependencies`で対応を指定する。`ignoredChanges`に当たる変更が、`globalChanges`か`dependencies`に当たるか、依存関係でテストに届くと、`check:affected`はテストを実行する前に`ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: <パス>`を表示する。依存関係に現れない読み込みの食い違いは、この表示に出ない。
+ドキュメントや作業メモを`ignoredChanges`に加える前に、テストと実行系のどちらも読まないことを確認する。対象がテストに届くという診断が出たら、下の表に従って指定を見直す。
 
-導入時には、どのテストにも届かないファイルを探し、`ignoredChanges`の候補として挙げる。探すのは、導入の手順で最初の全件の`check:affected`が終了0で終わった後である。この実行は全qualityを実行するため、依存記録が全qualityの分そろう。探す対象は、`--repo`のディレクトリで`git ls-files --cached --others --exclude-standard`が返すファイルである。`--repo`の外の変更は、全qualityへ広げる理由にならない（[Gitのルートより下のpackage](contract.md#gitのルートより下のpackage)）。対象から、次のファイルをすべて除く。
+最初に全qualityの`check:affected`を成功させる。次に、対象packageで`git ls-files --cached --others --exclude-standard`を実行し、`ignoredChanges`の候補を探す。次のファイルは候補から除く。
 
 - `testGlobs`に当たるファイル
 - `globalChanges`に当たるファイルと、`dependencies`の`inputs`に当たるファイル
@@ -47,7 +47,7 @@ Bunの記録器は、テストが読み込んだモジュールに加えて、`n
 | Bun | `.feedback-loop-records/records.json`の`tests`の下で、どのテストファイルの`inputs`にも鍵として無いパスを候補にする。鍵は、テストが読んだファイルの`--repo`からの相対パスである。パスの後ろにNUL文字と`list`か`tree`が付いた鍵は、ディレクトリの一覧を表す。JSONでは`\u0000list`のように表示される。この鍵はファイルのパスと照らさない |
 | Vitest | ファイルを1つずつ`vitest related <パス> --run --passWithNoTests -t '^feedback-loop-never-matches$'`へ渡し、`No affected test files found`を表示したパスを候補にする。`.feedback-loop.json`の`testArgs`も渡す。`-t`の正規表現はどのテスト名にも当たらないため、テストの本体は実行しない。ただし、届く先のテストファイルはimportする。費用はファイル1つにつきVitestの起動1回である。`experimental.recordDependencies`を有効にしたrepoでは、Vitestはこの照会で依存記録だけを使う |
 
-候補には、テストが読むファイルも入りうる。ファイル読込みと子プロセスで読むファイルは、Vitestのimport graphに現れない。Bunの記録にも、記録器が拾えない読み込みで読むファイルは現れない。候補には、テストではなくテストの実行系が読むファイルも入りうる。Bunのpreloadとそのimport先、Vitestの`globalSetup`、実行系が自動で読む`.env`の類がこれに当たる。そのため、候補を読まずに`ignoredChanges`へ入れない。入れると、そのファイルを変えても、テストが選ばれないまま成功になる。テストが読むファイルでは読むテストが、テストの実行系が読むファイルでは全qualityが選ばれない。導入担当は候補をすべて読み、テストからの参照を検索して、次の表で扱いを決める。参照を検索する先には、`bunfig.toml`の`[test]`の`preload`と、`vitest.config.*`の`globalSetup`と`setupFiles`も含める。テストの実行系へ引数で渡す`--preload`も含める。その引数は、package.jsonのtest scriptと、`.feedback-loop.json`の`testArgs`と`bunArgs`に書かれる。テストの実行系が読むファイルは、テストのコードを検索しても見つからない。
+候補をすべて読み、テストと実行系の設定から参照を探す。Bunでは`bunfig.toml`のpreload、package scripts・`testArgs`・`bunArgs`の`--preload`とそのimport先を確認する。Vitestでは`globalSetup`と`setupFiles`を確認する。実行系が自動で読む環境変数ファイルも対象に含め、次の表で扱いを決める。
 
 | 候補を読むもの | 扱い |
 | --- | --- |
@@ -62,7 +62,7 @@ qualityのテストがassuranceのテストファイルを通常のファイル�
 
 対象repoに導入済みのVitestで、`vitest list`の出力をrepo相対パスのJSON文字列配列へ整えるコマンドを用意し、`collect`へ指定する。通常checkと同じconfig・global setup・環境変数・codegen・DB準備を保ち、収集集合を通常checkと照合する。
 
-収集用コマンドは、標準出力へJSONの文字列配列だけを出す。`pnpm exec vitest list`のようにpackage manager経由でVitestを呼ぶと、package managerの警告が標準出力に混ざり、収集結果を読めなくなることがある。pnpm 9と10は警告を標準出力へ出す。収集用コマンドの中では、`node node_modules/vitest/vitest.mjs list`のように、導入済みのVitestの入口を`node`で直接起動する。`node_modules/.bin/vitest`は、pnpmではシェルスクリプトであり、`node`の引数にできない。標準出力を読めないときの診断は、[導入設定](contract.md#導入設定)の`collect`にある。
+収集用コマンドは標準出力にJSONの文字列配列だけを出す。package managerの警告が混ざる場合は、`node node_modules/vitest/vitest.mjs list` のようにVitestを直接起動する。
 
 テストの除外パターンは1か所に置く。Vitestの設定ファイルの`exclude`に置けば、`vitest list`、通常check、`check:affected`が同じ値を読む。コマンドの引数で渡す場合は`.feedback-loop.json`の`testArgs`に置き、収集用コマンドはその値を読む。収集用コマンド、`testArgs`、既存のテストscriptが同じglobを別々に持つと、1か所だけ変えたときに、分類検査がCIと違う集合を比べる。
 
