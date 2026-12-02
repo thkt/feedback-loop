@@ -1267,3 +1267,47 @@ theorem no_total_marker_checker {Program : Type} (emits : Program → Program �
   · exact prints (self.mpr prints)
 
 end ExternalCommand
+
+namespace BunfigMutation
+
+-- The unchanged lexer emits a nonempty header name, or classifies a field by
+-- its install. prefix. Blank lines and comments contribute no event.
+inductive Line where
+  | header (name : String)
+  | field (dottedInstall : Bool)
+
+def install (name : String) := name == "install" || name.startsWith "install."
+
+def original (table : Option String) : List Line → Bool
+  | [] => true
+  | .header name :: rest => original (some name) rest
+  | .field dotted :: rest => table.elim dotted install && original table rest
+
+def reduced (table : Option Bool) : List Line → Bool
+  | [] => true
+  | .header name :: rest => reduced (some (install name)) rest
+  | .field dotted :: rest => table.getD dotted && reduced table rest
+
+theorem same_decision (lines : List Line) (table : Option String) :
+    reduced (table.map install) lines = original table lines := by
+  induction lines generalizing table with
+  | nil => rfl
+  | cons line rest ih =>
+    cases line with
+    | header name => exact ih (some name)
+    | field dotted =>
+      simp only [reduced, original, ih]
+      cases table <;> rfl
+
+-- The two individual field probes distinguish all three reachable states.
+theorem distinguish (a b : Option Bool) :
+    (∀ dotted, reduced a [.field dotted] = reduced b [.field dotted]) ↔ a = b := by
+  cases a with
+  | none => cases b with
+    | none => simp
+    | some y => cases y <;> decide
+  | some x => cases b with
+    | none => cases x <;> decide
+    | some y => cases x <;> cases y <;> decide
+
+end BunfigMutation

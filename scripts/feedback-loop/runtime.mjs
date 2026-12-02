@@ -1714,26 +1714,8 @@ import { pathToFileURL as pathToFileURL3 } from "node:url";
 import assert10 from "node:assert/strict";
 import { existsSync as existsSync7, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join12, resolve as resolve4 } from "node:path";
-var projectsMessage = "test.projects を持つ Vitest の設定では、mutation を使えません";
-var includeSourceMessage = "test.includeSource を持つ Vitest の設定では、mutation を使えません";
 var configNames = ["vitest.config", "vite.config"];
 var configExtensions = ["ts", "mts", "cts", "js", "mjs", "cjs"];
-function generatedConfig(repoConfig, include) {
-  const load = repoConfig === undefined ? `const loaded = {};
-` : `import loaded from ${JSON.stringify(repoConfig)};
-`;
-  return `${load}export default async (env) => {
-  const resolved = (await (typeof loaded === 'function' ? loaded(env) : loaded)) ?? {};
-  if (resolved.test?.projects !== undefined) {
-    throw new Error(${JSON.stringify(projectsMessage)});
-  }
-  if ((resolved.test?.includeSource ?? []).length > 0) {
-    throw new Error(${JSON.stringify(includeSourceMessage)});
-  }
-  return { ...resolved, test: { ...resolved.test, include: ${JSON.stringify(include)} } };
-};
-`;
-}
 function vitestRunnerArgs(root, config) {
   let given;
   for (const { name, value } of optionValues(config.testArgs, "--config", "-c")) {
@@ -1743,7 +1725,21 @@ function vitestRunnerArgs(root, config) {
   return (tests, directory) => {
     const repoConfig = given === undefined ? configNames.flatMap((name) => configExtensions.map((ext) => join12(root, name + "." + ext))).find((path) => existsSync7(path)) : resolve4(root, given);
     const file = join12(directory, "vitest.config.mjs");
-    writeFileSync3(file, generatedConfig(repoConfig, tests.map((path) => excludePattern(root, path))));
+    const include = tests.map((path) => excludePattern(root, path));
+    const load = repoConfig === undefined ? `const loaded = {};
+` : `import loaded from ${JSON.stringify(repoConfig)};
+`;
+    writeFileSync3(file, `${load}export default async (env) => {
+  const resolved = (await (typeof loaded === 'function' ? loaded(env) : loaded)) ?? {};
+  if (resolved.test?.projects !== undefined) {
+    throw new Error("test.projects を持つ Vitest の設定では、mutation を使えません");
+  }
+  if ((resolved.test?.includeSource ?? []).length > 0) {
+    throw new Error("test.includeSource を持つ Vitest の設定では、mutation を使えません");
+  }
+  return { ...resolved, test: { ...resolved.test, include: ${JSON.stringify(include)} } };
+};
+`);
     return ["--runner", "vitest", "--config", file];
   };
 }
@@ -1768,18 +1764,14 @@ function testTimeoutMs(testArgs) {
   return parsed;
 }
 function assertInstallOnlyBunfig(root) {
-  const content = existingText(join13(root, "bunfig.toml"));
-  if (content === undefined) {
-    return;
-  }
-  let table = "";
-  for (const raw of content.split(/\r?\n/)) {
+  let installTable;
+  for (const raw of existingText(join13(root, "bunfig.toml"))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
-      table = header[1] ?? "";
+      installTable = /^install(?:\.|$)/.test(header[1] ?? "");
     } else if (line !== "" && !line.startsWith("#")) {
-      assert11(table === "install" || table.startsWith("install.") || table === "" && line.startsWith("install."), "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
+      assert11(installTable ?? line.startsWith("install."), "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
     }
   }
 }
@@ -1821,7 +1813,7 @@ pathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).
 function inheritedEnvironment() {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !mutatorTestVariables.has(name)));
 }
-function bunTestEnvironment(config) {
+function bunTestEnvironment(root, config) {
   const user = process.env.BUN_OPTIONS;
   const timeout = testTimeoutMs(config.testArgs) * timeoutFactor;
   const offending = config.bunArgs.find((arg) => !arg.startsWith("-") || /\s/.test(arg));
@@ -1832,11 +1824,13 @@ function bunTestEnvironment(config) {
     `--timeout=${timeout}`,
     ...config.bunArgs
   ];
-  return {
+  const env = {
     ...inheritedEnvironment(),
     BUN_OPTIONS: options.join(" "),
     [preloadOriginalVariable]: JSON.stringify(user ?? null)
   };
+  assertInstallOnlyBunfig(root);
+  return env;
 }
 function offset(lineStarts, { line, column }) {
   const start = lineStarts[line - 1];
@@ -1888,15 +1882,15 @@ function assertMteMutants(mutants) {
     assert11(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
   }
 }
-var verdicts = new Map([
-  ["Killed", "killed"],
-  ["RuntimeError", "killed"],
-  ["Survived", "survived"],
-  ["NoCoverage", "uncovered"],
-  ["Timeout", "timedOut"],
-  ["Ignored", "ignored"],
-  ["CompileError", "uncompilable"]
-]);
+var verdicts = new Map(Object.entries({
+  Killed: "killed",
+  RuntimeError: "killed",
+  Survived: "survived",
+  NoCoverage: "uncovered",
+  Timeout: "timedOut",
+  Ignored: "ignored",
+  CompileError: "uncompilable"
+}));
 function isCallable(value) {
   return typeof value === "function";
 }
@@ -1938,10 +1932,7 @@ async function mutation(root, config, run, request) {
   assertRepoRelativePath(path);
   assert11(isFile(join13(root, path)), `対象のモジュールがrepoの中のファイルではありません: ${request.module}`);
   const bun = config.runner === "bun";
-  const env = bun ? bunTestEnvironment(config) : undefined;
-  if (bun) {
-    assertInstallOnlyBunfig(root);
-  }
+  const env = bun ? bunTestEnvironment(root, config) : undefined;
   const entry = resolveMutator(root);
   if (bun) {
     assert11(isFile(join13(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`);

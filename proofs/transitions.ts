@@ -1118,6 +1118,43 @@ async function compareTermination({ sources, expose, baseline }: ProofContext) {
   console.log(cases + ' command termination outcomes and diagnostics match ' + baseline);
 }
 
+async function compareBunfig(context: ProofContext) {
+  const readers = await Promise.all(
+    context.sources.map((dir) => context.expose(dir, 'mutator.ts', ['assertInstallOnlyBunfig'])),
+  );
+  const dir = join(context.temp, 'bunfig-lines');
+  mkdirSync(dir);
+  const file = join(dir, 'bunfig.toml');
+  const lines = [
+    '[install]',
+    '[[install.cache]] # comment',
+    '[test]',
+    '[ ]',
+    '[]',
+    '# ignored',
+    'install.x = 1',
+    'x = 1',
+    '',
+  ];
+  const trials = combinations(lines, lines, lines);
+  for (const rows of trials) {
+    writeFileSync(file, rows.join('\r\n'));
+    const values = await Promise.all(
+      readers.map((api) => observation(() => api.assertInstallOnlyBunfig(dir))),
+    );
+    assert.deepEqual(values[1], values[0], JSON.stringify(rows));
+  }
+  writeFileSync(file, '[test]\n[install]\nx = 1');
+  for (const reader of readers) reader.assertInstallOnlyBunfig(dir);
+  const mismatched = '[install]]\nx = 1';
+  writeFileSync(file, mismatched);
+  for (const reader of readers) reader.assertInstallOnlyBunfig(dir);
+  assert.throws(() => Bun.TOML.parse(mismatched), SyntaxError);
+  console.log(
+    trials.length + ' bunfig decisions and diagnostics agree; an unused [test] header is accepted.',
+  );
+}
+
 export async function compareTransitions(context: ProofContext) {
   const distribution = verifySameOutput(context);
   await compareBoundaries(context, distribution, commitFixture, observation, combinations);
@@ -1169,6 +1206,25 @@ export async function compareTransitions(context: ProofContext) {
     configs.length +
       ' Vitest config argument sequences match including diagnostics and generated config.',
   );
+  const prepareRoot = join(context.temp, 'late-vitest-config');
+  mkdirSync(prepareRoot);
+  const writers = vitest.map((api) => api.vitestRunnerArgs(prepareRoot, { testArgs: [] }));
+  for (const name of [undefined, 'vite.config.js', 'vitest.config.ts']) {
+    if (name) writeFileSync(join(prepareRoot, name), 'export default {};');
+    const configs = writers.map((write) => {
+      write([], outputDir);
+      return readFileSync(join(outputDir, 'vitest.config.mjs'), 'utf8');
+    });
+    assert.equal(configs[0], configs[1]);
+    const expected = name
+      ? 'import loaded from ' + JSON.stringify(join(prepareRoot, name))
+      : 'const loaded = {}';
+    assert.equal(configs[0]!.split('\n')[0], expected + ';');
+  }
+  console.log(
+    'Both Vitest writers observe configurations created after argument validation, in precedence order.',
+  );
+  await compareBunfig(context);
   await compareComparisonStartup(context);
   await compareArguments(context);
   await compareClassification(context);

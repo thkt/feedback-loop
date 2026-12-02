@@ -27,18 +27,10 @@ export type MutationRequest = { module: string; key: string | undefined; withAss
 type Judged = ReturnType<typeof readJudged>[number];
 export type Item = Judged['item'];
 
-export type MutationReport = {
-  survived: Item[];
-  uncovered: Item[];
-  timedOut: Item[];
+export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
   errors: (Item & { reason: string })[];
 };
-
-type Verdict =
-  | { verdict: 'killed' | 'survived' | 'uncovered' | 'timedOut' }
-  | { verdict: 'error'; reason: string };
-
-export type KeyReport = Item & Verdict;
+export type KeyReport = ReturnType<typeof singleVerdict>;
 
 const bunDefaultTimeoutMs = 5000;
 const timeoutFactor = 3;
@@ -68,21 +60,16 @@ function testTimeoutMs(testArgs: string[]) {
 }
 
 function assertInstallOnlyBunfig(root: string) {
-  const content = existingText(join(root, 'bunfig.toml'));
-  if (content === undefined) {
-    return;
-  }
-  let table = '';
-  for (const raw of content.split(/\r?\n/)) {
+  // No header yet: only dotted install keys. After a header, only its table matters.
+  let installTable: boolean | undefined;
+  for (const raw of existingText(join(root, 'bunfig.toml'))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
-      table = header[1] ?? '';
+      installTable = /^install(?:\.|$)/.test(header[1] ?? '');
     } else if (line !== '' && !line.startsWith('#')) {
       assert(
-        table === 'install' ||
-          table.startsWith('install.') ||
-          (table === '' && line.startsWith('install.')),
+        installTable ?? line.startsWith('install.'),
         'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
       );
     }
@@ -136,7 +123,7 @@ function inheritedEnvironment() {
   );
 }
 
-function bunTestEnvironment(config: FeedbackConfig) {
+function bunTestEnvironment(root: string, config: FeedbackConfig) {
   const user = process.env.BUN_OPTIONS;
   const timeout = testTimeoutMs(config.testArgs) * timeoutFactor;
   const offending = config.bunArgs.find((arg) => !arg.startsWith('-') || /\s/.test(arg));
@@ -150,11 +137,13 @@ function bunTestEnvironment(config: FeedbackConfig) {
     `--timeout=${timeout}`,
     ...config.bunArgs,
   ];
-  return {
+  const env = {
     ...inheritedEnvironment(),
     BUN_OPTIONS: options.join(' '),
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
   };
+  assertInstallOnlyBunfig(root);
+  return env;
 }
 
 type MteMutant = Pick<
@@ -230,16 +219,16 @@ function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
   }
 }
 
-const verdicts = new Map<string, Exclude<Verdict['verdict'], 'error'> | 'ignored' | 'uncompilable'>(
-  [
-    ['Killed', 'killed'],
-    ['RuntimeError', 'killed'],
-    ['Survived', 'survived'],
-    ['NoCoverage', 'uncovered'],
-    ['Timeout', 'timedOut'],
-    ['Ignored', 'ignored'],
-    ['CompileError', 'uncompilable'],
-  ],
+const verdicts = new Map(
+  Object.entries({
+    Killed: 'killed',
+    RuntimeError: 'killed',
+    Survived: 'survived',
+    NoCoverage: 'uncovered',
+    Timeout: 'timedOut',
+    Ignored: 'ignored',
+    CompileError: 'uncompilable',
+  } as const),
 );
 
 type Callable = (...args: unknown[]) => unknown;
@@ -305,10 +294,7 @@ export async function mutation(
     `対象のモジュールがrepoの中のファイルではありません: ${request.module}`,
   );
   const bun = config.runner === 'bun';
-  const env = bun ? bunTestEnvironment(config) : undefined;
-  if (bun) {
-    assertInstallOnlyBunfig(root);
-  }
+  const env = bun ? bunTestEnvironment(root, config) : undefined;
   const entry = resolveMutator(root);
   if (bun) {
     assert(
@@ -421,13 +407,13 @@ async function mutationReport(
   return report;
 }
 
-function singleVerdict({ item, outcome }: Judged, typeError: string | undefined): KeyReport {
+function singleVerdict({ item, outcome }: Judged, typeError: string | undefined) {
   assert(outcome !== 'ignored', `この鍵の壊し方は、mutatorが実行の対象から外しました: ${item.key}`);
   if (typeof outcome !== 'string') {
-    return { ...item, verdict: 'error', ...outcome };
+    return { ...item, verdict: 'error' as const, ...outcome };
   }
   if (outcome === 'uncompilable' || typeError !== undefined) {
-    return { ...item, verdict: 'error', reason: typeError ?? '型検査に通りません' };
+    return { ...item, verdict: 'error' as const, reason: typeError ?? '型検査に通りません' };
   }
   return { ...item, verdict: outcome };
 }
