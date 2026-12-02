@@ -1,10 +1,32 @@
 # Changelog
 
-[更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/feedback-loop/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
+[更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
-## 0.5.7
+## 0.6.0
 
-- 実行部の更新後、最初の `check:affected` は旧版の依存記録を使わずにテストを再実行します。実行部の SHA-256 を照合する導入先では、更新時に期待値も変更してください。
+- 名前を feedback-loop から rein へ変えました。マーケットプレイスは `rein`、プラグインとスキルは `setup-rein`、設定ファイルは `.rein.json`、導入版は `scripts/rein/`、依存記録は `.rein-records/`、環境変数は `REIN_*` です。旧名は読みません。（[#347](https://github.com/thkt/rein/pull/347)）
+- `.rein.json` の `assurance` は、テストファイルのパスの配列だけを受け付けます。`path` と `reason` を持つオブジェクトの形は使えません。（[#345](https://github.com/thkt/rein/pull/345)）
+- `check:affected` が全 quality を実行した理由を、Bun と Vitest で同じ種類に分けて表示します。未追跡のファイルには扱い方を添えます。（[#317](https://github.com/thkt/rein/pull/317)、[#322](https://github.com/thkt/rein/pull/322)）
+- 全 quality の実行で確かめた中身のままの変更は、次の実行から全件を選ぶ理由にしません。（[#320](https://github.com/thkt/rein/pull/320)、[#332](https://github.com/thkt/rein/pull/332)）
+- `ignoredChanges` に当たるのに選択に使った変更のパスを表示します。`verified.json` を書けないときは、警告して終了 0 で終えます。（[#324](https://github.com/thkt/rein/pull/324)、[#325](https://github.com/thkt/rein/pull/325)）
+- 導入の手順で、どのテストにも届かないファイルを `ignoredChanges` の候補に、テストの実行系が読むファイルを `globalChanges` の候補に挙げます。`testGlobs` に当たるファイルが型検査と lint の対象に入っているかも確かめます。（[#333](https://github.com/thkt/rein/pull/333)、[#335](https://github.com/thkt/rein/pull/335)、[#337](https://github.com/thkt/rein/pull/337)）
+- 実行部の更新後、最初の `check:affected` は旧版の依存記録を使わずにテストを再実行します。
+
+### 更新のときに確認する点
+
+旧名の setup-feedback-loop から移るときは、次の順に行います。`apply --update` は旧名の設定を自動では移しません。
+
+1. 旧名を外します。Claude Code では `claude plugin uninstall setup-feedback-loop@feedback-loop` と `claude plugin marketplace remove feedback-loop`、Codex では `codex plugin remove` と `codex plugin marketplace remove` を使います。
+2. [README の導入の手順](README.md)で、`rein` のマーケットプレイスと `setup-rein` を入れます。
+3. 対象 repo で `.feedback-loop.json` を `.rein.json` へ `git mv` します。
+4. `assurance` がオブジェクトの形なら、パスの配列へ書き換えます。
+5. `scripts/feedback-loop/` と `.feedback-loop-records/` を消し、ここまでを commit します。
+6. `setup-rein` スキルを呼び、`apply --update` を頼みます。`scripts/rein/` に実行部が置かれ、`package.json` の scripts の差分が表示されます。表示された差分を適用します。初回の `apply` は、旧名の scripts と衝突して止まります。
+7. `FEEDBACK_LOOP_BASE` を設定している場合は、`REIN_BASE` へ書き換えます。
+
+- 移していない repo では、新しいプラグインの commit の前の hook は何もしません。旧名の導入版の `check:feedback` はそのまま動きます。
+- improve-tests の branch の接頭辞が `rein/improve-tests-` になりました。旧い接頭辞の開いた PR は、件数の上限に数えません。
+- 実行部の SHA-256 を照合する導入先では、期待値も変更してください。
 
 ## 0.5.6
 

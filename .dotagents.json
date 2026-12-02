@@ -1,5 +1,5 @@
 {
-  "repository": "thkt/feedback-loop",
+  "repository": "thkt/rein",
   "remote": "origin",
   "baseBranch": "main",
   "setup": "bun install --frozen-lockfile --ignore-scripts",
