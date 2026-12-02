@@ -122,7 +122,7 @@ test('手順書・SKILL.md・READMEのリンクは、正本でも同梱先でも
   ];
   const links = (await Promise.all(sources.map(relativeLinks))).flat();
   expect(links.map((link) => relative(repoRoot, link.target))).toContain(
-    'plugins/setup-feedback-loop/skills/setup-feedback-loop/references/agent-instructions.md',
+    'plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md',
   );
   for (const { file, link, target } of links) {
     expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
@@ -213,9 +213,9 @@ test('導入先に置く改善の手順は、ほかの手順書へのリンク�
   }
 });
 
-test('契約のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
-  const contract = await bundledReference('contract.md');
-  const paragraph = contract
+test('ツール選定手順のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
+  const guide = await bundledReference('tools.md');
+  const paragraph = guide
     .split('\n')
     .find((line) =>
       line.startsWith('導入したブランチで、対象が0件のときにコマンドを実行しないこと'),
@@ -235,12 +235,8 @@ test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkに
   expect(pkg.scripts.check).toContain('bun run check:classification');
 });
 
-test('スキルの手順はエージェントへの指示の手順書へリンクし、READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
+test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
   const root = join(import.meta.dir, '..');
-  const skill = join(root, 'plugins/setup-feedback-loop/skills/setup-feedback-loop');
-  const body = await readFile(join(skill, 'SKILL.md'), 'utf8');
-  expect(body).toContain('](references/agent-instructions.md)');
-  expect(existsSync(join(skill, 'references/agent-instructions.md'))).toBe(true);
   const marketplace: unknown = JSON.parse(
     await readFile(join(root, '.claude-plugin/marketplace.json'), 'utf8'),
   );

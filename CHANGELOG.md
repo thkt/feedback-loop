@@ -371,7 +371,7 @@ setup-feedback-loop プラグインのバージョンごとに、導入済みの
 
 - lockfile を workspace のルートに置く構成で、サブパッケージへ導入できます。`--repo`のディレクトリに lockfile も`packageManager`もなければ、Git のルートまでの祖先のうち、lockfile があるいちばん近いディレクトリで package manager を判定します。0.4.1 までは`packageManager`が`null`になり、`install`と`apply`が止まっていました（[#148]）
 - `check:affected`が、引数`--base <参照>`を受け取ります。その実行だけ、指定した参照を比較元にします。導入したブランチでは、導入の変更を commit してから`--base HEAD`を付けると、取り込む前に、変更に関わる quality だけが選ばれることを確かめられます。npm では`npm run check:affected -- --base HEAD`、pnpm と Bun では`--`を付けない形で渡します（[#149]）
-- 実行部に、変更したファイルをコマンドへ渡す操作`changed`を足しました。`node scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- eslint --max-warnings 0`のように、lint や formatter を変更したファイルだけへ実行します。対象が 0 件ならコマンドを実行しません。`apply`は script を接続しないため、`check:affected`の値と同じ実行系で package script へ書きます。書き方は[`references/contract.md`の「変更したファイルをコマンドへ渡す」](references/contract.md#変更したファイルをコマンドへ渡す)にあります（[#152]）
+- 実行部に、変更したファイルをコマンドへ渡す操作`changed`を足しました。`node scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- eslint --max-warnings 0`のように、lint や formatter を変更したファイルだけへ実行します。対象が 0 件ならコマンドを実行しません。`apply`は script を接続しないため、`check:affected`の値と同じ実行系で package script へ書きます。書き方は[変更ファイルに整形検査をかける](references/tools.md#変更ファイルに整形検査をかける)にあります（[#152]）
 
 ### 挙動の変更
 
@@ -488,7 +488,7 @@ assurance のテストだけが import するファイルを、quality のテス
 
 - `apply`が接続する script 名が、`test:affected`から`check:affected`に変わりました。`test:*`を一括実行する repo で、変更がなければ非ゼロ終了するこのコマンドが、全テストの実行に混ざっていたためです（[#122]）
 
-導入済みの repo は、`test:affected`のままでも実行できます。診断の「再実行」も、`check:affected`がなければ`test:affected`を案内します（[#131]）。名前を移す場合は、`apply --update`が表示する差分に従ってください。移す値、消す名前、`test:affected`を呼ぶほかの script の書き換えを表示します。`package.json`は変更しません。手順は[`references/contract.md`の「ファイルの配置と接続」](references/contract.md#ファイルの配置と接続)にあります。
+導入済みの repo は、`test:affected`のままでも実行できます。診断の「再実行」も、`check:affected`がなければ`test:affected`を案内します（[#131]）。名前を移す場合は、`apply --update`が表示する差分に従ってください。移す値、消す名前、`test:affected`を呼ぶほかの script の書き換えを表示します。`package.json`は変更しません。手順は[導入済みのファイルを更新する](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入済みのファイルを更新する)にあります。
 
 `check:*`を一括実行している repo では、`check:affected`と`check:feedback`を除く明示集合へ接続し直してください。
 

@@ -5,76 +5,57 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 
 # 検査と修正の反復を導入する
 
-対象repoの既存検証を保ち、不足するツールの固定依存、診断用コマンド、全体check・CIへの接続と、Claude CodeやCodexが反復中に`check:feedback`を使う指示を用意する。新しい修正エンジンや常駐監視は作らない。
+対象packageの通常の検査とCIを保ち、変更のたびに静的検査と関連するqualityテストを実行できるようにする。
 
-## 導入前に確認する
+## 導入先を調べる
 
-依頼の範囲、対象repoの指示・README・テスト方針、採用commit・設定・作業中差分を確認する。対象はnpm・pnpm・BunとVitest・Bunテストである。CLIの操作と引数は `setup.mjs --help` で確認する。
+1. 対象repoの指示、通常の検査、作業中の差分を確認する。対象はnpm・pnpm・Bunと、Vitest・Bunテスト。導入CLIにはBun 1.4.5以上を使う。
+2. `bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。`--repo`には対象のpackage.jsonがあるディレクトリを渡す。Codexなどで変数が展開されない場合は、このSKILL.mdのある絶対パスを使う。引数は同じCLIの`--help`で確認する。
+3. package manager、runner、lockfile、型検査のtsconfig、lintの設定と対象パス、収集・準備・coverage・buildの各コマンドを、package scriptsとCIで照合する。祖先のlockfileを使う場合はworkspaceの定義に対象packageが含まれるか確かめる。比較元が不明な場合や既定ブランチ以外に取り込む場合は、取り込み先を確認して設定の`base`に指定する。
+4. [ツール選定](references/tools.md)に従い、不足する依存だけを`install --package 名前@固定バージョン`で導入し、devDependenciesとlockfileの差分を確認する。ネットワークが制限されている環境では取得に必要な承認を得る。
 
-CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である。`${CLAUDE_SKILL_DIR}`はこのSKILL.mdのあるディレクトリの絶対パスで、Codex等の展開しない環境ではそのパスへ書き換える。Bun 1.4.5以上で`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`のように起動する。Bunが1.4.5より古ければ導入を止め、利用者にBun 1.4.5以上の用意を依頼する。`scripts/`の生成物は直接編集しない。
+## 分類と設定
 
-## 導入する
+対象packageに`.feedback-loop.json`を置く。通常checkと同じrunner・収集範囲・引数を使う。次はBunの設定例である。
 
-1. `inspect --repo /absolute/project`で既存構成を調べる。
-   - `--repo`には対象の`package.json`があるディレクトリを渡す。Gitのルートより下にある場合の扱いは[対象packageの指定](references/contract.md#gitのルートより下のpackage)で確かめる。
-   - 次の項目を実際のコードへ照合する：package manager・runtime・lockfile、lint・formatter・型検査・参照解析、通常テストの収集と準備、全体check・coverage・build・CI。
-   - 型検査のコマンドが使うtsconfigと、lintのコマンドが使うlintと検査するパスを控える。手順7の[型検査とlintの対象の照合](references/contract.md#型検査とlintの対象の照合)に渡す。lintのコマンドが設定のファイルを引数で指定するか、自前のスクリプトでlintを呼ぶ場合は、その設定とスクリプトも控える。
-   - `packageManagerFrom`が`null`でなければ、祖先のlockfileで判定している。対象のpackageが、そのlockfileを持つworkspaceに属することを、workspaceの定義（`package.json`の`workspaces`、`pnpm-workspace.yaml`）で確かめる。属していなければ、導入を進めず利用者へ確認する。
-   - 不明な項目は採用済みと推測しない。
-   - `inspect`の`base`が`null`のrepoや、既定ブランチ以外へ取り込むrepoでは、比較元を利用者に確かめ、手順3で用意する`.feedback-loop.json`の[`base`](references/contract.md#導入設定)へ指定する。
-   - 次へ進む前に、各項目の照合結果と不明な項目を確かめる。前項に当たるrepoでは、比較元が決まっていることも確かめる。
-2. [ツール選定](references/tools.md)に従い、既存ツールを優先して不足分だけを固定バージョンで導入する。
-   - 初期候補のOxlint・Oxfmt・fallowは必要性を個別に判断し、一律の採用指定としない。
-   - `install`には、ツール選定の手順でregistryから選んだバージョンを渡す。
-   - Bunプロジェクトの型検査は、[内蔵型検査の接続手順](references/tools.md#bun内蔵の型検査を接続する)で`bun check --no-script`を候補にし、固定バージョンの機能・既存範囲・互換性を確認して、採用するか既存の型検査を保つかを決める。
-   - 次へ進む前に、不足ツールが固定バージョンで導入され、devDependenciesとlockfileの差分を確認したことを確かめる。Bunプロジェクトでは、型検査の採否も確かめる。
-3. [分類とrunnerの接続](references/runners.md)に従い、通常checkの収集集合を保ったまま、`.feedback-loop.json`・静的検査の専用設定・診断用package scriptsを用意する。
-   - Bunでは[一覧と実行の照合](references/contract.md#一覧と実行の照合)の`compare-tests`へ通常checkの`bun test`のargvを渡し、ファイル名まで一致させる。
-   - `missing`のうち、`test()`を持たずJUnitに出ないファイルは本文を読んで判断する。
-   - 収集用コマンドなどの補助スクリプトを書く場合は、[Vitestの収集用コマンド](references/runners.md#vitestの収集用コマンド)と[導入先で書く補助スクリプト](references/runners.md#導入先で書く補助スクリプト)の書き方にする。
-   - 次へ進む前に、3つが揃ったことを確かめる。Bunでは、`extra`が空で、`missing`が空か、本文で`test()`を持たないと確かめたファイルだけであることも確かめる。
-4. [`apply`](references/contract.md#ファイルの配置と接続)へ採用した診断用コマンドを渡して実行する。
-   - `package.json`に`check` scriptがなければ、`--check-command`で全体checkのコマンドも渡す。
-   - テストが環境変数を必要とするrepoと、`bunArgs`にスクリプトのパスを置くrepoでは、`apply`の前に[環境変数を読み込むコマンドでscriptを包む](references/contract.md#ファイルの配置と接続)。
-   - `.feedback-loop.json`の`mutation`が`false`でなければ、`apply`は[`mutation`のキー](references/contract.md#導入設定)のとおり、@mizchi/mutatorをdevDependenciesへ固定バージョンで入れ、`mutation` scriptと[改善の手順](references/mutation.md#改善の手順の呼び出し)を置く。Codexの既定のサンドボックスでは、[ネットワークの承認](references/agent-instructions.md#codexのサンドボックス)を得て実行する。違うバージョンの@mizchi/mutatorや、生成するコマンドを含まない`mutation` scriptがあって止まった場合は、そろえるか`mutation`を`false`にするかを利用者に確かめる。未使用の依存を検査するツールが`scripts/feedback-loop/`を解析から外していれば、[ツール選定](references/tools.md)のfallowの行に従い、`@mizchi/mutator`を検査から外す。
-   - 既存の同名コマンドや生成物との衝突は上書きせず、未完了箇所として報告する。
-   - 設定・補助ファイルの更新を再実行で自動採用しない。
-   - 導入済みの生成物を更新するときは、[`apply --update`](references/contract.md#ファイルの配置と接続)を明示する。
-   - 次へ進む前に、`apply`が終了0で終わり、生成物とpackage scriptsの差分を確認したことを確かめる。@mizchi/mutatorを入れた場合は、devDependenciesとlockfileの差分も確認したことを確かめる。終了0でなければ進まない。衝突で止まった場合は、報告した未完了箇所を利用者が判断するまで待つ。
-5. 収集集合の全テストファイルを読み、[全テストの分類](references/runners.md#全テストの分類)でquality／assuranceを判断する。
-   - ファイル名・件数・キーワードの一致だけで確認済みとしない。
-   - assuranceに分類したテストのパスを`.feedback-loop.json`の`assurance`に列挙する。
-   - [分類の独立評価](references/runners.md#分類の独立評価)でassuranceの指定を照合する。
-   - 次へ進む前に、全テストファイルを分類し、独立評価で同意を得たか、同意しないものを直すか人の判断へ戻したことを確かめる。
-6. 採用した必須検査を既存の全体checkとCIへ追加する。
-   - 既存のcoverage・build・準備・全テストを保つ。
-   - `check:*`を一括実行している場合は、`check:affected`と`check:feedback`が混入しないよう、従来の明示集合に接続し直す。`check:affected`は変更がなければ非ゼロ終了する。
-   - 次へ進む前に、全体checkとCIに必須検査が加わり、既存の検査が残っていることを確かめる。
-7. 導入した反復コマンドの動作を確かめる。
-   - `check:affected`を実行し、全qualityが実行され、assuranceが実行されないことを確かめる。Bunではその成功で、テストファイルごとの分離と`bunWorkers`の並列数での互換性も確かめる。
-   - 全件の`check:affected`が終了0で終わった後に、[関連選択を補う](references/runners.md#関連選択を補う)に従い、どのテストにも届かないファイルを`ignoredChanges`の候補として挙げる。候補をすべて読み、扱いを決める。
-   - 候補と扱いを、パス・種類・理由の3列の表にまとめ、完了の報告で利用者に示す。種類は「`ignoredChanges`に足した」「`globalChanges`に足した」「`dependencies`に足した」「残した」のどれかである。`test-targets`の結果も、同じ表に同じ列の行として並べる。
-   - 全件の`check:affected`が終了0で終わった後に、[型検査とlintの対象の照合](references/contract.md#型検査とlintの対象の照合)の`test-targets`へ、手順1で控えたtsconfig・lint・lintが検査するパスを渡し、`testGlobs`に当たるファイルのうち型検査とlintの対象の外のものを調べる。lintのコマンドが設定のファイルを引数で指定するrepoと、自前のスクリプトでlintを呼ぶrepoでは、その設定とスクリプトを読んで結果を判断する。`outside`の各ファイルと、`unchecked`の各側を、パス・種類・理由の3列で前の項目の表に足す。種類は「型検査の対象の外」「lintの対象の外」「確かめられない」のどれかである。`unchecked`の行のパスには、型検査かlintのどちらの側かを書く。対象を広げるかは利用者が決める。tsconfigとlintの設定は書き換えない。
-   - 候補の扱いを決めた後に、[導入したブランチでの関連選択の確認](references/contract.md#導入したブランチでの関連選択の確認)に従い、関連するqualityだけが選ばれることを確かめる。候補を`ignoredChanges`か`globalChanges`か`dependencies`へ足すと`.feedback-loop.json`が変わり、次の`check:affected`は全件になる。この全件の実行は、その節の手順1で成功させる。確かめた後に、確かめるために変えたソースを元へ戻す。
-   - `check:feedback`を、導入先で反復に使う環境（Codexでは既定のサンドボックス）で全段通す。各段の個別の成功では代えない。
-   - 採用した各検査が小さな既知の違反で診断を出して非ゼロで終わり、直すと通ることを確かめる。
-   - 次へ進む前に、上の確認がすべて済んだことを確かめる。候補をすべて読んで扱いを決めたこと、`test-targets`の結果を表に足したこと、確認のために入れた違反を取り除いたこと、関連選択を確かめるために変えたソースを元へ戻したことも確かめる。
-8. [エージェントへの指示](references/agent-instructions.md)に従い、エージェント向けの検証指示を整える。
-   - `apply`が`AGENTS.md`へ置いた節を確かめ、既存の検証指示と重なれば統合する。
-   - `CLAUDE.md`の検証の指示は`AGENTS.md`へ移す。
-   - 共有しない`CLAUDE.local.md`だけがあれば、利用者へ`@AGENTS.md`の追加を伝える。
-   - Codexでは同じ文書のサンドボックスの扱いも確かめる。
-   - `git commit`の直前に`check:feedback`を実行するPreToolUse hookがプラグインに同梱されて既定で動くことと、切り方を、同じ文書に従って利用者へ伝える。
-   - 次へ進む前に、`AGENTS.md`に検証の指示があることを確かめる。`CLAUDE.md`があるrepoではその先頭に`@AGENTS.md`があること、`CLAUDE.local.md`だけのrepoでは利用者へ伝えたことも確かめる。
+```json
+{
+  "runner": "bun",
+  "testGlobs": ["test/**/*.test.ts"],
+  "assurance": ["test/recovery.test.ts"],
+  "dependencies": [{"inputs": ["fixtures/order.json"], "tests": ["test/order.test.ts"]}]
+}
+```
 
-## 完了と引き継ぎ
+- [分類基準とrunnerの接続](references/runners.md)に従い、収集集合の全テストを読んで分類する。assuranceのパスは独立評価で照合し、判断が割れたものは見直すか利用者に確認する。
+- Vitestと独自の収集処理には`collect`を設定する。Bunでは`compare-tests --repo /absolute/project -- bun test ./test`の末尾を通常checkの実引数に合わせて実行する。`extra`は空であることを確かめ、`missing`は各ファイルを読んでJUnitに現れない理由を調べる。テストを含むファイルが漏れていれば収集範囲を直す。
+- codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
 
-`check:feedback`を手順7の環境で全段通し、対象repoの`AGENTS.md`に[エージェントへの指示](references/agent-instructions.md)の節を置くまで、導入を完了と報告しない。`CLAUDE.md`があるrepoでは、その先頭の`@AGENTS.md`も完了の条件に含める。これがないとClaude Codeは`AGENTS.md`を読まない。
+## ファイルの配置と接続
 
-完了の報告には、手順7で関連選択を確かめた結果を書く。結果は、変えたソースと、選ばれたqualityのテストファイルである。同じ報告に、手順7でまとめた候補と扱いと`test-targets`の結果の表を示す。
+1. テストに環境変数が必要なら、`apply`の前に`check:affected`と`check:classification`、導入する場合は`mutation`も環境を読み込むコマンドで包む。例は`dotenv -e .env.sample -- node scripts/feedback-loop/runtime.mjs affected`。Bunのテストには同じ呼び出しで`bun`を使う。`bunArgs`で環境を設定するスクリプトもこの位置へ移す。
+2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。全体checkが`check`以外なら`--check-command`で渡す。複数packageに導入する場合はpackageごとに実行し、GitルートのAGENTS.mdに対象ディレクトリへ移動する手順をまとめる。
+3. 衝突で止まったら既存のscript・生成物との差を利用者に示す。mutationの依存バージョンやscriptが衝突した場合は、そろえるか改善を外すかを確認する。衝突が解消して終了0になるまで次へ進まない。成功後、配置したファイルとpackage scripts、依存を追加した場合はlockfileも確認する。
+4. 全体checkとCIには分類検査と全テストを接続し、既存のcoverage・build・静的検査を保つ。`check:*`を一括で呼ぶ箇所は`check:affected`と`check:feedback`を除く明示的な一覧に直す。
 
-改善の手順を置いた導入先では、完了の報告で、手順を起動するきっかけ（CIか利用者のスケジュール）と、エージェントの認証とPRを作る権限は導入担当が用意することを伝え、[改善の手順の呼び出し](references/mutation.md#改善の手順の呼び出し)を示す。
+### 導入済みのファイルを更新する
 
-検査の失敗・起動失敗・解析不完全・取消・未実行を成功へ読み替えない。
+手で変更した生成物を確認し、Gitで戻せない未追跡の内容を先に保存する。`apply --update --repo /absolute/project`を実行し、表示されたpackage scriptsの差分を確認する。新たにmutationを接続する場合は現在の`check:feedback`を`--feedback-command`に渡して`apply`を実行する。
 
-`src/**`等を一括で`globalChanges`へ指定し、通常変更でも常に全qualityを実行する状態は、関連テストの絞り込みを確認したことにならない。
+旧名`test:affected`を移す場合は、環境変数のラッパーごと値を`check:affected`に移し、旧名を消す。pre・postのscript、ほかのscriptsとCIからの呼び出し、globで一括実行する箇所も確認する。
+
+## 導入したブランチで動作を確かめる
+
+1. `check:affected`を実行し、全qualityが成功し、assuranceを実行していないことを確かめる。Bunでは設定した`bunWorkers`で実行する。
+2. [関連選択を補う手順](references/runners.md#関連選択を補う)に従い、候補を読んで設定を直す。`test-targets --repo /absolute/project --tsconfig tsconfig.json --linter oxlint --lint-path src --lint-path tests`に通常checkで使う設定とパスを渡す。独自のlintスクリプトや専用設定は中身も照合する。型検査・lintの対象を広げるかは利用者に確認する。
+3. 設定変更後の全qualityを成功させる。次にqualityが読み込み、`globalChanges`に当たらないソースを1つだけ、テストが通る範囲で変更する。`check:affected`で関連するqualityだけが選ばれることを確認する。Bunで記録がなく全件になった場合は、成功後に同じブランチ・同じ差分で再実行する。比較元の参照は動かさず、確認用の変更を元に戻す。
+4. 導入先で普段使う環境で、採用した検査に小さな既知の違反を入れる。エージェントが診断を読んで直し、`check:feedback`を全段通せることを確認する。Codexでは普段使うサンドボックスで行い、外部接続などで止まった段は未完了として報告する。
+
+commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`FEEDBACK_LOOP_BASE=HEAD npm run check:feedback`を使う。
+
+## エージェントへの指示と引き継ぎ
+
+- GitルートのAGENTS.mdで、`apply`が置いた「変更後の確認」と既存の検証指示を統合する。全体check・CI・提出前の確認を残す。CLAUDE.mdがあれば検証指示をAGENTS.mdへ移し、先頭の`@AGENTS.md`を確かめる。CLAUDE.mdがなければ新しく作らない。共有しないCLAUDE.local.mdだけがある場合は利用者に追記を案内する。
+- Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。hookを通らないcommitでも事前に`check:feedback`を実行する。
+- 関連選択の確認で変えたソースと、選ばれたテストを報告する。調べた入力の扱い（ignoredChanges・globalChanges・dependencies・残したもの）と、型検査やlintの対象外・確認できなかった項目を「パス・種類・理由」の表にまとめる。
+- 改善手順を接続した場合は、[CIやスケジュールからの起動](references/mutation.md)を案内する。

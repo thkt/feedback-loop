@@ -1732,7 +1732,7 @@ var mutatorTestVariables = new Set([
   "MUTATOR_HIT_LIMIT",
   "MUTATOR_WATCH_PARENT"
 ]);
-var wrappingGuide = "references/contract.mdの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
+var wrappingGuide = "setup-feedback-loopスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
 function escapeGlob(path) {
   return path.replace(/[*?[\]{}()]/g, "[$&]");
 }

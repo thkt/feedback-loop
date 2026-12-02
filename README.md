@@ -14,7 +14,7 @@ claude plugin marketplace add thkt/feedback-loop
 claude plugin install setup-feedback-loop@feedback-loop
 ```
 
-導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)と[設定と動作確認](references/contract.md)にあります。
+導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)にあります。
 
 プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
 
@@ -28,7 +28,7 @@ codex plugin marketplace add thkt/feedback-loop
 codex plugin add setup-feedback-loop@feedback-loop
 ```
 
-導入後は、対象 repo の Codex で`$setup-feedback-loop`を呼びます。サンドボックスの扱いは[Codex のサンドボックス](references/agent-instructions.md#codexのサンドボックス)にあります。
+導入後は、対象 repo の Codex で`$setup-feedback-loop`を呼びます。動作確認は[導入手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入したブランチで動作を確かめる)に従います。
 
 `improve-tests`スキルも、対象 repo の Codex で`$improve-tests`として呼べます。
 
@@ -56,7 +56,7 @@ codex plugin marketplace upgrade feedback-loop
 codex plugin add setup-feedback-loop@feedback-loop
 ```
 
-プラグインを更新しても、対象 repo の`scripts/feedback-loop/`は古いバージョンのままです。対象 repo で`setup-feedback-loop`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](references/contract.md#ファイルの配置と接続)を実行し、`package.json`の scripts との差分を表示します。
+プラグインを更新しても、対象 repo の`scripts/feedback-loop/`は古いバージョンのままです。対象 repo で`setup-feedback-loop`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
 
 ## 導入後の対象 repo
 
@@ -89,7 +89,7 @@ assurance は、`setup-feedback-loop`スキルを実行したエージェント�
 
 プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.feedback-loop.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
 
-hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。hook が動かない場合と切り方の詳細は[commit の前の PreToolUse hook](references/agent-instructions.md#commitの前のpretooluse-hook)にあります。
+hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
 ## 開発
 

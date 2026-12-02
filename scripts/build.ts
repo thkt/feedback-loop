@@ -20,14 +20,7 @@ const banner =
 const pluginDirectory = 'plugins/setup-feedback-loop';
 const skill = `${pluginDirectory}/skills/setup-feedback-loop`;
 const commitHookPath = 'hooks/commit-hook.mjs';
-const references = [
-  'agent-instructions.md',
-  'contract.md',
-  'improve-tests.md',
-  'mutation.md',
-  'runners.md',
-  'tools.md',
-];
+const references = ['improve-tests.md', 'mutation.md', 'runners.md', 'tools.md'];
 
 async function bundle(entry: string, target: 'bun' | 'node', define: Record<string, string> = {}) {
   const { outputs } = await Bun.build({

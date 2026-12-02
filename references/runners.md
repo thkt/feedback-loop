@@ -1,6 +1,6 @@
 # 分類と関連テストの接続
 
-設定は[導入設定](contract.md#導入設定)に従う。通常checkが収集する自動テストを既定のquality集合にし、内容を確認してassuranceに分類したファイルのパスを指定する。実サービス・手動検証等は別扱いのまま一覧へ残し、呼出し方と範囲を保つ。
+通常checkが収集する自動テストを既定のquality集合にし、内容を確認してassuranceに分類したファイルのパスを指定する。実サービス・手動検証等は別扱いのまま一覧へ残し、呼出し方と範囲を保つ。
 
 qualityは要求、入出力、権限、保存、状態遷移、公開契約を確認する。assuranceは環境障害、中断・復帰、後始末、履歴保全、repo全体の整合等を主目的とする。異常系・DB・結合範囲・遅さだけでassuranceにしない。混在ファイルはqualityに残すか、必要性を確かめて分割する。意味分類をOxlintへ任せない。
 
@@ -50,9 +50,9 @@ Bunでは次の読み込みを使うテストを探し、`dependencies`か`globa
 | 候補を読むもの | 扱い |
 | --- | --- |
 | どのテストもテストの実行系も読まない | `ignoredChanges`へ足す |
-| テストの実行系が読む | `globalChanges`へ足す。そのファイルは全qualityの結果を変える。`ignoredChanges`へ入れると、変えてもqualityが選ばれないまま成功になる |
+| テストの実行系が読む | `globalChanges`へ足す |
 | qualityのテストが読む | `dependencies`で、そのファイルと読むテストの対応を指定する |
-| assuranceのテストだけが読む | `ignoredChanges`と`dependencies`のどちらにも足さず、候補のまま残す。`check:affected`はassuranceを実行しないため、Bunの依存記録にassuranceの記録は無く、qualityへの`dependencies`でも対応を指定できない。テストが読むファイルなので、`ignoredChanges`にも入れない。残したファイルを変えると、`check:affected`は全qualityを実行する |
+| assuranceのテストだけが読む | `ignoredChanges`と`dependencies`のどちらにも足さず、候補のまま残す |
 
 qualityのテストがassuranceのテストファイルを通常のファイル読込みで読む場合も、`dependencies`で対応を指定する。assuranceのテストファイルの変更は全qualityへ広がらないため、指定がないと、そのqualityは選ばれないまま成功になる。Vitestでは、assuranceのテストだけがimportするファイルも同じである。qualityのテストが、そのファイルをimport文以外の方法で使う場合は、`dependencies`で対応を指定する。ファイル読込み、子プロセス、`require`、実行時に組み立てたパスのimportがこれに当たる。
 
@@ -68,7 +68,5 @@ qualityのテストがassuranceのテストファイルを通常のファイル�
 
 収集用コマンドや変更ファイルの整形検査のように、導入先で書く補助スクリプトとそのテストは、次の書き方にする。
 
-| 対象 | 書き方 | 別の書き方で起きること |
-| --- | --- | --- |
-| 直接実行されたときだけ処理を始める判定 | `import.meta.main`を使う。固定した実行系が`import.meta.main`を持たないバージョンなら、`import.meta.url`を`pathToFileURL(realpathSync(process.argv[1])).href`と比べ、`process.argv[1]`がなければ処理を始めない | `file://`に`process.argv[1]`をつなげた文字列と比べると、checkout先のパスに空白か非ASCII文字がある場合に一致しない。`path.resolve(process.argv[1])`から作ったURLと比べると、Node.jsではシンボリックリンクを通るパスで一致しない。どちらも処理が呼ばれず、検査が何もせずに終了0になる |
-| 補助スクリプトを子プロセスで起動するテスト | 子プロセスを待つ時間の合計より長い時間を、テストのタイムアウトへ渡す | VitestとBunのテストの既定のタイムアウトは5秒である。負荷の高い環境では子プロセスの起動だけで5秒を超える。テストのタイムアウトが子プロセスを待つ時間以下だと、子プロセスの終了コードと標準エラーを確かめる前にテストが失敗する |
+- 直接実行の判定には `import.meta.main` を使う。固定した実行系が未対応なら、引数の有無を確認し、`import.meta.url` と `pathToFileURL(realpathSync(process.argv[1])).href` を比べる。空白やシンボリックリンクを含むcheckoutでも起動を確かめる。
+- 子プロセスを起動するテストのタイムアウトは、子プロセスを待つ時間の合計より長くする。
