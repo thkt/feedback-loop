@@ -10,6 +10,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -101,7 +102,7 @@ export function combinations<T extends unknown[]>(
 async function compareBatches({ temp, sources, expose, baseline }: ProofContext) {
   const [old, now] = await Promise.all([
     expose(sources[0], 'bun.ts', ['statesAfterSuccess', 'statesAfterFailure']),
-    expose(sources[1], 'bun.ts', ['applyBatch']),
+    expose(sources[1], 'bun.ts', ['batchRecorder']),
   ]);
   async function updates(
     batch: {
@@ -115,8 +116,9 @@ async function compareBatches({ temp, sources, expose, baseline }: ProofContext)
     previous: Map<string, Set<string>>,
     outcome: { code: number; stderr: string },
   ) {
-    const states = new Map();
-    const valid = await now.applyBatch(batch, previous, outcome, states);
+    const { root, allowSkipped, path, candidates, partial, recorded } = batch;
+    const { states, apply } = now.batchRecorder({ root, config: { allowSkipped } }, previous);
+    const valid = await apply(path, [...candidates], partial, recorded, outcome);
     if (!valid) assert.equal(states.size, 0);
     return valid ? states : undefined;
   }
@@ -337,6 +339,38 @@ if [ "$1" = --showConfig ] && [ "$(basename "$3")" = a ]; then cat refs.json; el
   rmSync(file);
 }
 
+function compareListingTime(entries: string[], root: string, tsc: string) {
+  writeFileSync(
+    tsc,
+    `#!/bin/sh
+if [ "$1" = --showConfig ]; then echo '{}'
+elif [ "$(basename "$3")" = one ]; then
+  ln -sf first.test.ts chosen
+  echo "$PWD/chosen"
+else
+  ln -sf other.test.ts chosen
+fi
+`,
+    { mode: 0o755 },
+  );
+  const observed = compareSetupOutput(entries, root, [
+    'test-targets',
+    '--repo',
+    root,
+    '--tsconfig',
+    'one',
+    '--tsconfig',
+    'two',
+  ]);
+  assert.equal(observed.code, 0, observed.stderr);
+  assert.deepEqual(JSON.parse(observed.stdout).typecheck.outside, ['other.test.ts']);
+  // Resolving the first project's output only after both commands instead would
+  // count other.test.ts as covered and report first.test.ts as outside.
+  assert.equal(realpathSync(join(root, 'chosen')), realpathSync(join(root, 'other.test.ts')));
+  rmSync(join(root, 'chosen'));
+  console.log('Both CLIs resolve a listed symlink before the next project changes its target.');
+}
+
 function compareTargetReports(entries: string[], root: string) {
   for (const file of ['first.test.ts', 'other.test.ts']) writeFileSync(join(root, file), '');
   const bin = join(root, 'node_modules/.bin');
@@ -373,6 +407,7 @@ function compareTargetReports(entries: string[], root: string) {
     assert.equal(run(args).code, 1);
   }
   compareProjectTraversal(entries, root, bin);
+  compareListingTime(entries, root, join(bin, 'tsc'));
   const oxlint = join(bin, 'oxlint');
   for (const marker of [true, false]) {
     writeFileSync(
@@ -386,6 +421,26 @@ function compareTargetReports(entries: string[], root: string) {
       assert.deepEqual(JSON.parse(result.stdout).lint.outside, ['first.test.ts', 'other.test.ts']);
     else assert.match(result.stderr, /終了2/);
   }
+  // Both checkers can list the same canonical file in several projects.
+  // The output follows discovery order and only omits files covered at least once.
+  rmSync(join(bin, 'tsc'));
+  for (const project of ['one.json', 'two.json']) {
+    writeFileSync(join(root, project), JSON.stringify({ files: ['first.test.ts'] }));
+  }
+  const fallback = run([
+    '--tsconfig',
+    'two.json',
+    '--tsconfig',
+    'one.json',
+    '--tsconfig',
+    'two.json',
+  ]);
+  assert.equal(fallback.code, 0, fallback.stderr);
+  assert.deepEqual(JSON.parse(fallback.stdout).typecheck, {
+    checker: 'bun check',
+    tsconfigs: ['two.json', 'one.json'],
+    outside: ['other.test.ts'],
+  });
 }
 
 function compareSetup({ temp }: ProofContext) {
@@ -741,6 +796,65 @@ test('${name}', () => expect(read('${name}')).toBeTruthy());`,
   }
   console.log(
     'Identical per-test LCOV, sources, Git changes and invocation select opposite tests after different read histories in both versions.',
+  );
+  compareSupplementCache(root, install, run);
+}
+
+function compareSupplementCache(
+  root: string,
+  install: (old: boolean) => void,
+  run: (mode?: string, status?: number) => string,
+) {
+  const fixture = (name: string, body: string) => writeFileSync(join(root, name), body);
+  fixture(
+    '.feedback-loop.json',
+    JSON.stringify({
+      runner: 'bun',
+      base: 'HEAD',
+      testGlobs: ['*.test.ts'],
+      dependencies: [{ inputs: ['watched.ts'], tests: ['other.test.ts'] }],
+    }),
+  );
+  fixture('watched.ts', 'export const n = 0;');
+  fixture(
+    'reader.test.ts',
+    "import {test,expect} from 'bun:test'; import {n} from './watched.ts'; test('first',()=>expect(n).toBeGreaterThan(-1));",
+  );
+  fixture(
+    'other.test.ts',
+    `import {test,expect} from 'bun:test';
+    if (process.env.PROOF_OTHER_TEST === 'load-error') throw new Error('failed during load');
+    test('supplement',()=>expect(process.env.PROOF_OTHER_TEST).not.toBe('fail'));`,
+  );
+  fixture('untouched.test.ts', "import {test} from 'bun:test'; test('untouched',()=>{});");
+  commitFixture(root);
+  const cache = join(root, '.feedback-loop-records');
+  const read = () => JSON.parse(readFileSync(join(cache, 'records.json'), 'utf8')).tests;
+  for (const mode of ['fail', 'load-error']) {
+    const saved = [true, false].map((old) => {
+      install(old);
+      rmSync(cache, { recursive: true, force: true });
+      fixture('watched.ts', 'export const n = 1;');
+      assert.match(run(), /quality選択: 3件/);
+      const basis = read()['reader.test.ts'].basis;
+      fixture('watched.ts', 'export const n = 2;');
+      const out = run(mode, 1);
+      assert.match(out, /\(pass\) first/);
+      assert.match(out, mode === 'fail' ? /\(fail\) supplement/ : /failed during load/);
+      assert.equal(out.match(/^実行: /gm)?.length, 2);
+      const entries = read();
+      assert.deepEqual(
+        Object.keys(entries).sort(),
+        mode === 'fail'
+          ? ['other.test.ts', 'reader.test.ts', 'untouched.test.ts']
+          : ['untouched.test.ts'],
+      );
+      return JSON.stringify(entries).replaceAll(basis, '<basis>');
+    });
+    assert.equal(saved[1], saved[0], mode);
+  }
+  console.log(
+    'After two real Bun batches, a reported failure keeps three warm records; failure during load keeps only the untouched entry in both distributions.',
   );
 }
 

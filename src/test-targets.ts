@@ -89,11 +89,6 @@ function tscProjects(tsc: string, repo: string, tsconfigs: string[]) {
   return [...visited];
 }
 
-function outsideOf(repo: string, tests: string[], listed: string[]) {
-  const included = new Set(listed);
-  return tests.filter((path) => !included.has(canonical(join(repo, path))));
-}
-
 function typecheck(
   repo: string,
   top: string,
@@ -105,33 +100,28 @@ function typecheck(
     return { unchecked: '型検査のtsconfigが指定されていません' } satisfies Unchecked;
   }
   const tsc = nearestFile(repo, 'node_modules/.bin/tsc', top);
-  if (tsc !== undefined) {
-    const projects = tscProjects(tsc, repo, tsconfigs);
-    const listed = projects.flatMap((project) =>
-      listedFiles(succeeded(tsc, ['--listFilesOnly', '-p', project], repo)),
-    );
-    return {
-      checker: 'tsc',
-      tsconfigs: projects.map((project) => relative(repo, project)),
-      outside: outsideOf(repo, tests, listed),
-    };
-  }
-  if (config.runner !== 'bun') {
+  if (tsc === undefined && config.runner !== 'bun') {
     return {
       unchecked:
         'node_modules/.bin/tscがなく、runnerがbunでないため、型検査の対象は確かめられません',
     } satisfies Unchecked;
   }
-  const projects = [...new Set(tsconfigs.map((path) => projectFile(repo, path)))];
-  const listed = projects.flatMap((project) =>
-    listedFiles(
-      succeeded('bun', ['check', '--no-script', '-b', '--listFilesOnly', '-p', project], repo),
-    ),
-  );
+  const projects =
+    tsc === undefined
+      ? [...new Set(tsconfigs.map((path) => projectFile(repo, path)))]
+      : tscProjects(tsc, repo, tsconfigs);
+  const flags = tsc === undefined ? ['check', '--no-script', '-b'] : [];
+  const included = new Set<string>();
+  for (const project of projects) {
+    const output = succeeded(tsc ?? 'bun', [...flags, '--listFilesOnly', '-p', project], repo);
+    for (const path of listedFiles(output)) {
+      included.add(path);
+    }
+  }
   return {
-    checker: 'bun check',
+    checker: tsc === undefined ? 'bun check' : 'tsc',
     tsconfigs: projects.map((project) => relative(repo, project)),
-    outside: outsideOf(repo, tests, listed),
+    outside: tests.filter((path) => !included.has(canonical(join(repo, path)))),
   };
 }
 

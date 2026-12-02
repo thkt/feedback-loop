@@ -766,31 +766,24 @@ function tscProjects(tsc, repo, tsconfigs) {
     }
   return [...visited];
 }
-function outsideOf(repo, tests, listed) {
-  const included = new Set(listed);
-  return tests.filter((path) => !included.has(canonical(join8(repo, path))));
-}
 function typecheck(repo, top, config, tsconfigs, tests) {
   if (tsconfigs.length === 0)
     return { unchecked: "\u578B\u691C\u67FB\u306Etsconfig\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
   const tsc = nearestFile(repo, "node_modules/.bin/tsc", top);
-  if (tsc !== void 0) {
-    const projects = tscProjects(tsc, repo, tsconfigs), listed = projects.flatMap((project) => listedFiles(succeeded(tsc, ["--listFilesOnly", "-p", project], repo)));
-    return {
-      checker: "tsc",
-      tsconfigs: projects.map((project) => relative5(repo, project)),
-      outside: outsideOf(repo, tests, listed)
-    };
-  }
-  if (config.runner !== "bun")
+  if (tsc === void 0 && config.runner !== "bun")
     return {
       unchecked: "node_modules/.bin/tsc\u304C\u306A\u304F\u3001runner\u304Cbun\u3067\u306A\u3044\u305F\u3081\u3001\u578B\u691C\u67FB\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093"
     };
-  const projects = [...new Set(tsconfigs.map((path) => projectFile(repo, path)))], listed = projects.flatMap((project) => listedFiles(succeeded("bun", ["check", "--no-script", "-b", "--listFilesOnly", "-p", project], repo)));
+  const projects = tsc === void 0 ? [...new Set(tsconfigs.map((path) => projectFile(repo, path)))] : tscProjects(tsc, repo, tsconfigs), flags = tsc === void 0 ? ["check", "--no-script", "-b"] : [], included = new Set;
+  for (const project of projects) {
+    const output = succeeded(tsc ?? "bun", [...flags, "--listFilesOnly", "-p", project], repo);
+    for (const path of listedFiles(output))
+      included.add(path);
+  }
   return {
-    checker: "bun check",
+    checker: tsc === void 0 ? "bun check" : "tsc",
     tsconfigs: projects.map((project) => relative5(repo, project)),
-    outside: outsideOf(repo, tests, listed)
+    outside: tests.filter((path) => !included.has(canonical(join8(repo, path))))
   };
 }
 var ignoreMessages = new Map([

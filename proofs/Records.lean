@@ -61,6 +61,33 @@ example : onePass (some 1) some false (.excluded : State Nat) = some 1 ∧
 example : onePass none some true (.failed (some 7)) = some 7 ∧
           onePass none some true (.failed (none : Option Nat)) = none := by decide
 
+-- After the first batch, only excluded files can enter the supplement.
+-- A failed supplement determines settlement for the entire run, including
+-- files that passed earlier. Unselected files keep their original entry.
+theorem after_supplement {α β} (old : Option β) (encode : α → Option β)
+    (inputs : α) (usable : Bool) :
+    onePass old encode usable (.passed inputs) = (if usable then encode inputs else none) ∧
+    onePass old encode usable (.excluded : State α) = old ∧
+    onePass old encode usable (.running : State α) = none ∧
+    onePass old encode usable (.failed (some inputs)) = (if usable then encode inputs else none) := by
+  cases usable <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+-- Starting a batch marks its candidates as running. A usable report overwrites
+-- those candidates. An unusable report leaves every start mark in place.
+def overwrite {K α : Type} (group : K → Bool) (previous replacement : K → State α) :=
+  fun key => if group key then replacement key else previous key
+
+theorem supplemental_save {K α β : Type} (group : K → Bool) (first : K → State α)
+    (report : Option (K → State α)) (prior : K → Option β) (encode : K → α → Option β) :
+    let started := overwrite group first (fun _ => .running)
+    let finished := report.elim started (overwrite group started)
+    (fun k => onePass (prior k) (encode k) report.isSome (finished k)) =
+    (fun k => if group k then
+       report.bind (fun outcome => twoPass (prior k) (encode k) true (outcome k))
+     else twoPass (prior k) (encode k) report.isSome (first k)) := by
+  funext k
+  cases report <;> cases h : group k <;> simp [overwrite, h, cache_eq] <;> rfl
+
 end DependencyRecords
 
 namespace DuringRun

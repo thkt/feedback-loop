@@ -1220,3 +1220,33 @@ theorem porcelain_loses_history (decode : Base → Bytes → List Path)
   exact different (h₁.symm.trans h₂)
 
 end GitInventory
+
+namespace TargetFileCoverage
+
+variable {Path : Type}
+
+-- The predicate represents membership of a JS Set. Each insertion is
+-- independent of earlier projects, even when two spellings canonicalize alike.
+def insertPath (seen : Path → Prop) (path : Path) := fun key => seen key ∨ key = path
+
+theorem after_files (paths : List Path) (seen : Path → Prop) (key : Path) :
+    paths.foldl insertPath seen key ↔ seen key ∨ key ∈ paths := by
+  induction paths generalizing seen with
+  | nil => simp
+  | cons p ps ih => simp [ih, insertPath, or_assoc]
+
+theorem after_projects (projects : List (List Path)) (seen : Path → Prop) (key : Path) :
+    projects.foldl (fun acc paths => paths.foldl insertPath acc) seen key ↔
+      seen key ∨ key ∈ projects.flatten := by
+  induction projects generalizing seen with
+  | nil => simp
+  | cons ps rest ih => simp [ih, after_files, or_assoc]
+
+theorem outside_order (projects : List (List Path)) (tests : List Path) :
+    (by classical exact tests.filter (fun test => decide
+      (¬projects.foldl (fun acc paths => paths.foldl insertPath acc) (fun _ => False) test))) =
+    (by classical exact tests.filter (fun test => decide (test ∉ projects.flatten))) := by
+  classical
+  simp [after_projects]
+
+end TargetFileCoverage
