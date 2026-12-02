@@ -3,13 +3,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  config,
-  files,
-  header,
-  installedFixtureWithModules,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import { config, files, header, installedFixtureWithModules } from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { mutatorFiles } from './support/mutator.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
@@ -79,13 +74,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
     await installedFixtureWithModules(interruptionFiles, async (f) => {
       const { stderr } = await cancelDuringMutants(
         f,
-        [
-          process.execPath,
-          '--no-env-file',
-          'scripts/feedback-loop/runtime.mjs',
-          'mutation',
-          'src/rules.ts',
-        ],
+        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/rules.ts'],
         signal,
       );
       expect(stderr).not.toContain('書き換えられませんでした');
@@ -96,7 +85,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 const vitestInterruptionFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.feedback-loop.json': JSON.stringify(vitestConfig(config)),
+  '.rein.json': JSON.stringify(vitestConfig(config)),
   'src/flag.ts': 'export function beating() {\n  return false;\n}\n',
   'test/a.test.ts': `${vitestHeader}test('a', () => expect(1).toBe(1));\n`,
   'test/b.test.ts': `${vitestHeader}import { appendFileSync } from 'node:fs';
@@ -129,7 +118,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
       const bin = await nodeAndGitOnly(f);
       await cancelDuringMutants(
         f,
-        [join(bin, 'node'), 'scripts/feedback-loop/runtime.mjs', 'mutation', 'src/flag.ts'],
+        [join(bin, 'node'), 'scripts/rein/runtime.mjs', 'mutation', 'src/flag.ts'],
         signal,
         { PATH: bin },
       );

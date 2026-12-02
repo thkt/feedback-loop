@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 import { join } from 'node:path';
-import { config, files } from './feedback-loop-batch.ts';
-import type { Fixture } from './feedback-loop-batch.ts';
+import { config, files } from './rein-batch.ts';
+import type { Fixture } from './rein-batch.ts';
 import { isRecord } from './json.ts';
 
 export const mutatorConfig = {
@@ -16,7 +16,7 @@ export const mutatorConfig = {
 export const mutatorFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.feedback-loop.json': JSON.stringify(mutatorConfig),
+  '.rein.json': JSON.stringify(mutatorConfig),
 };
 
 export function parseReport(stdout: string): unknown {

@@ -1,25 +1,18 @@
 import { vitestConfig as createVitestConfig, vitestHeader } from './support/vitest.ts';
-import { applyFeedback, installedFixtureWithModules } from './support/feedback-loop-batch.ts';
+import { applyFeedback, installedFixtureWithModules } from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  baseEnv,
-  config,
-  files,
-  header,
-  installedFixture,
-  run,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import { baseEnv, config, files, header, installedFixture, run } from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import {
   applyCommand,
   bunRuntime,
   cancelWithoutLeftovers,
   nodeRuntime,
-} from './support/feedback-loop-cancellation.ts';
+} from './support/rein-cancellation.ts';
 
 const vitestConfig = createVitestConfig(config);
 const vitestFiles = {
@@ -33,7 +26,7 @@ function generated(
   mode: 'affected' | 'classification',
   ...args: string[]
 ) {
-  const result = spawnSync(executable, ['scripts/feedback-loop/runtime.mjs', mode, ...args], {
+  const result = spawnSync(executable, ['scripts/rein/runtime.mjs', mode, ...args], {
     cwd: f.repo,
     encoding: 'utf8',
     // 完走する対照・復旧の検査。取消後のpipeとPIDには別の制限がある。
@@ -51,7 +44,7 @@ function collectingFiles(runnerConfig: Record<string, unknown>, testHeader: stri
     ...files,
     '.gitignore': 'node_modules\n',
     'test/b.test.ts': testB,
-    '.feedback-loop.json': JSON.stringify({
+    '.rein.json': JSON.stringify({
       ...runnerConfig,
       collect: ['node', 'scripts/collect.mjs'],
       prepare: [process.execPath, '-e', "console.log('PREPARE_COMPLETED')"],
@@ -135,7 +128,7 @@ for (const stderr of ['0', '1']) {
       {
         ...files,
         ...vitestFiles,
-        '.feedback-loop.json': JSON.stringify({
+        '.rein.json': JSON.stringify({
           ...vitestConfig,
           prepare: ['node', 'scripts/prepare.mjs'],
         }),

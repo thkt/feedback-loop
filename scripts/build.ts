@@ -16,9 +16,9 @@ import { readJson, isRecord } from '../src/values.ts';
 // 生成物は実行時にこのrepoのcheckout・git・node_modulesを参照しません。
 const repoRoot = resolve(import.meta.dir, '..');
 const banner =
-  '// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください\n';
-const pluginDirectory = 'plugins/setup-feedback-loop';
-const skill = `${pluginDirectory}/skills/setup-feedback-loop`;
+  '// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください\n';
+const pluginDirectory = 'plugins/setup-rein';
+const skill = `${pluginDirectory}/skills/setup-rein`;
 const commitHookPath = 'hooks/commit-hook.mjs';
 
 async function bundle(entry: string, target: 'bun' | 'node', define: Record<string, string> = {}) {
@@ -135,7 +135,7 @@ if (import.meta.main) {
   if (extra.length > 0 || (check && stale.length > 0)) {
     console.error(
       check
-        ? '生成物が正本と一致しません。bun run build:feedback-loopで再生成してください'
+        ? '生成物が正本と一致しません。bun run build:reinで再生成してください'
         : '生成対象外のファイルを確認してください',
     );
     process.exitCode = 1;
@@ -145,7 +145,7 @@ if (import.meta.main) {
     console.error(`${check ? '生成物と食い違う導入版' : '生成'}: ${path}`);
   }
   if (check && installed.length > 0) {
-    console.error('導入版を更新してください: bun run build:feedback-loop');
+    console.error('導入版を更新してください: bun run build:rein');
     process.exitCode = 1;
   }
 }

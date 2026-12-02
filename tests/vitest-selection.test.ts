@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { mutatorVersion, skillSetup } from './support/feedback-loop-skill.ts';
+import { mutatorVersion, skillSetup } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -52,7 +52,7 @@ const files = {
     scripts: { check: 'vitest run' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.feedback-loop.json': JSON.stringify(config),
+  '.rein.json': JSON.stringify(config),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').filter(p => p.endsWith('.test.ts')).map(p => 'test/' + p)));\n",
   'src/shared.ts': 'export const value = 1;\n',
@@ -183,7 +183,7 @@ test('repoとassuranceのパスにglobの記号があっても、そのassurance
     // 実行するqualityをimportしているので、除外しなければ関連するテストとして実行される。
     [bracketNamed]: quality('bracket-named', "import './explicit.test.ts';"),
     'test/c.test.ts': quality('c', sharedImport),
-    '.feedback-loop.json': JSON.stringify({
+    '.rein.json': JSON.stringify({
       ...config,
       assurance: [...config.assurance, bracketNamed],
     }),
@@ -233,7 +233,7 @@ test('Vitestの到達先にcollect外のテストがあれば、未実行を成�
 }, 120000);
 
 function withConfig(extra: Record<string, unknown>) {
-  return { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ...extra }) };
+  return { ...files, '.rein.json': JSON.stringify({ ...config, ...extra }) };
 }
 
 const ignoredOnly = '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません';
@@ -866,7 +866,7 @@ test('Vitestは全件の実行の後に比較元との分岐点が変わった�
   });
 }, 120000);
 
-const verifiedFile = (f: Fixture) => join(f.repo, '.feedback-loop-records/verified.json');
+const verifiedFile = (f: Fixture) => join(f.repo, '.rein-records/verified.json');
 const passedSelection = '選択したqualityが成功しました。全体checkの成功ではありません';
 
 test('Vitestは全件の実行が成功した後に確かめた中身を記録できなくても、警告の行と成功の行を出して終了0で終える', async () => {
@@ -926,15 +926,12 @@ test('Vitestは確かめた中身の記録の形が不正なら記録なしと�
   await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     expect((await affected(f)).ran).toEqual(allQuality);
-    await writeFile(
-      join(f.repo, '.feedback-loop-records/verified.json'),
-      '{"version":1,"files":[]}',
-    );
+    await writeFile(join(f.repo, '.rein-records/verified.json'), '{"version":1,"files":[]}');
 
     const failed = expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
     expect(failed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
 
-    await writeFile(join(f.repo, '.feedback-loop-records/verified.json'), 'not json');
+    await writeFile(join(f.repo, '.rein-records/verified.json'), 'not json');
     const passed = await affected(f);
     expect(passed.ran, passed.output).toEqual(allQuality);
     expect(passed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');

@@ -1,16 +1,17 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeConfig, setup, snapshot } from './support/feedback-loop-batch.ts';
+import { writeConfig, setup, snapshot } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
-import { mutatorVersion, pluginManifest } from './support/feedback-loop-skill.ts';
+import { mutatorVersion, pluginManifest } from './support/rein-skill.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
-const runtimePath = 'scripts/feedback-loop/runtime.mjs';
-const recorderPath = 'scripts/feedback-loop/record-modules.ts';
-const placed = [runtimePath, recorderPath, 'package.json', '.feedback-loop.json'];
+const runtimePath = 'scripts/rein/runtime.mjs';
+const recorderPath = 'scripts/rein/record-modules.ts';
+const placed = [runtimePath, recorderPath, 'package.json', '.rein.json'];
 
 // 生成物の2行目にあるバージョンの行。apply --updateは、配置済みのバージョンをこの行から読む。
 const versionLinePattern = /^\/\/ バージョン: (\d+)\.(\d+)\.(\d+)$/m;
@@ -31,7 +32,7 @@ const feedbackConfig = {
 };
 const files = {
   'package.json': JSON.stringify({ ...packageWithoutScripts, scripts: { check: 'bun test test' } }),
-  '.feedback-loop.json': JSON.stringify(feedbackConfig),
+  '.rein.json': JSON.stringify(feedbackConfig),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').map(p => 'test/' + p)));\n",
   'test/a.test.ts': header + "test('a', () => { expect(1).toBe(1); });\n",
@@ -75,10 +76,10 @@ test('applyは関連実行をcheck:affectedの名前で接続し、test:affected
       'scripts',
       {
         check: 'bun test test',
-        'check:affected': 'bun scripts/feedback-loop/runtime.mjs affected',
-        'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+        'check:affected': 'bun scripts/rein/runtime.mjs affected',
+        'check:classification': 'bun scripts/rein/runtime.mjs classification',
         'check:feedback': 'bun run check:affected',
-        mutation: 'bun scripts/feedback-loop/runtime.mjs mutation',
+        mutation: 'bun scripts/rein/runtime.mjs mutation',
       },
     );
   });
@@ -230,7 +231,7 @@ test('apply --updateはpackage scriptsを変更せず差分だけを表示する
     expect(result.output).toContain('check:classification: (未定義) →');
     expect(result.output).toContain('check:feedback: (未定義)');
     expect(result.output).toContain(
-      'package.jsonは変更しません。差分: mutation: (未定義) → bun scripts/feedback-loop/runtime.mjs mutation',
+      'package.jsonは変更しません。差分: mutation: (未定義) → bun scripts/rein/runtime.mjs mutation',
     );
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(changedPackage);
   });
@@ -238,7 +239,7 @@ test('apply --updateはpackage scriptsを変更せず差分だけを表示する
 
 const legacyScripts = {
   check: 'bun test test',
-  'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+  'check:classification': 'bun scripts/rein/runtime.mjs classification',
   'check:feedback': 'bun run lint && bun run test:affected',
 };
 
@@ -249,10 +250,10 @@ async function withScripts(f: Fixture, scripts: Record<string, string>) {
 }
 
 for (const { wrapping, affected } of [
-  { wrapping: '包んでいない', affected: 'bun scripts/feedback-loop/runtime.mjs affected' },
+  { wrapping: '包んでいない', affected: 'bun scripts/rein/runtime.mjs affected' },
   {
     wrapping: '環境変数の読み込みで包んだ',
-    affected: 'dotenv -e .env.sample -- bun scripts/feedback-loop/runtime.mjs affected',
+    affected: 'dotenv -e .env.sample -- bun scripts/rein/runtime.mjs affected',
   },
 ]) {
   test(`apply --updateは${wrapping}改名前のtest:affectedを変更せず、check:affectedへ移す差分を表示する`, async () => {
@@ -280,10 +281,10 @@ test('apply --updateは、test:affectedを呼ぶscriptをすべて示し、名�
   await olderInstallFixture(async (f) => {
     await withScripts(f, {
       check: 'bun test test',
-      'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+      'check:classification': 'bun scripts/rein/runtime.mjs classification',
       'check:feedback': 'bun run lint',
       'check:quick': 'bun run test:affected && echo done',
-      'test:affected': 'bun scripts/feedback-loop/runtime.mjs affected',
+      'test:affected': 'bun scripts/rein/runtime.mjs affected',
       'test:unit': 'bun run test:affected:unit && bun run e2e-test:affected',
     });
 
@@ -298,7 +299,7 @@ test('apply --updateは、test:affectedを呼ぶscriptをすべて示し、名�
 
 test('apply --updateは、生成するコマンドを含まないcheck:affectedがあっても、包んだ改名前の値を移す先に示す', async () => {
   await olderInstallFixture(async (f) => {
-    const wrapped = 'dotenv -e .env.sample -- bun scripts/feedback-loop/runtime.mjs affected';
+    const wrapped = 'dotenv -e .env.sample -- bun scripts/rein/runtime.mjs affected';
     await withScripts(f, {
       ...legacyScripts,
       'check:affected': 'echo todo',
@@ -313,7 +314,7 @@ test('apply --updateは、生成するコマンドを含まないcheck:affected�
 });
 
 test('applyは、包んだ改名前のtest:affectedの値をcheck:affectedへ接続し、残る名前を示す', async () => {
-  const wrapped = 'dotenv -e .env.sample -- bun scripts/feedback-loop/runtime.mjs affected';
+  const wrapped = 'dotenv -e .env.sample -- bun scripts/rein/runtime.mjs affected';
   await fixture(
     {
       ...files,
@@ -338,11 +339,11 @@ test('applyは、包んだ改名前のtest:affectedの値をcheck:affectedへ接
 
 test('apply --updateは、test:affectedを呼ぶだけのcheck:affectedを書き換えの差分に出さず、前後のhookの改名を示す', async () => {
   await olderInstallFixture(async (f) => {
-    const affected = 'bun scripts/feedback-loop/runtime.mjs affected';
+    const affected = 'bun scripts/rein/runtime.mjs affected';
     await withScripts(f, {
       check: 'bun test test',
       'check:affected': 'bun run test:affected',
-      'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+      'check:classification': 'bun scripts/rein/runtime.mjs classification',
       'check:feedback': 'bun run check:affected',
       'pretest:affected': 'bun run codegen',
       'test:affected': affected,
@@ -378,8 +379,8 @@ test('apply --updateは生成するコマンドを含まないtest:affectedを�
   await olderInstallFixture(async (f) => {
     const ownPackage = await withScripts(f, {
       check: 'bun test test',
-      'check:affected': 'bun scripts/feedback-loop/runtime.mjs affected',
-      'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+      'check:affected': 'bun scripts/rein/runtime.mjs affected',
+      'check:classification': 'bun scripts/rein/runtime.mjs classification',
       'check:feedback': 'bun run check:affected',
       'test:affected': 'vitest related',
     });
@@ -398,5 +399,95 @@ test('runnerをBunからVitestへ変えて更新しても配置済みの記録�
     await writeConfig(f, { ...feedbackConfig, runner: 'vitest' });
     expectSuccess(run(f, ['apply', '--update']));
     expect(await readFile(join(f.repo, recorderPath), 'utf8')).toBe(recorder);
+  });
+});
+
+const legacyConfigText = `${JSON.stringify(feedbackConfig, null, 4)}\n`;
+const legacyAffected = 'dotenv -e .env.sample -- bun scripts/feedback-loop/runtime.mjs affected';
+
+function legacyInstallFixture(
+  body: (f: Fixture, current: Record<string, string>) => Promise<void>,
+) {
+  return fixture(files, async (f) => {
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+    const current = await contents(f);
+    await rename(join(f.repo, 'scripts/rein'), join(f.repo, 'scripts/feedback-loop'));
+    await unlink(join(f.repo, '.rein.json'));
+    await writeFile(join(f.repo, '.feedback-loop.json'), legacyConfigText);
+    await withScripts(f, {
+      check: 'bun test test',
+      'check:affected': legacyAffected,
+      'check:classification': 'bun scripts/feedback-loop/runtime.mjs classification',
+      'check:feedback': 'bun run check:affected',
+      mutation: 'bun scripts/feedback-loop/runtime.mjs mutation',
+    });
+    await mkdir(join(f.repo, '.feedback-loop-records'));
+    await writeFile(join(f.repo, '.feedback-loop-records/.gitignore'), '*\n');
+    await writeFile(join(f.repo, '.feedback-loop-records/records.json'), '{}\n');
+    commitFixture(f.repo, 'installed under the name feedback-loop');
+    await body(f, current);
+  });
+}
+
+test('apply --updateは旧名の導入を移し、.rein.jsonへ旧名の設定と同じ中身を書き、旧名の設定・実行部・依存記録を消して、scripts/reinへ生成物を置く', async () => {
+  await legacyInstallFixture(async (f, current) => {
+    const legacyPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
+
+    const result = expectSuccess(run(f, ['apply', '--update']));
+
+    expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(legacyConfigText);
+    for (const path of ['.feedback-loop.json', 'scripts/feedback-loop', '.feedback-loop-records']) {
+      expect(existsSync(join(f.repo, path)), path).toBe(false);
+    }
+    for (const path of [runtimePath, recorderPath]) {
+      expect(await readFile(join(f.repo, path), 'utf8'), path).toBe(current[path] ?? '');
+    }
+    expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(legacyPackage);
+    const lines = result.output.split('\n');
+    expect(lines).toContain(
+      `改名前のscriptは変更しません。差分: check:affected: ${legacyAffected} → dotenv -e .env.sample -- bun scripts/rein/runtime.mjs affected`,
+    );
+    expect(lines).toContain(
+      '改名前のscriptは変更しません。差分: mutation: bun scripts/feedback-loop/runtime.mjs mutation → bun scripts/rein/runtime.mjs mutation',
+    );
+    expect(result.output).not.toContain('→ bun scripts/rein/runtime.mjs affected');
+  });
+});
+
+test('apply --updateは.feedback-loop.jsonと.rein.jsonの両方があれば、どのファイルも変えずに止まり、両方のパスを示す', async () => {
+  await legacyInstallFixture(async (f) => {
+    await writeFile(join(f.repo, '.rein.json'), legacyConfigText);
+    commitFixture(f.repo, 'both config names');
+    const before = await snapshot(f.repo);
+
+    const result = expectFailure(run(f, ['apply', '--update']));
+
+    expect(result.output).toContain(join(f.repo, '.feedback-loop.json'));
+    expect(result.output).toContain(join(f.repo, '.rein.json'));
+    expect(await snapshot(f.repo)).toEqual(before);
+  });
+});
+
+test('apply --updateはscripts/feedback-loopに未コミットの変更があれば、どのファイルも変えずに止まる', async () => {
+  await legacyInstallFixture(async (f) => {
+    await writeFile(join(f.repo, 'scripts/feedback-loop/runtime.mjs'), '// edited by hand\n');
+    const before = await snapshot(f.repo);
+
+    const result = expectFailure(run(f, ['apply', '--update']));
+
+    expect(result.output).toContain('未コミットの変更または未追跡のファイルがあるため');
+    expect(result.output).toContain('scripts/feedback-loop/');
+    expect(await snapshot(f.repo)).toEqual(before);
+  });
+});
+
+test('旧名の設定ファイルだけがあるrepoで初回のapplyを実行すると、どのファイルも変えずに止まり、apply --updateを示す', async () => {
+  await legacyInstallFixture(async (f) => {
+    const before = await snapshot(f.repo);
+
+    const result = expectFailure(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+
+    expect(result.output).toContain('apply --update');
+    expect(await snapshot(f.repo)).toEqual(before);
   });
 });

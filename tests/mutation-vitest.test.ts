@@ -12,8 +12,8 @@ import {
   installed,
   installedFixtureWithModules,
   linkModules,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import {
   keyOf,
@@ -61,7 +61,7 @@ export default defineConfig({ test: { exclude: ['other/**', '**/node_modules/**'
 const vitestFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.feedback-loop.json': JSON.stringify(repoConfig),
+  '.rein.json': JSON.stringify(repoConfig),
   'vitest.config.ts': excludingConfig,
   'scripts/prepare.ts':
     "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.PREPARE_LOG ?? '/dev/null', 'prepared\\n');\n",
@@ -77,7 +77,7 @@ test('adult', () => expect(isAdult(30)).toBe(true));
 };
 
 function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync('node', ['scripts/feedback-loop/runtime.mjs', 'mutation', ...args], {
+  const result = spawnSync('node', ['scripts/rein/runtime.mjs', 'mutation', ...args], {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: 120000,
@@ -128,7 +128,7 @@ test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設�
 
 const assuranceFiles = {
   ...vitestFiles,
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...repoConfig,
     assurance: ['test/assurance.test.ts', 'test/excluded.test.ts'],
   }),
@@ -348,7 +348,7 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
   await installedFixtureWithModules(
     {
       ...vitestFiles,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...repoConfig,
         assurance: ['a', 'b', 'rules', 'assurance'].map((name) => `test/${name}.test.ts`),
       }),

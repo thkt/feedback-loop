@@ -10,7 +10,7 @@ import {
   installed,
   installedFixture,
   run,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 
 import { commitFixture, git, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -24,7 +24,7 @@ const selectionConfig = {
 
 const selection = {
   ...files,
-  '.feedback-loop.json': JSON.stringify(selectionConfig),
+  '.rein.json': JSON.stringify(selectionConfig),
   'data/value.json': '{"value":1}\n',
   'src/imported.ts': 'export const value = 1;\n',
   'test/a.test.ts': `${header}import { value } from '../src/imported.ts';
@@ -104,7 +104,7 @@ for (const { name, base, refs } of [
 ]) {
   test(`${name}を比較元にコミット済み変更の関連テストを選ぶ`, async () => {
     await installedFixture(
-      { ...selection, '.feedback-loop.json': JSON.stringify({ ...selectionConfig, base }) },
+      { ...selection, '.rein.json': JSON.stringify({ ...selectionConfig, base }) },
       async (f) => {
         git(f.repo, 'checkout', '-b', 'work');
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
@@ -129,7 +129,7 @@ test('比較元が作業の変更を取り込むと、変更なしとして止�
   // baseを省略し、origin/HEADの指す先を比較元にする。
   const followingRemote = {
     ...selection,
-    '.feedback-loop.json': JSON.stringify({ ...selectionConfig, base: undefined }),
+    '.rein.json': JSON.stringify({ ...selectionConfig, base: undefined }),
   };
   await installedFixture(followingRemote, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
@@ -156,7 +156,7 @@ for (const { name, base, steps, diagnostic } of [
     base: undefined,
     steps: [['branch', '-D', 'main']],
     diagnostic:
-      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.feedback-loop.jsonのbase（例: "main"）で決めてください',
+      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein.jsonのbase（例: "main"）で決めてください',
   },
   {
     name: 'originのあるrepoで比較元を決められなければ、baseの指定とorigin/HEADの設定を示す',
@@ -166,13 +166,13 @@ for (const { name, base, steps, diagnostic } of [
       ['remote', 'add', 'origin', 'https://example.invalid/repo.git'],
     ],
     diagnostic:
-      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.feedback-loop.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
+      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
   },
   {
     name: 'baseに指定した参照がなければ、読めない参照を示す',
     base: 'origin/main',
     steps: [],
-    diagnostic: '.feedback-loop.jsonのbaseをGitのcommitとして読めません: origin/main',
+    diagnostic: '.rein.jsonのbaseをGitのcommitとして読めません: origin/main',
   },
   {
     // リモートで既定のブランチを改名した後にfetch --pruneすると、origin/HEADの指す先が消える。
@@ -183,12 +183,12 @@ for (const { name, base, steps, diagnostic } of [
       ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone'],
     ],
     diagnostic:
-      '比較元を決められません（origin/HEADの指す先のorigin/goneがありません）。差分を取る比較元を、.feedback-loop.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
+      '比較元を決められません（origin/HEADの指す先のorigin/goneがありません）。差分を取る比較元を、.rein.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
   },
 ]) {
   test(`${name}。収集の前に止まる`, async () => {
     await installedFixture(
-      { ...selection, '.feedback-loop.json': JSON.stringify({ ...config, base }) },
+      { ...selection, '.rein.json': JSON.stringify({ ...config, base }) },
       async (f) => {
         git(f.repo, 'checkout', '-b', 'work');
         for (const args of steps) {
@@ -196,7 +196,7 @@ for (const { name, base, steps, diagnostic } of [
         }
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
         const result = expectFailure(run(f, ['run', 'check:affected']));
-        expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
+        expect(result.output).toContain(`rein未完了: ${diagnostic}`);
         expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
       },
     );
@@ -209,7 +209,7 @@ test('分岐点を求められても変更を読めなければ、gitの失敗�
     // 壊れたindexでは、分岐点は求められるが、変更の一覧を読めない。
     await writeFile(join(f.repo, '.git/index'), 'broken');
     const result = expectFailure(run(f, ['run', 'check:affected']));
-    expect(result.output).toContain('feedback-loop未完了: git ');
+    expect(result.output).toContain('rein未完了: git ');
     expect(result.output).not.toContain('分岐点を求められません');
     expect(result.output).not.toMatch(/IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
   });
@@ -235,7 +235,7 @@ test('導入したブランチでも、--baseで比較元を指定すれば、�
   });
 }, 60000);
 
-test('導入したブランチでも、FEEDBACK_LOOP_BASEで比較元を指定すれば、変更に関わるqualityだけを実行する', async () => {
+test('導入したブランチでも、REIN_BASEで比較元を指定すれば、変更に関わるqualityだけを実行する', async () => {
   await fixture(selection, async (f) => {
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
@@ -243,19 +243,17 @@ test('導入したブランチでも、FEEDBACK_LOOP_BASEで比較元を指定�
     // 最初の実行は、依存記録がないので全qualityを実行する。
     expectSuccess(run(f, ['run', 'check:affected']));
 
-    const specified = expectSuccess(
-      run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: 'HEAD' }),
-    );
-    expect(specified.output).toContain('比較元: HEAD（FEEDBACK_LOOP_BASEの指定）');
+    const specified = expectSuccess(run(f, ['run', 'check:affected'], { REIN_BASE: 'HEAD' }));
+    expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
     // 案内のとおりに再実行すると、同じ比較元を使う。
-    expect(specified.output).toContain('再実行: FEEDBACK_LOOP_BASE=HEAD bun run check:affected');
+    expect(specified.output).toContain('再実行: REIN_BASE=HEAD bun run check:affected');
     expect(specified.output).toContain('IMPORT_RAN');
     expect(specified.output).toContain('quality選択: 1');
     expectNoUnrelated(specified.output);
 
-    // --baseは、FEEDBACK_LOOP_BASEより優先する。
+    // --baseは、REIN_BASEより優先する。
     const overridden = run(f, ['run', 'check:affected', '--base', 'HEAD'], {
-      FEEDBACK_LOOP_BASE: 'no-such-ref',
+      REIN_BASE: 'no-such-ref',
     });
     expect(overridden.code, overridden.output).toBe(0);
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
@@ -267,17 +265,15 @@ test('導入したブランチでも、FEEDBACK_LOOP_BASEで比較元を指定�
 for (const { value, diagnostic } of [
   {
     value: 'no-such-ref',
-    diagnostic: 'FEEDBACK_LOOP_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
+    diagnostic: 'REIN_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
   },
   // 未設定の変数を展開した指定は、空になる。既定の比較元へ黙って戻さない。
-  { value: '', diagnostic: 'FEEDBACK_LOOP_BASEには参照を指定してください' },
+  { value: '', diagnostic: 'REIN_BASEには参照を指定してください' },
 ]) {
-  test(`FEEDBACK_LOOP_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる`, async () => {
+  test(`REIN_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる`, async () => {
     await installedFixture(selection, async (f) => {
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const result = expectFailure(
-        run(f, ['run', 'check:affected'], { FEEDBACK_LOOP_BASE: value }),
-      );
+      const result = expectFailure(run(f, ['run', 'check:affected'], { REIN_BASE: value }));
       expect(result.output).toContain(diagnostic);
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
     });
@@ -367,7 +363,7 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
   await installedFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['untracked.json'], tests: ['test/b.test.ts'] }],
       }),

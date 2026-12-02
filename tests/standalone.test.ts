@@ -8,8 +8,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { improveTestsPath } from '../src/installed.ts';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
-import { mutatorVersion, pluginManifest, skillSetup } from './support/feedback-loop-skill.ts';
-import { applyFeedback, files, fixture, run } from './support/feedback-loop-batch.ts';
+import { mutatorVersion, pluginManifest, skillSetup } from './support/rein-skill.ts';
+import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
 import { cleanRecorderEnv, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
@@ -58,7 +58,7 @@ test('見出しのアンカーは、GitHubと同じく小文字にして記号�
   ).toEqual(new Set(['checkaffectedの理由-ab', '同じ見出し', '同じ見出し-1']));
 });
 
-const pluginSkills = join(repoRoot, 'plugins/setup-feedback-loop/skills');
+const pluginSkills = join(repoRoot, 'plugins/setup-rein/skills');
 
 async function skillDirectories() {
   const entries = await readdir(pluginSkills, { withFileTypes: true });
@@ -73,7 +73,7 @@ function frontmatterName(body: string) {
 test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持ち、frontmatterのnameがディレクトリの名前と一致する', async () => {
   const names = await skillDirectories();
   expect(names).toContain('improve-tests');
-  expect(names).toContain('setup-feedback-loop');
+  expect(names).toContain('setup-rein');
   for (const name of names) {
     const file = join(pluginSkills, name, 'SKILL.md');
     expect(existsSync(file), `${name}/SKILL.md`).toBe(true);
@@ -82,7 +82,7 @@ test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持
 });
 
 test('プラグインのhooks.jsonは、Bashの直前に600秒の上限でhooks/commit-hook.mjsを起こすPreToolUse hookを1つ持つ', async () => {
-  const pluginRoot = join(repoRoot, 'plugins/setup-feedback-loop');
+  const pluginRoot = join(repoRoot, 'plugins/setup-rein');
   const hooks: unknown = JSON.parse(await readFile(join(pluginRoot, 'hooks/hooks.json'), 'utf8'));
   assert(isRecord(hooks) && isRecord(hooks.hooks));
   expect(Object.keys(hooks.hooks)).toEqual(['PreToolUse']);
@@ -111,7 +111,7 @@ test('improve-testsスキルが従わせる手順のパスは、applyが導入�
 });
 
 test('手順書・SKILL.md・READMEのリンクは、実在するファイルとその見出しを指す', async () => {
-  const skill = join(pluginSkills, 'setup-feedback-loop');
+  const skill = join(pluginSkills, 'setup-rein');
   const sources = [
     ...(await readdir(join(skill, 'references'))).map((name) => join(skill, 'references', name)),
     ...(await skillDirectories()).map((name) => join(pluginSkills, name, 'SKILL.md')),
@@ -119,7 +119,7 @@ test('手順書・SKILL.md・READMEのリンクは、実在するファイルと
   ];
   const links = (await Promise.all(sources.map(relativeLinks))).flat();
   expect(links.map((link) => relative(repoRoot, link.target))).toContain(
-    'plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md',
+    'plugins/setup-rein/skills/setup-rein/references/runners.md',
   );
   for (const { file, link, target } of links) {
     expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
@@ -287,7 +287,7 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Bun 1.4.5以上で起動してください（現在: Node.js');
-    expect(existsSync(join(f.repo, 'scripts/feedback-loop'))).toBe(false);
+    expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
   });
 });
 
@@ -355,7 +355,7 @@ const builtinFiles = {
     scripts: { check: 'bun test ./test' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.feedback-loop.json': JSON.stringify(builtinConfig),
+  '.rein.json': JSON.stringify(builtinConfig),
   'test/a.test.ts': passing,
   'test/nested/b.test.ts': passing,
   'test/helper.ts': 'export const helper = 1;\n',
@@ -385,7 +385,7 @@ for (const { testGlobs, expected, candidateCount } of [
     await fixture(
       {
         ...builtinFiles,
-        '.feedback-loop.json': JSON.stringify({ ...builtinConfig, testGlobs }),
+        '.rein.json': JSON.stringify({ ...builtinConfig, testGlobs }),
         'test/nested/f_spec.ts': passing,
       },
       async (f) => {
@@ -412,7 +412,7 @@ test('collectを省略すると、4つの名前と8つの拡張子のテスト�
   await fixture(
     {
       'package.json': builtinFiles['package.json'],
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...builtinConfig,
         testGlobs: ['test/*.test.*', 'test/*_test.*', 'test/*.spec.*', 'test/*_spec.*'],
       }),
@@ -446,7 +446,7 @@ test('collectを省略すると、testGlobsに合わない名前のテストも�
     const result = run(f, ['run', 'check:classification']);
     expect(result.code, result.output).toBe(1);
     expect(result.stderr).toContain(
-      'feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません\n収集にあってtestGlobsに当たらない: ["test/nested/f_spec.ts"]\n直し方: 上のパスがテストなら、.feedback-loop.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください\n',
+      'rein未完了: 通常収集とtestGlobsの集合が一致しません\n収集にあってtestGlobsに当たらない: ["test/nested/f_spec.ts"]\n直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください\n',
     );
   });
 });
@@ -520,7 +520,7 @@ test('compare-testsはJUnitが出ない実行失敗を照合成功にしない',
     expect(result.code, result.output).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain(
-      'setup-feedback-loop未完了: 比較のコマンドがJUnitを書かずに終わりました\n',
+      'setup-rein未完了: 比較のコマンドがJUnitを書かずに終わりました\n',
     );
   });
 });
@@ -535,7 +535,7 @@ test('compare-testsは、比較のコマンドがシグナルで終わってJUni
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('コマンドがSIGKILLで終わりました\n');
     expect(result.stderr).toContain(
-      'setup-feedback-loop未完了: 比較のコマンドがJUnitを書かずに終わりました\n',
+      'setup-rein未完了: 比較のコマンドがJUnitを書かずに終わりました\n',
     );
     expect(result.stderr).not.toContain('ENOENT');
   });
@@ -543,7 +543,7 @@ test('compare-testsは、比較のコマンドがシグナルで終わってJUni
 
 // build.tsは、自身を置いたcheckoutを正本と生成先にする。このrepoを書き換えないよう、作業ツリーの写しで起動する。
 async function buildCheckout(body: (root: string) => Promise<void>) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'feedback-loop-build-')));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'rein-build-')));
   try {
     // 無視されていないファイルをすべて写す。作業ツリーで消した追跡済みのファイルは除く。
     // gitは、未追跡の入れ子のrepoを/で終わるディレクトリとして返す。build.tsは読まないので除く。
@@ -573,7 +573,7 @@ function buildGenerated(root: string) {
   expect(built.code, built.stderr).toBe(0);
 }
 
-const skillPath = 'plugins/setup-feedback-loop/skills/setup-feedback-loop';
+const skillPath = 'plugins/setup-rein/skills/setup-rein';
 
 test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
   await buildCheckout(async (root) => {
@@ -585,7 +585,7 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
       import { generate, generateCommitHook } from './scripts/build.ts';
       const root = process.cwd();
       const skill = join(root, '${skillPath}');
-      const hook = readFileSync('plugins/setup-feedback-loop/hooks/commit-hook.mjs', 'utf8');
+      const hook = readFileSync('plugins/setup-rein/hooks/commit-hook.mjs', 'utf8');
       const caller = realpathSync(process.env.TMPDIR || '/tmp');
       const project = join(root, 'caller');
       mkdirSync(project);
@@ -660,23 +660,18 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     await writeFile(procedure, '更新した改善手順\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
     await writeFile(join(root, skillPath, 'references/collect.md'), '新しい手順\n');
-    await writeFile(
-      join(root, 'plugins/setup-feedback-loop/hooks/commit-hook.mjs'),
-      '// 手で編集した\n',
-    );
+    await writeFile(join(root, 'plugins/setup-rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
     const checked = build(root, '--check');
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
     expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
+    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/improve-tests.md');
     expect(checkedLines).toContain(
-      '生成物と食い違う導入版: scripts/feedback-loop/improve-tests.md',
-    );
-    expect(checkedLines).toContain(
-      '正本と食い違う生成物: plugins/setup-feedback-loop/hooks/commit-hook.mjs',
+      '正本と食い違う生成物: plugins/setup-rein/hooks/commit-hook.mjs',
     );
     expect(checkedLines).toContain('生成対象外のファイル: scripts/extra.mjs');
     expect(checkedLines).toContain(
-      '生成物が正本と一致しません。bun run build:feedback-loopで再生成してください',
+      '生成物が正本と一致しません。bun run build:reinで再生成してください',
     );
     expect(await readFile(join(root, skillPath, 'scripts/runtime.mjs'), 'utf8')).toBe(
       '// 手で編集した\n',
@@ -696,27 +691,25 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
 test('導入版が生成物と食い違うと、checkは導入版を書かずに、食い違うパスと再生成のコマンドを示して失敗する', async () => {
   await buildCheckout(async (root) => {
     buildGenerated(root);
-    await writeFile(join(root, 'scripts/feedback-loop/runtime.mjs'), '// 手で編集した\n');
-    await rm(join(root, 'scripts/feedback-loop/record-modules.ts'));
+    await writeFile(join(root, 'scripts/rein/runtime.mjs'), '// 手で編集した\n');
+    await rm(join(root, 'scripts/rein/record-modules.ts'));
     const checked = build(root, '--check');
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
-    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/feedback-loop/runtime.mjs');
-    expect(checkedLines).toContain(
-      '生成物と食い違う導入版: scripts/feedback-loop/record-modules.ts',
-    );
-    expect(checkedLines).toContain('導入版を更新してください: bun run build:feedback-loop');
-    expect(await readFile(join(root, 'scripts/feedback-loop/runtime.mjs'), 'utf8')).toBe(
+    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/runtime.mjs');
+    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/record-modules.ts');
+    expect(checkedLines).toContain('導入版を更新してください: bun run build:rein');
+    expect(await readFile(join(root, 'scripts/rein/runtime.mjs'), 'utf8')).toBe(
       '// 手で編集した\n',
     );
-    expect(existsSync(join(root, 'scripts/feedback-loop/record-modules.ts'))).toBe(false);
+    expect(existsSync(join(root, 'scripts/rein/record-modules.ts'))).toBe(false);
   });
 });
 
 test('生成物に無い導入版のファイルを、checkなしの再生成は消さずに残す', async () => {
   await buildCheckout(async (root) => {
     buildGenerated(root);
-    const extra = join(root, 'scripts/feedback-loop/extra.mjs');
+    const extra = join(root, 'scripts/rein/extra.mjs');
     await writeFile(extra, '// 生成物に無い\n');
 
     const regenerated = build(root);
@@ -728,8 +721,8 @@ test('生成物に無い導入版のファイルを、checkなしの再生成は
 test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
   await buildCheckout(async (root) => {
     buildGenerated(root);
-    const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
-    const recordModules = join(root, 'scripts/feedback-loop/record-modules.ts');
+    const runtime = join(root, 'scripts/rein/runtime.mjs');
+    const recordModules = join(root, 'scripts/rein/record-modules.ts');
     const expectedRuntime = await readFile(runtime, 'utf8');
     const expectedRecordModules = await readFile(recordModules, 'utf8');
     await writeFile(runtime, '// 手で編集した\n');
@@ -738,8 +731,8 @@ test('checkなしの再生成は、食い違う導入版と消えた導入版を
     const regenerated = build(root);
     expect(regenerated.code, regenerated.stderr).toBe(0);
     const lines = regenerated.stderr.split('\n');
-    expect(lines).toContain('生成: scripts/feedback-loop/runtime.mjs');
-    expect(lines).toContain('生成: scripts/feedback-loop/record-modules.ts');
+    expect(lines).toContain('生成: scripts/rein/runtime.mjs');
+    expect(lines).toContain('生成: scripts/rein/record-modules.ts');
     expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
     expect(await readFile(recordModules, 'utf8')).toBe(expectedRecordModules);
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
@@ -749,16 +742,14 @@ test('checkなしの再生成は、食い違う導入版と消えた導入版を
 test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
   await buildCheckout(async (root) => {
     buildGenerated(root);
-    const runtime = join(root, 'scripts/feedback-loop/runtime.mjs');
+    const runtime = join(root, 'scripts/rein/runtime.mjs');
     const expectedRuntime = await readFile(runtime, 'utf8');
     await writeFile(runtime, '// 未commitの変更\n');
-    expect(git(root, 'status', '--porcelain', '--', 'scripts/feedback-loop/runtime.mjs')).not.toBe(
-      '',
-    );
+    expect(git(root, 'status', '--porcelain', '--', 'scripts/rein/runtime.mjs')).not.toBe('');
 
     const regenerated = build(root);
     expect(regenerated.code, regenerated.stderr).toBe(0);
-    expect(regenerated.stderr.split('\n')).toContain('生成: scripts/feedback-loop/runtime.mjs');
+    expect(regenerated.stderr.split('\n')).toContain('生成: scripts/rein/runtime.mjs');
     expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
   });
 });

@@ -11,12 +11,12 @@ import {
   installed,
   installedFixture,
   run,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
-  '.feedback-loop.json': files['.feedback-loop.json'],
+  '.rein.json': files['.rein.json'],
   'scripts/collect.ts': files['scripts/collect.ts'],
 };
 
@@ -235,7 +235,7 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
   await installedFixture(
     {
       ...base,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         assurance: ['test/assurance.test.ts'],
       }),
@@ -289,7 +289,7 @@ test('名前がテストの規則に合わないテストファイルも、依�
   await installedFixture(
     {
       ...base,
-      '.feedback-loop.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
+      '.rein.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
       'scripts/collect.ts':
         "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('checks').map(p => 'checks/' + p)));\n",
       'src/input.ts': 'export const value = 1;\n',

@@ -146,7 +146,7 @@ const fullRunGlobs = [
   'package.json',
   ...lockfileNames,
   'tsconfig.json',
-  '.feedback-loop.json',
+  '.rein.json',
   `${installedDirectory}/**`,
 ];
 

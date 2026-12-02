@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   writeConfig,
@@ -20,7 +20,7 @@ import {
   seededFixture,
   traceFile,
   type Fixture,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 const names = ['a', 'b', 'c', 'd', 'e'];
@@ -79,7 +79,7 @@ for (const { workers, limit } of [
         ...tests,
         'test/state.ts': 'export const state = { used: false };\n',
         'data/input.json': '{"value":1}\n',
-        '.feedback-loop.json': JSON.stringify({
+        '.rein.json': JSON.stringify({
           ...config,
           bunWorkers: workers,
           dependencies: [
@@ -115,7 +115,7 @@ test('bunArgsのnullは配置前に拒否する', async () => {
     await writeConfig(f, { ...config, bunArgs: null });
     const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
     expect(rejected.output).toContain('bunArgsは空でない文字列の配列で指定してください');
-    expect(existsSync(join(f.repo, 'scripts/feedback-loop'))).toBe(false);
+    expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
   });
 });
@@ -182,8 +182,8 @@ for (const { name, value, diagnostic } of [
       const originalPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
       await writeConfig(f, value);
       const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
-      expect(rejected.output).toContain(`setup-feedback-loop未完了: ${diagnostic}`);
-      expect(existsSync(join(f.repo, 'scripts/feedback-loop'))).toBe(false);
+      expect(rejected.output).toContain(`setup-rein未完了: ${diagnostic}`);
+      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
       expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
     });
   });
@@ -233,16 +233,16 @@ for (const { input, packageJson, initialInput, testSource } of [
     testSource: `${header}test('a', () => expect(1).toBe(1));\n`,
   },
   {
-    input: '.feedback-loop.json',
+    input: '.rein.json',
     packageJson: files['package.json'],
     initialInput: '{}\n',
-    testSource: `${header}import '../.feedback-loop.json'; test('a', () => expect(1).toBe(1));\n`,
+    testSource: `${header}import '../.rein.json'; test('a', () => expect(1).toBe(1));\n`,
   },
   {
-    input: 'scripts/feedback-loop/input.ts',
+    input: 'scripts/rein/input.ts',
     packageJson: files['package.json'],
     initialInput: "export default 'input';\n",
-    testSource: `${header}import '../scripts/feedback-loop/input.ts'; test('a', () => expect(1).toBe(1));\n`,
+    testSource: `${header}import '../scripts/rein/input.ts'; test('a', () => expect(1).toBe(1));\n`,
   },
 ]) {
   test(`1件へ対応する${input}の変更でも全qualityを実行する`, async () => {
@@ -252,7 +252,7 @@ for (const { input, packageJson, initialInput, testSource } of [
         'tsconfig.json': '{}\n',
         'package.json': packageJson,
         [input]: initialInput,
-        '.feedback-loop.json': JSON.stringify({
+        '.rein.json': JSON.stringify({
           ...config,
           globalChanges: [],
           dependencies: [{ inputs: [input], tests: ['test/a.test.ts'] }],
@@ -382,7 +382,7 @@ test('Bunは区切りの記号を含むパスだけを引用符で囲んで、�
 
 const onlyAssurance = {
   ...files,
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     assurance: ['a', 'b'].map((name) => `test/${name}.test.ts`),
   }),
@@ -407,7 +407,7 @@ test('収集と分岐点の取得の両方が失敗したら、完了の順に�
     await writeConfig(f, { ...config, base: 'unrelated' });
     await writeFile(join(f.repo, 'scripts/collect.ts'), 'console.log("[]");\n');
     const result = expectFailure(run(f, ['run', 'check:affected']));
-    expect(result.output).toContain('feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません');
+    expect(result.output).toContain('rein未完了: 通常収集とtestGlobsの集合が一致しません');
     expect(result.output).not.toContain('分岐点を求められません');
     expect(result.output).not.toMatch(/^実行:/m);
   });
@@ -417,7 +417,7 @@ test('収集と分岐点の取得の両方が失敗したら、完了の順に�
 const mappedToEveryQuality = {
   ...files,
   'data/input.json': '{}\n',
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     dependencies: [{ inputs: ['data/input.json'], tests: ['test/a.test.ts', 'test/b.test.ts'] }],
   }),
@@ -483,7 +483,7 @@ test('変更されたquality自身と、そのファイルを入力とする明�
   await seededFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['test/a.test.ts'], tests: ['test/b.test.ts'] }],
       }),
@@ -518,7 +518,7 @@ for (const { condition, kind, extra } of [
         ...files,
         'test/assurance.test.ts': assuranceFile,
         'test/guard.test.ts': `${header}test('guard', () => expect(1).toBe(1));\n`,
-        '.feedback-loop.json': JSON.stringify({
+        '.rein.json': JSON.stringify({
           ...config,
           assurance: ['test/assurance.test.ts', 'test/guard.test.ts'],
           ...extra,

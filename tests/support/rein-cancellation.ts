@@ -4,12 +4,12 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord } from './json.ts';
-import { affectedArgs, baseEnv, setup } from './feedback-loop-batch.ts';
-import type { Fixture } from './feedback-loop-batch.ts';
+import { affectedArgs, baseEnv, setup } from './rein-batch.ts';
+import type { Fixture } from './rein-batch.ts';
 
 // 導入が生成するcheck:affectedの中身。取消は、外側のbun runやnpm runではなく実行部へ送る。
 export const bunRuntime = [process.execPath, ...affectedArgs];
-export const nodeRuntime = ['node', 'scripts/feedback-loop/runtime.mjs', 'affected'];
+export const nodeRuntime = ['node', 'scripts/rein/runtime.mjs', 'affected'];
 
 export function applyCommand(f: Fixture) {
   return [

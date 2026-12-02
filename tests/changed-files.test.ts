@@ -12,8 +12,8 @@ import {
   installedFixture,
   run,
   type Fixture,
-} from './support/feedback-loop-batch.ts';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+} from './support/rein-batch.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isStringArray } from './support/json.ts';
 import { commitFixture, git } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -32,11 +32,11 @@ const changedFiles = {
     scripts: {
       check: 'bun test ./test',
       'lint:feedback':
-        'bun scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- bun tools/record-args.ts --max-warnings 0',
+        'bun scripts/rein/runtime.mjs changed --ext .ts,.tsx -- bun tools/record-args.ts --max-warnings 0',
       // check:affectedとchangedを、1つのscriptから順に呼ぶ。
       'feedback:both': 'bun run check:affected && bun run lint:feedback',
       'lint:head':
-        'bun scripts/feedback-loop/runtime.mjs changed --base HEAD --ext .tsx -- bun tools/record-args.ts',
+        'bun scripts/rein/runtime.mjs changed --base HEAD --ext .tsx -- bun tools/record-args.ts',
     },
   }),
   'tools/record-args.ts': recorder,
@@ -74,7 +74,7 @@ function changed(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return run(
     f,
     [
-      'scripts/feedback-loop/runtime.mjs',
+      'scripts/rein/runtime.mjs',
       'changed',
       ...args,
       '--',
@@ -169,7 +169,7 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
     const result = spawnSync(
       'node',
       [
-        'scripts/feedback-loop/runtime.mjs',
+        'scripts/rein/runtime.mjs',
         'changed',
         '--ext',
         '.tsx',
@@ -188,7 +188,7 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
       const spawned = spawnSync(
         'node',
         [
-          'scripts/feedback-loop/runtime.mjs',
+          'scripts/rein/runtime.mjs',
           'changed',
           ...options,
           '--',
@@ -251,11 +251,11 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
     expect(recorded(clean.output), clean.output).toBeUndefined();
     expect(clean.output).toContain('変更したファイルがありません。コマンドを実行しません');
     // 対象が0件のときは、どの比較元で0件だったかを、指定がなくても表示する。
-    expect(clean.output).toContain('比較元: main（.feedback-loop.jsonのbase）\n');
+    expect(clean.output).toContain('比較元: main（.rein.jsonのbase）\n');
 
     // scriptの名前の後に足した--baseは、--の後ろへ付いてコマンドへ渡る。比較元にならなかったことが、表示で分かる。
     const appended = run(f, [
-      'scripts/feedback-loop/runtime.mjs',
+      'scripts/rein/runtime.mjs',
       'changed',
       '--',
       process.execPath,
@@ -265,7 +265,7 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
     ]);
     expect(appended.code, appended.output).toBe(0);
     expect(recorded(appended.output), appended.output).toBeUndefined();
-    expect(appended.output).toContain('比較元: main（.feedback-loop.jsonのbase）\n');
+    expect(appended.output).toContain('比較元: main（.rein.jsonのbase）\n');
 
     // 変更はあるが、拡張子に当たらない。全件を対象にしない。
     await write(f, 'docs/guide.md', '# changed\n');
@@ -315,7 +315,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
 
     // --の後の--baseは、実行するコマンドの引数であり、比較元にしない。
     const passed = run(f, [
-      'scripts/feedback-loop/runtime.mjs',
+      'scripts/rein/runtime.mjs',
       'changed',
       '--ext',
       '.ts',
@@ -340,65 +340,63 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
   });
 }, 60000);
 
-test('.feedback-loop.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
+test('.rein.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
   await installedFixture(changedFiles, async (f) => {
-    const path = join(f.repo, '.feedback-loop.json');
+    const path = join(f.repo, '.rein.json');
     const config: unknown = JSON.parse(await readFile(path, 'utf8'));
     assert(typeof config === 'object' && config !== null);
     await writeFile(path, JSON.stringify({ ...config, base: 'no-such-ref' }));
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const configured = expectFailure(changed(f, ['--ext', '.ts']));
     expect(configured.output).toContain(
-      '.feedback-loop.jsonのbaseをGitのcommitとして読めません: no-such-ref',
+      '.rein.jsonのbaseをGitのcommitとして読めません: no-such-ref',
     );
     const overridden = expectSuccess(changed(f, ['--ext', '.ts', '--base', 'HEAD']));
     expect(recorded(overridden.output), overridden.output).toEqual(['src/input.ts']);
   });
 }, 60000);
 
-test('FEEDBACK_LOOP_BASEで比較元を指定すれば、changedはその参照からの変更を渡す', async () => {
+test('REIN_BASEで比較元を指定すれば、changedはその参照からの変更を渡す', async () => {
   await fixture(changedFiles, async (f) => {
     await worked(f);
-    const specified = expectSuccess(changed(f, ['--ext', '.ts'], { FEEDBACK_LOOP_BASE: 'HEAD' }));
+    const specified = expectSuccess(changed(f, ['--ext', '.ts'], { REIN_BASE: 'HEAD' }));
     // HEADを比較元にすると、作業ブランチでcommitした変更は渡さない。
     expect(recorded(specified.output), specified.output).toEqual(changedTypeScriptPaths);
-    expect(specified.output).toContain('比較元: HEAD（FEEDBACK_LOOP_BASEの指定）');
+    expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
     // 案内のとおりに再実行すると、同じ比較元を使う。
-    expect(specified.output).toMatch(
-      /再実行: FEEDBACK_LOOP_BASE=HEAD bun \S+runtime\.mjs changed /,
-    );
+    expect(specified.output).toMatch(/再実行: REIN_BASE=HEAD bun \S+runtime\.mjs changed /);
 
-    const script = expectSuccess(run(f, ['run', 'lint:feedback'], { FEEDBACK_LOOP_BASE: 'HEAD' }));
-    expect(script.output).toContain('再実行: FEEDBACK_LOOP_BASE=HEAD bun run lint:feedback');
+    const script = expectSuccess(run(f, ['run', 'lint:feedback'], { REIN_BASE: 'HEAD' }));
+    expect(script.output).toContain('再実行: REIN_BASE=HEAD bun run lint:feedback');
 
-    // --の前の--baseは、FEEDBACK_LOOP_BASEより優先する。
+    // --の前の--baseは、REIN_BASEより優先する。
     const overridden = changed(f, ['--ext', '.tsx', '--base', 'HEAD'], {
-      FEEDBACK_LOOP_BASE: 'no-such-ref',
+      REIN_BASE: 'no-such-ref',
     });
     expect(overridden.code, overridden.output).toBe(0);
     expect(recorded(overridden.output), overridden.output).toEqual(['src/staged.tsx']);
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
     // --baseが比較元になった実行の案内は、使わなかった環境変数の指定を含めない。
-    expect(overridden.output).not.toContain('再実行: FEEDBACK_LOOP_BASE=');
+    expect(overridden.output).not.toContain('再実行: REIN_BASE=');
 
     // 前後の空白は、参照に含めない。
-    const padded = expectSuccess(changed(f, ['--ext', '.tsx'], { FEEDBACK_LOOP_BASE: ' HEAD ' }));
-    expect(padded.output).toContain('比較元: HEAD（FEEDBACK_LOOP_BASEの指定）');
+    const padded = expectSuccess(changed(f, ['--ext', '.tsx'], { REIN_BASE: ' HEAD ' }));
+    expect(padded.output).toContain('比較元: HEAD（REIN_BASEの指定）');
 
     // 指定は、この実行の比較元である。起動するコマンドへ引き継がない。入れ子の実行が、別のrepoで同じ参照を読むためである。
     const inherited = run(
       f,
       [
-        'scripts/feedback-loop/runtime.mjs',
+        'scripts/rein/runtime.mjs',
         'changed',
         '--ext',
         '.tsx',
         '--',
         '/bin/sh',
         '-c',
-        'echo "INHERITED=${FEEDBACK_LOOP_BASE-none}"',
+        'echo "INHERITED=${REIN_BASE-none}"',
       ],
-      { FEEDBACK_LOOP_BASE: 'HEAD' },
+      { REIN_BASE: 'HEAD' },
     );
     expect(inherited.code, inherited.output).toBe(0);
     expect(inherited.output).toContain('INHERITED=none');
@@ -406,30 +404,30 @@ test('FEEDBACK_LOOP_BASEで比較元を指定すれば、changedはその参照�
 }, 60000);
 
 for (const { value, diagnostic } of [
-  { value: '', diagnostic: 'FEEDBACK_LOOP_BASEには参照を指定してください' },
+  { value: '', diagnostic: 'REIN_BASEには参照を指定してください' },
   {
     value: 'no-such-ref',
-    diagnostic: 'FEEDBACK_LOOP_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
+    diagnostic: 'REIN_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
   },
 ]) {
-  test(`FEEDBACK_LOOP_BASEが「${value}」なら、changedはコマンドを実行せず、診断を表示して非ゼロ終了する`, async () => {
+  test(`REIN_BASEが「${value}」なら、changedはコマンドを実行せず、診断を表示して非ゼロ終了する`, async () => {
     await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
-      const result = expectFailure(changed(f, [], { FEEDBACK_LOOP_BASE: value }));
+      const result = expectFailure(changed(f, [], { REIN_BASE: value }));
       expect(recorded(result.output), result.output).toBeUndefined();
       expect(result.output).toContain(diagnostic);
     });
   }, 60000);
 }
 
-test('FEEDBACK_LOOP_BASEを付けて起動したscriptの中のcheck:affectedとchangedは、同じ参照を比較元にする', async () => {
+test('REIN_BASEを付けて起動したscriptの中のcheck:affectedとchangedは、同じ参照を比較元にする', async () => {
   await installedFixture(changedFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
     await write(f, 'src/input.ts', 'export const value = 2;\n');
-    const result = expectSuccess(run(f, ['run', 'feedback:both'], { FEEDBACK_LOOP_BASE: 'HEAD' }));
-    expect(result.output.match(/^比較元: HEAD（FEEDBACK_LOOP_BASEの指定）$/gm)).toHaveLength(2);
+    const result = expectSuccess(run(f, ['run', 'feedback:both'], { REIN_BASE: 'HEAD' }));
+    expect(result.output.match(/^比較元: HEAD（REIN_BASEの指定）$/gm)).toHaveLength(2);
     // commitした変更は、どちらの操作の対象にもならない。
     expect(result.output).not.toContain('src/committed.ts');
     expect(recorded(result.output), result.output).toEqual(['--max-warnings', '0', 'src/input.ts']);
@@ -472,10 +470,10 @@ test('--baseに指定した参照とHEADに分岐点がなければ、コマン�
     expect(result.output).toContain(
       '--baseに指定した参照とHEADの分岐点を求められません: unrelated',
     );
-    const specified = expectFailure(changed(f, [], { FEEDBACK_LOOP_BASE: 'unrelated' }));
+    const specified = expectFailure(changed(f, [], { REIN_BASE: 'unrelated' }));
     expect(recorded(specified.output), specified.output).toBeUndefined();
     expect(specified.output).toContain(
-      'FEEDBACK_LOOP_BASEに指定した参照とHEADの分岐点を求められません: unrelated',
+      'REIN_BASEに指定した参照とHEADの分岐点を求められません: unrelated',
     );
   });
 }, 60000);
@@ -483,15 +481,12 @@ test('--baseに指定した参照とHEADに分岐点がなければ、コマン�
 test('lintとformatのscriptがあっても、起動したscriptの名前を再実行として案内する', async () => {
   const scripts = {
     check: 'bun test ./test',
-    'lint:feedback':
-      'bun scripts/feedback-loop/runtime.mjs changed -- bun tools/record-args.ts lint',
-    'format:feedback':
-      'bun scripts/feedback-loop/runtime.mjs changed -- bun tools/record-args.ts format',
+    'lint:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts lint',
+    'format:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts format',
     // 補助と関係のない、同じ名前のscript。
     'check:changed': 'echo unrelated',
     // 実行部のパスを引用して書いたscript。
-    'lint:quoted':
-      'bun "scripts/feedback-loop/runtime.mjs" changed -- bun tools/record-args.ts quoted',
+    'lint:quoted': 'bun "scripts/rein/runtime.mjs" changed -- bun tools/record-args.ts quoted',
   };
   const both = {
     ...changedFiles,
@@ -513,7 +508,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
 
     // scriptを通さずに起動したら、どのscriptの名前も案内しない。空白を含む引数は引用する。
     const direct = run(f, [
-      'scripts/feedback-loop/runtime.mjs',
+      'scripts/rein/runtime.mjs',
       'changed',
       '--',
       process.execPath,
@@ -537,7 +532,7 @@ test('コマンドが非ゼロ終了したら、その終了コードを表示�
     expect(
       result.output.split('\n').filter((line) => line.includes('未完了')),
       result.output,
-    ).toEqual(['feedback-loop未完了: 検査失敗または取消: 3']);
+    ).toEqual(['rein未完了: 検査失敗または取消: 3']);
   });
 }, 60000);
 
@@ -592,7 +587,7 @@ for (const { args, diagnostic } of [
   test(`changedの引数が「${args.slice(1).join(' ')}」なら、診断を表示して止まる`, async () => {
     await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
-      const result = expectFailure(run(f, ['scripts/feedback-loop/runtime.mjs', ...args]));
+      const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', ...args]));
       expect(result.output).toContain(diagnostic);
     });
   }, 60000);

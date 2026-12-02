@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "feedback-loop",
+      "name": "rein",
       "devDependencies": {
         "@mizchi/mutator": "0.5.5",
         "@types/bun": "1.4.5",

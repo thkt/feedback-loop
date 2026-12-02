@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import {
   cliClassification,
@@ -17,8 +17,8 @@ import {
   runSetup as run,
   setup,
   snapshot,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader, vitestModules } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -71,7 +71,7 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
     });
     expect(report.configFiles).toContain('../.github/workflows/ci.yml');
     expect(report.configFiles).toContain('../eslint.config.js');
-    expect(report.configFiles).toContain('.feedback-loop.json');
+    expect(report.configFiles).toContain('.rein.json');
     expect(await snapshot(f.repo)).toEqual(before);
   });
 });
@@ -80,7 +80,7 @@ test('applyは補助ファイルをpackageのディレクトリへ、エージ�
   await fixture(nested(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
     apply(f, 'bun');
-    expect(existsSync(join(f.repo, 'workspace/scripts/feedback-loop/runtime.mjs'))).toBe(true);
+    expect(existsSync(join(f.repo, 'workspace/scripts/rein/runtime.mjs'))).toBe(true);
     expect(existsSync(join(f.repo, 'scripts'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(rootPackage);
     expect(
@@ -124,8 +124,8 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 1.5;\n');
     const related = expectSuccess(run(workspace, ['run', 'check:affected']));
     expectPartialQuality(related, 1, ['QUALITY_A'], ['QUALITY_B']);
-    expect(existsSync(join(f.repo, 'workspace/.feedback-loop-records/records.json'))).toBe(true);
-    expect(existsSync(join(f.repo, '.feedback-loop-records'))).toBe(false);
+    expect(existsSync(join(f.repo, 'workspace/.rein-records/records.json'))).toBe(true);
+    expect(existsSync(join(f.repo, '.rein-records'))).toBe(false);
   });
 });
 
@@ -158,12 +158,12 @@ test('gitのdiff.relativeが有効でも、packageのディレクトリの中の
 test('apply --updateはpackageのディレクトリの生成物をgitの状態で判定して置き換える', async () => {
   await fixture(nested(cliFiles), async (f) => {
     apply(f, 'bun');
-    const runtime = join(f.repo, 'workspace/scripts/feedback-loop/runtime.mjs');
+    const runtime = join(f.repo, 'workspace/scripts/rein/runtime.mjs');
     const current = await readFile(runtime, 'utf8');
     await appendFile(runtime, '// older version\n');
     const update = [setup, 'apply', '--update', '--repo', join(f.repo, 'workspace')];
     const uncommitted = expectFailure(run(f, update));
-    expect(uncommitted.output).toContain('scripts/feedback-loop/runtime.mjs');
+    expect(uncommitted.output).toContain('scripts/rein/runtime.mjs');
     commitFixture(f.repo, 'installed from an older version');
     expectSuccess(run(f, update));
     expect(await readFile(runtime, 'utf8')).toBe(current);
@@ -180,7 +180,7 @@ function vitestFiles(packageManager: string | undefined, testB: string) {
       scripts: { check: 'vitest run' },
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
-    '.feedback-loop.json': JSON.stringify(vitestConfig(cliConfig)),
+    '.rein.json': JSON.stringify(vitestConfig(cliConfig)),
     '.gitignore': 'node_modules\n',
     'test/a.test.ts': `${vitestHeader}import { value } from '../src/input.ts';\ntest('a', () => { console.log('QUALITY_A'); expect(value).toBeLessThan(3); });\n`,
     'test/b.test.ts': testB,
@@ -503,7 +503,7 @@ test('Git checkoutの外と、package.jsonのないディレクトリは変更�
     const before = await snapshot(f.repo);
     const missing = expectFailure(run(f, [setup, 'inspect', '--repo', join(f.repo, 'other')]));
     expect(missing.stderr).toContain('--repoはpackage.jsonがあるディレクトリを指定してください');
-    const outside = await mkdtemp(join(tmpdir(), 'feedback-loop-outside-'));
+    const outside = await mkdtemp(join(tmpdir(), 'rein-outside-'));
     try {
       await writeFile(join(outside, 'package.json'), '{}\n');
       const rejected = expectFailure(run(f, [setup, 'inspect', '--repo', outside]));

@@ -16,8 +16,8 @@ import {
   run,
   seed,
   seededFixture,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { assertObject } from '../src/values.ts';
 import { baseEnv, commitFixture, failedLine, git, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -26,7 +26,7 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
   await seededFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/first.ts'], tests: ['test/b.test.ts'] }],
       }),
@@ -82,7 +82,7 @@ test('quality削除を比較元へ取り込んだ後も、現行全件の成功�
 const fallbackFiles = {
   ...files,
   'data/input.json': '{}\n',
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     dependencies: [{ inputs: ['data/input.json'], tests: ['test/b.test.ts'] }],
   }),
@@ -156,7 +156,7 @@ test('記録の無い状態で全件の実行が失敗したら、失敗を示�
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     const failed = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
     expect(failed.code, failed.output).toBe(1);
-    expect(failed.output).toContain('feedback-loop未完了: 検査失敗または取消: 1');
+    expect(failed.output).toContain('rein未完了: 検査失敗または取消: 1');
     expect(failed.output).not.toContain('quality選択:');
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
     expectPartialQuality(retried, 2, [passedLine('a'), passedLine('b')], [passedLine('c')]);
@@ -195,7 +195,7 @@ test('Bunが0以外で終わってもJUnitに失敗が無ければ、実行を�
     expect(failed.code, failed.output).toBe(1);
     expect(failed.output).toContain('LOAD_FAILURE');
     expect(failed.output).toContain(passedLine('a'));
-    expect(failed.output).toContain('feedback-loop未完了: 検査失敗または取消: 1');
+    expect(failed.output).toContain('rein未完了: 検査失敗または取消: 1');
     await writeFile(join(f.repo, 'test/b.test.ts'), fallbackFiles['test/b.test.ts']);
     const retried = expectSuccess(run(f, ['run', 'check:affected']));
     expect(retried.output).toContain('依存記録がありません');
@@ -291,7 +291,7 @@ test('記録ファイルが読めなければ診断して全qualityを実行し�
 
 test('BunはignoredChangesに当たる届かない変更を全件の理由にせず、それだけなら終了0で終える', async () => {
   await installedFixture(
-    { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
+    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
     async (f) => {
       await recordEveryQuality(f);
       await mkdir(join(f.repo, 'docs'));
@@ -316,7 +316,7 @@ function reviewIgnoredLine(path: string) {
 
 test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、宣言の見直しを案内する', async () => {
   await installedFixture(
-    { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
     async (f) => {
       await recordEveryQuality(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -329,7 +329,7 @@ test('BunはignoredChangesに当たる変更がimportでqualityに届くなら�
 
 test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、宣言の見直しをテストの出力より前に案内する', async () => {
   await installedFixture(
-    { ...files, '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
     async (f) => {
       await recordEveryQuality(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -356,7 +356,7 @@ test('BunはignoredChangesに当たる変更をqualityがreadFileSyncで読む�
   await installedFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({ ...config, ignoredChanges: ['public/**'] }),
+      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['public/**'] }),
       'public/manifest.json': '{"value":1}\n',
       'test/b.test.ts': `${header}import { readFileSync } from 'node:fs';
 test('b', () => expect(readFileSync('public/manifest.json', 'utf8')).toContain('value'));\n`,
@@ -443,7 +443,7 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
   await installedFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['mutator.accepted.json'], tests: ['test/b.test.ts'] }],
       }),
@@ -465,7 +465,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
   await installedFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         assurance: ['test/assurance.test.ts'],
         ignoredChanges: ['docs/**'],
@@ -519,11 +519,9 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
 
 test('導入版の記録器が欠けていれば、一時ディレクトリを残さずに失敗する', async () => {
   await installedFixture(files, async (f) => {
-    await rm(join(f.repo, 'scripts/feedback-loop/record-modules.ts'));
+    await rm(join(f.repo, 'scripts/rein/record-modules.ts'));
     const result = expectFailure(run(f, ['run', 'check:affected']));
-    expect(result.output).toMatch(
-      /^feedback-loop未完了: .*scripts\/feedback-loop\/record-modules\.ts/m,
-    );
+    expect(result.output).toMatch(/^rein未完了: .*scripts\/rein\/record-modules\.ts/m);
     // fixtureは、実行部のTMPDIRをf.reportsへ向けている。
     expect(await readdir(f.reports)).toEqual([]);
   });

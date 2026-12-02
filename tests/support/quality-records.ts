@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { run, type Fixture } from './feedback-loop-batch.ts';
+import { run, type Fixture } from './rein-batch.ts';
 import { expectSuccess } from './command-exit.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './command-output.ts';
 

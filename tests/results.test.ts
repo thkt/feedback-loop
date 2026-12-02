@@ -12,7 +12,7 @@ import {
   recordFile,
   run,
   seededFixture,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { assertObject } from '../src/values.ts';
 import { failedLine, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -107,7 +107,7 @@ for (const { mode, report, diagnostic } of [
       });
       expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
       expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
+      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
       await unlink(join(f.repo, 'new-input.txt'));
       const repaired = await retryWithNewQuality(f);
       expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
@@ -122,7 +122,7 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
     expect(result.output).toContain('EMPTY_FILE_LOADED');
     expect(result.code, result.output).not.toBe(0);
     expect(result.output).toContain(
-      'feedback-loop未完了: 読み込んだテストとJUnitのファイル集合が一致しません',
+      'rein未完了: 読み込んだテストとJUnitのファイル集合が一致しません',
     );
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
     const repaired = await retryWithNewQuality(f);
@@ -136,7 +136,7 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
   await seededFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({ ...config, bunWorkers: 1 }),
+      '.rein.json': JSON.stringify({ ...config, bunWorkers: 1 }),
       'test/b.test.ts': header + "test('b', () => expect(process.env.BATCH_FAIL).not.toBe('1'));\n",
       'test/c.test.ts': header + "test('c', () => expect(1).toBe(1));\n",
     },
@@ -193,7 +193,7 @@ test('describeの中のskipとtodoも、allowSkippedがfalseなら拒否する',
   await installedFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped: false }),
+      '.rein.json': JSON.stringify({ ...config, allowSkipped: false }),
       'test/b.test.ts': grouped,
     },
     async (f) => {

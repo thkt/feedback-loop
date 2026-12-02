@@ -1,4 +1,4 @@
-// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください
+// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 // バージョン: 0.5.7
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -233,11 +233,12 @@ import { join as join4, relative as relative2, sep as sep2 } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname as dirname2, join as join2 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
-var installedDirectory = "scripts/feedback-loop";
+var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
+var configName = ".rein.json";
 function writePlaced(target, body) {
   mkdirSync(dirname2(target), { recursive: true });
   writeFileSync(target, body);
@@ -275,10 +276,10 @@ import { parseArgs } from "node:util";
 import assert3 from "node:assert/strict";
 import { existsSync as existsSync3 } from "node:fs";
 import { join as join5 } from "node:path";
-var baseVariable = "FEEDBACK_LOOP_BASE";
+var baseVariable = "REIN_BASE";
 function undecidable(root, reason) {
   const hasOrigin = gitOutput(root, ["remote", "get-url", "origin"]) !== undefined;
-  return assert3.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.feedback-loop.jsonのbase` + (hasOrigin ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
+  return assert3.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` + (hasOrigin ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
 }
 function runtimeBase(option) {
   const variable = process.env[baseVariable];
@@ -300,7 +301,7 @@ var runtimeSources = {
 function comparisonBase(root, config, runtime) {
   const ref = runtime?.ref ?? config.base;
   if (ref !== undefined) {
-    const source = runtime === undefined ? { subject: ".feedback-loop.jsonのbase" } : runtimeSources[runtime.from];
+    const source = runtime === undefined ? { subject: ".rein.jsonのbase" } : runtimeSources[runtime.from];
     return { ...source, ref, commit: resolveCommit(root, ref, source.subject) };
   }
   const found = defaultBase(root);
@@ -330,8 +331,8 @@ import { join as join7 } from "node:path";
 import assert4 from "node:assert/strict";
 import { existsSync as existsSync4, realpathSync, statSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve2, sep as sep3 } from "node:path";
-function readConfig(root) {
-  const value = readObject(join6(root, ".feedback-loop.json"));
+function readConfig(root, name = configName) {
+  const value = readObject(join6(root, name));
   const {
     runner,
     base,
@@ -351,7 +352,7 @@ function readConfig(root) {
     ...unknown
   } = value;
   const unknownKeys = Object.keys(unknown);
-  assert4(unknownKeys.length === 0, `.feedback-loop.jsonの未知のキーです: ${unknownKeys.join(", ")}`);
+  assert4(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(", ")}`);
   assert4(runner === "bun" || runner === "vitest", "runnerはbunまたはvitestです");
   assert4(base === undefined || nonblank(base), "比較元baseが必要です");
   if (collect !== undefined || runner === "vitest") {
@@ -501,7 +502,7 @@ function mismatchDiagnostic(root, config, collected, globbed) {
   describe("収集にあって実在しない", missing);
   describe("収集にあってtestGlobsに当たらない", unmatched);
   if (unmatched.length > 0) {
-    lines.push("直し方: 上のパスがテストなら、.feedback-loop.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。" + (config.collect === undefined ? "テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください" : "テストでなければ、収集用コマンドの出力から外してください"));
+    lines.push("直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。" + (config.collect === undefined ? "テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください" : "テストでなければ、収集用コマンドの出力から外してください"));
   }
   describe("収集にあってtestGlobsに当たるが、探索で見つからない（シンボリックリンク、ディレクトリ、node_modules・.gitの下、表記の違いなど）", unlisted);
   describe("testGlobsに当たって収集にない", globbed.filter((path) => !inCollected.has(path)));
@@ -661,7 +662,7 @@ var fullRunGlobs = [
   "package.json",
   ...lockfileNames,
   "tsconfig.json",
-  ".feedback-loop.json",
+  ".rein.json",
   `${installedDirectory}/**`
 ];
 function isFullRunInput(path, { lockfileChanges }, config) {
@@ -712,7 +713,7 @@ import {
 } from "node:fs";
 import { dirname as dirname4, isAbsolute as isAbsolute3, join as join9, posix as posix2, resolve as resolve3 } from "node:path";
 import { fileURLToPath } from "node:url";
-var recordsDirectoryName = ".feedback-loop-records";
+var recordsDirectoryName = ".rein-records";
 var recordsVersion = 4;
 var unlistedNames = new Set([".git", recordsDirectoryName]);
 var unrecordedSegments = new Set(["node_modules", ...unlistedNames]);
@@ -883,7 +884,7 @@ function snapshot(root, paths, ancestorLockfiles) {
   const files = [
     runtime,
     join9(dirname4(runtime), "record-modules.ts"),
-    ".feedback-loop.json",
+    ".rein.json",
     "bunfig.toml",
     "package.json",
     ...lockfileNames,
@@ -1134,7 +1135,7 @@ async function runBunTests(ctx) {
     const recorderFile = join10(root, recorderPath);
     const recorder = await import(pathToFileURL(recorderFile).href);
     recorderModule(recorder);
-    const dir = await mkdtemp(join10(tmpdir(), "feedback-loop-"));
+    const dir = await mkdtemp(join10(tmpdir(), "rein-"));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
     const runBatch = async (files, index) => {
@@ -1724,7 +1725,7 @@ function vitestRunnerArgs(root, config) {
 }
 var bunDefaultTimeoutMs = 5000;
 var timeoutFactor = 3;
-var preloadOriginalVariable = "FEEDBACK_LOOP_MUTATION_BUN_OPTIONS";
+var preloadOriginalVariable = "REIN_MUTATION_BUN_OPTIONS";
 var mutatorTestVariables = new Set([
   "MUTATOR_ACTIVE",
   "MUTATOR_BUN_MANIFEST",
@@ -1732,7 +1733,7 @@ var mutatorTestVariables = new Set([
   "MUTATOR_HIT_LIMIT",
   "MUTATOR_WATCH_PARENT"
 ]);
-var wrappingGuide = "setup-feedback-loopスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
+var wrappingGuide = "setup-reinスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
 function escapeGlob(path) {
   return path.replace(/[*?[\]{}()]/g, "[$&]");
 }
@@ -1914,7 +1915,7 @@ async function mutation(root, config, run, request) {
   const env = bun ? bunTestEnvironment(root, config) : undefined;
   const entry = resolveMutator(root);
   if (bun) {
-    assert12(isFile(join13(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`);
+    assert12(isFile(join13(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`);
   }
   const environment = env ?? inheritedEnvironment();
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
@@ -2019,7 +2020,7 @@ function retryCommand(root, operation, options) {
   }
   if (operation === "changed") {
     const name = process.env.npm_lifecycle_event ?? "";
-    return callsOperation(packageScripts(root)[name], operation) ? `__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__ run ${name}` : directCommand();
+    return callsOperation(packageScripts(root)[name], operation) ? `bun run ${name}` : directCommand();
   }
   const scripts = packageScripts(root);
   const connected = `check:${operation}`;
@@ -2032,8 +2033,8 @@ function retryCommand(root, operation, options) {
     ];
     name = candidates.find((candidate) => callsOperation(scripts[candidate], operation)) ?? connected;
   }
-  const suffix = options.length ? argumentSeparator["__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"] + " " + options.map(shellQuote).join(" ") : "";
-  return `__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__ run ${name}${suffix}`;
+  const suffix = options.length ? argumentSeparator["bun"] + " " + options.map(shellQuote).join(" ") : "";
+  return `bun run ${name}${suffix}`;
 }
 function showBase(base, always = false) {
   if (base.runtime !== undefined || always) {
@@ -2043,7 +2044,7 @@ function showBase(base, always = false) {
 function baseOverride(args) {
   const last = [...optionValues(args, "--base")].at(-1);
   if (!last) {
-    assert13(!(argumentSeparator["__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__"] !== "" && process.env.npm_config_base === "true" && args.length > 0), `npmが--baseを自分の設定として読み、参照だけを渡しました（${args.join(" ")}）。check:affectedを呼ぶscriptを「npm run <script> -- --base <参照>」の形で直接呼んでください`);
+    assert13(!(argumentSeparator["bun"] !== "" && process.env.npm_config_base === "true" && args.length > 0), `npmが--baseを自分の設定として読み、参照だけを渡しました（${args.join(" ")}）。check:affectedを呼ぶscriptを「npm run <script> -- --base <参照>」の形で直接呼んでください`);
     return;
   }
   const base = last.value;
@@ -2128,7 +2129,7 @@ async function affected(root, args) {
   const { run, config, base } = comparisonRun(root, "affected", baseOverride(args));
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
-    affectedChanges(root, base, "__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__")
+    affectedChanges(root, base, "bun")
   ]);
   const { quality } = settledValue(collected);
   const changes = settledValue(compared);
@@ -2244,7 +2245,7 @@ try {
   }
 } catch (error) {
   if (!(error instanceof ReportedFailure)) {
-    console.error(`feedback-loop未完了: ${errorMessage(error)}`);
+    console.error(`rein未完了: ${errorMessage(error)}`);
   }
   process.exitCode = process.argv[2] === "execute-child" ? reportedExitCode : 1;
 }

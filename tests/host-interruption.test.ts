@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test';
 import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bunRuntime, cancelWithoutLeftovers } from './support/feedback-loop-cancellation.ts';
-import { config, files, header, run, seededFixture } from './support/feedback-loop-batch.ts';
+import { bunRuntime, cancelWithoutLeftovers } from './support/rein-cancellation.ts';
+import { config, files, header, run, seededFixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 test('ホストがプロセスグループを強制終了しても、Bunのleaderとworkerが残らず、次の実行は関連選択へ戻る', async () => {
   await seededFixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({ ...config, bunWorkers: 2 }),
+      '.rein.json': JSON.stringify({ ...config, bunWorkers: 2 }),
       'test/b.test.ts': `${header}import { writeFileSync } from 'node:fs';
 test('b', async () => {
   if (process.env.CANCEL_TRACE) {

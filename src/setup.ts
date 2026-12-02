@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { classification } from './classification.ts';
@@ -11,9 +11,12 @@ import { gitOutput } from './git.ts';
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import type { ManagedInspection } from './inspect.ts';
 import {
+  configName,
   generatedVersion,
+  installedDirectory,
   installedFiles,
   changedPlacements,
+  legacyNames,
   runtimePath,
   writePlaced,
 } from './installed.ts';
@@ -99,7 +102,7 @@ function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   const different = declared.find((version) => version !== undefined && version !== mutatorVersion);
   assert(
     different === undefined,
-    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
+    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.rein.jsonのmutationをfalseにしてください`,
   );
   return declared.every((version) => version === undefined);
 }
@@ -128,9 +131,7 @@ function reconcileCommands(
       );
     } else {
       const optOut =
-        name === 'mutation'
-          ? '。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません'
-          : '';
+        name === 'mutation' ? '。.rein.jsonのmutationをfalseにすると、mutationを接続しません' : '';
       assert(current === undefined, `既存コマンドと衝突しています: ${name}${optOut}`);
     }
   }
@@ -241,12 +242,86 @@ function reportRenameDiffs(scripts: Record<string, string>) {
   }
 }
 
+const legacyGenerated = [
+  'runtime.mjs',
+  'record-modules.ts',
+  'mutation-preload.ts',
+  'improve-tests.md',
+];
+
+function hasLegacyConfigOnly(root: string) {
+  const legacy = existsSync(join(root, legacyNames.config));
+  const current = existsSync(join(root, configName));
+  assert(
+    !legacy || !current,
+    `${legacyNames.config}と${configName}の両方があるため、どのファイルも更新しません。${legacyNames.config}の設定を${configName}へ移してから、${legacyNames.config}を消してください: ${join(root, legacyNames.config)}, ${join(root, configName)}`,
+  );
+  return legacy;
+}
+
+function assertLegacyDirectoryCommitted(root: string) {
+  const status = gitOutput(root, [
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--',
+    legacyNames.directory,
+  ]);
+  assert(
+    status === '',
+    `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。コミットするか変更を戻してから再実行してください: ${legacyNames.directory}/`,
+  );
+}
+
+function migratedScripts(scripts: Record<string, string>) {
+  const from = `${legacyNames.directory}/`;
+  const to = `${installedDirectory}/`;
+  const migrated: Record<string, string> = {};
+  for (const [name, value] of Object.entries(scripts)) {
+    migrated[name] = value.replaceAll(from, to);
+    if (migrated[name] !== value) {
+      renameDiff(name, value, migrated[name]);
+    }
+  }
+  return migrated;
+}
+
+function removeLegacyInstallation(root: string) {
+  const directory = join(root, legacyNames.directory);
+  for (const name of legacyGenerated) {
+    rmSync(join(directory, name), { force: true });
+  }
+  if (existsSync(directory) && readdirSync(directory).length === 0) {
+    rmSync(directory, { recursive: true });
+  }
+  rmSync(join(root, legacyNames.records), { recursive: true, force: true });
+  rmSync(join(root, legacyNames.config));
+  console.log(
+    `削除: ${legacyNames.config}, ${legacyNames.directory}/の生成物, ${legacyNames.records}/`,
+  );
+}
+
 function update(root: string, inspected: ManagedInspection) {
-  const config = readConfig(root);
+  const migrating = hasLegacyConfigOnly(root);
+  if (migrating) {
+    assertLegacyDirectoryCommitted(root);
+  }
+  const config = readConfig(root, migrating ? legacyNames.config : configName);
   const { updates, version } = planGeneratedFiles(root, config, inspected.packageManager, 'update');
-  reconcileCommands(config, inspected.scripts);
-  reportRenameDiffs(inspected.scripts);
+  const scripts = migrating ? migratedScripts(inspected.scripts) : inspected.scripts;
+  reconcileCommands(config, scripts);
+  reportRenameDiffs(scripts);
+  if (migrating) {
+    updates.set(configName, readFileSync(join(root, legacyNames.config), 'utf8'));
+  }
   writeFiles(root, updates);
+  if (migrating) {
+    removeLegacyInstallation(root);
+    console.log(
+      `${legacyNames.config}から${configName}へ移しました。package.jsonのscriptsへ上の差分を適用し、check:classificationとcheck:feedbackを実行して確認してください`,
+    );
+    return;
+  }
   console.log(
     updates.size === 0
       ? `生成物は最新です（${version}）。変更しません`
@@ -264,6 +339,10 @@ async function apply(
   assert(
     checkCommand !== undefined || inspected.scripts.check !== undefined,
     '全体checkが未指定です。--check-commandに全体checkのコマンドを指定してください',
+  );
+  assert(
+    !hasLegacyConfigOnly(root),
+    `旧名の${legacyNames.config}があります。apply --updateで${configName}へ移してください`,
   );
   const config = readConfig(root);
   const retryCommand = [
@@ -321,7 +400,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
   const run = setupRunner('setup.mjs compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
-  const temp = mkdtempSync(join(tmpdir(), 'feedback-loop-compare-'));
+  const temp = mkdtempSync(join(tmpdir(), 'rein-compare-'));
   try {
     const report = join(temp, 'junit.xml');
     await run([...argv, '--reporter=junit', '--reporter-outfile', report], {
@@ -350,7 +429,7 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   inspect   構成を調べてJSONで表示します。ファイルは変更しません
   install   不足する固定バージョンの依存を導入します
             --package <oxlint|oxfmt|fallow>@<バージョン>（複数指定可）
-  apply     .feedback-loop.jsonを読み、補助ファイルとpackage scriptsを配置します
+  apply     .rein.jsonを読み、補助ファイルとpackage scriptsを配置します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
             --check-command <AGENTS.mdに記載する全体checkのコマンド>（省略時はcheck script）
@@ -472,7 +551,7 @@ try {
 } catch (error) {
   // 収集や比較のコマンドの失敗は、実行部の監視プロセスが診断を表示している。
   if (!(error instanceof ReportedFailure)) {
-    console.error(`setup-feedback-loop未完了: ${errorMessage(error)}`);
+    console.error(`setup-rein未完了: ${errorMessage(error)}`);
   }
   process.exitCode = 1;
 }

@@ -10,14 +10,14 @@ import {
   runSetup as run,
   setup,
   snapshot,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { verifiedPath } from '../src/records.ts';
 import { baseEnv, fixture, header } from './support/runner-affected.ts';
@@ -32,7 +32,7 @@ function object(text: string): Record<string, unknown> {
 
 /** package.jsonのscriptを通さずに、導入版のruntimeを直接呼ぶ引数。 */
 function direct(operation: string) {
-  return ['--no-env-file', 'scripts/feedback-loop/runtime.mjs', operation];
+  return ['--no-env-file', 'scripts/rein/runtime.mjs', operation];
 }
 
 for (const { operation, args, option, value, trailing } of [
@@ -241,7 +241,7 @@ for (const { requested, diagnostic } of [
       const result = expectFailure(
         run(f, [setup, 'install', '--repo', f.repo, '--package', requested]),
       );
-      expect(result.output).toContain(`setup-feedback-loop未完了: ${diagnostic}`);
+      expect(result.output).toContain(`setup-rein未完了: ${diagnostic}`);
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -258,9 +258,7 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
         'check:feedback': 'bun scripts/probe.ts && bun run check:affected',
       },
     });
-    expect(await readFile(join(f.repo, '.feedback-loop.json'), 'utf8')).toBe(
-      files['.feedback-loop.json'],
-    );
+    expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(files['.rein.json']);
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -287,9 +285,7 @@ for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
   test(`分類検査は引数「${args.join(' ')}」で、件数の代わりにパスの一覧をJSONで出し、再実行の案内にも--jsonを含める`, async () => {
     await fixture(files, async (f) => {
       apply(f);
-      const listed = expectSuccess(
-        run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]),
-      );
+      const listed = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
       expect(JSON.parse(listed.stdout)).toEqual(cliClassification);
       expect(listed.stderr).toContain('再実行: bun run check:classification --json\n');
     });
@@ -302,9 +298,7 @@ for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
       apply(f);
       await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
       const before = await snapshot(f.repo);
-      const result = expectFailure(
-        run(f, ['scripts/feedback-loop/runtime.mjs', 'classification', ...args]),
-      );
+      const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
       expect(result.stderr).toContain(`classificationの指定は--jsonだけです: ${args.join(' ')}`);
       expect(result.stdout).toBe('');
       expectOutputNotToContain(result, 'COLLECT_RAN', 'QUALITY_A');
@@ -365,7 +359,7 @@ for (const { scenario, command, changed, diagnostic } of [
       await writeConfig(f, changed);
       const before = await snapshot(f.repo);
       const result = expectFailure(run(f, ['run', command]));
-      expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
+      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
       expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
     });
@@ -387,7 +381,7 @@ async function applyThenRetryAsGuided(f: Fixture, feedback: string) {
   expect(
     failed.output.split('\n').filter((line) => line.includes('未完了')),
     failed.output,
-  ).toEqual(['feedback-loop未完了: 検査失敗または取消: 23']);
+  ).toEqual(['rein未完了: 検査失敗または取消: 23']);
   expect(await snapshot(f.repo)).toEqual(before);
   const retry = /再実行: ([^\r\n]+)/.exec(failed.output)?.[1];
   assert(retry, failed.output);
@@ -409,7 +403,7 @@ async function applyThenRetryAsGuided(f: Fixture, feedback: string) {
     'check:affected': anyString,
     'check:classification': anyString,
   });
-  expect(existsSync(join(f.repo, 'scripts/feedback-loop/runtime.mjs'))).toBe(true);
+  expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(true);
 }
 
 for (const { manager, packageManager } of [
@@ -507,11 +501,10 @@ for (const { scenario, changed, packageJson, diagnostic } of [
 
 test('applyは生成するコマンドを包んだ既存scriptを保持し、包んだ環境でテストを実行する', async () => {
   const wrapped = {
-    'check:affected':
-      'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/feedback-loop/runtime.mjs affected',
+    'check:affected': 'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs affected',
     'check:classification':
-      'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/feedback-loop/runtime.mjs classification',
-    mutation: 'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/feedback-loop/runtime.mjs mutation',
+      'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs classification',
+    mutation: 'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs mutation',
   };
   await fixture(
     {
@@ -551,7 +544,7 @@ for (const invalid of ['false', null]) {
       await writeConfig(f, changed);
       const before = await snapshot(f.repo);
       const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
-      expect(result.output).toContain('setup-feedback-loop未完了: allowSkippedはbooleanです');
+      expect(result.output).toContain('setup-rein未完了: allowSkippedはbooleanです');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
@@ -583,7 +576,7 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
         'bun run check:affected',
       ]);
       expect(applied.code, applied.output).toBe(0);
-      expect(existsSync(join(f.repo, 'scripts/feedback-loop/runtime.mjs'))).toBe(true);
+      expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(true);
     },
   );
 }, 60000);
@@ -640,7 +633,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
     ]);
 
     // 実行部のパスを引用して書いたscriptも、同じ操作を呼ぶscriptとして探す。
-    const runtime = 'scripts/feedback-loop/runtime.mjs';
+    const runtime = 'scripts/rein/runtime.mjs';
     assert(affected.includes(runtime), affected);
     await withScripts({ ...legacy, 'quoted:affected': affected.replace(runtime, `"${runtime}"`) });
     expect(hints(direct('affected'))).toEqual(['bun run quoted:affected']);
@@ -663,9 +656,7 @@ test('pnpm-lock.yamlだけのrepoはpnpmと判定し、再実行の案内をpnpm
     expect(object(inspected.stdout)).toMatchObject({ packageManager: 'pnpm', diagnostics: [] });
     expectSuccess(applyFeedback(f, 'pnpm run check:affected', run));
     // pnpmの実行ファイルを要求しないよう、配置された入口を直接起動する。
-    const classified = expectSuccess(
-      run(f, ['scripts/feedback-loop/runtime.mjs', 'classification']),
-    );
+    const classified = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification']));
     expect(classified.stderr).toContain('再実行: pnpm run check:classification');
   });
 });

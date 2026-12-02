@@ -16,13 +16,13 @@ export type AffectedChanges = Awaited<ReturnType<typeof affectedChanges>>;
 export type ComparisonBase = { subject: string; ref: string; commit: string; runtime?: string };
 
 /** 実行時の比較元を指定する環境変数。&&でつないだscriptと、入れ子のscriptへ、package managerによらず届く。 */
-export const baseVariable = 'FEEDBACK_LOOP_BASE';
+export const baseVariable = 'REIN_BASE';
 
 function undecidable(root: string, reason: string): never {
   // origin/HEADを設定できるのは、originがあるrepoだけである。
   const hasOrigin = gitOutput(root, ['remote', 'get-url', 'origin']) !== undefined;
   return assert.fail(
-    `比較元を決められません（${reason}）。差分を取る比較元を、.feedback-loop.jsonのbase` +
+    `比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` +
       (hasOrigin
         ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください'
         : '（例: "main"）で決めてください'),
@@ -70,9 +70,7 @@ export function comparisonBase(
   const ref = runtime?.ref ?? config.base;
   if (ref !== undefined) {
     const source =
-      runtime === undefined
-        ? { subject: '.feedback-loop.jsonのbase' }
-        : runtimeSources[runtime.from];
+      runtime === undefined ? { subject: '.rein.jsonのbase' } : runtimeSources[runtime.from];
     return { ...source, ref, commit: resolveCommit(root, ref, source.subject) };
   }
   const found = defaultBase(root);

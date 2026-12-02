@@ -15,8 +15,8 @@ import {
   run,
   installedFixtureWithModules,
   linkModules,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import { git } from './support/runner-affected.ts';
 import {
@@ -69,7 +69,7 @@ const mutationFiles = {
   ...mutatorFiles,
   '.env': 'FROM_ENV_FILE=1\n',
   'bunfig.toml': '[install]\nexact = true\n',
-  '.feedback-loop.json': JSON.stringify(mutationConfig),
+  '.rein.json': JSON.stringify(mutationConfig),
   'scripts/prepare.ts':
     "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.PREPARE_LOG ?? '/dev/null', 'prepared\\n');\n",
   'scripts/user-preload.ts': "Reflect.set(globalThis, 'userPreloaded', true);\n",
@@ -87,7 +87,7 @@ test('adult', () => expect(isAdult(30)).toBe(true));
 function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   const result = run(
     f,
-    ['--no-env-file', 'scripts/feedback-loop/runtime.mjs', 'mutation', ...args],
+    ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', ...args],
     { PREPARE_LOG: join(f.signals, 'prepare.log'), ...env },
     120000,
   );
@@ -171,9 +171,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
     expect(accepted.stderr).toContain(
       `この鍵はmutator.accepted.jsonに記録されています（ログの文言だけが変わる）。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${logKey}`,
     );
-    expect(existsSync(join(f.repo, '.feedback-loop-records/mutator/report/mutation.json'))).toBe(
-      false,
-    );
+    expect(existsSync(join(f.repo, '.rein-records/mutator/report/mutation.json'))).toBe(false);
 
     const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey], env));
     assert(isRecord(notCaught.report));
@@ -354,7 +352,7 @@ test('壊す前のテストが落ちると、やり直さずに落ちたテス�
   await installedFixtureWithModules(
     {
       ...mutationFiles,
-      '.feedback-loop.json': JSON.stringify({ ...mutationConfig, testArgs: ['--timeout=100'] }),
+      '.rein.json': JSON.stringify({ ...mutationConfig, testArgs: ['--timeout=100'] }),
       'test/slow.test.ts': `${header}test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(1);\n});\n`,
     },
     async (f) => {
@@ -395,7 +393,7 @@ const usage =
 
 const assuranceFiles = {
   ...mutatorFiles,
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...mutatorConfig,
     assurance: ['test/assurance.test.ts'],
   }),
@@ -668,12 +666,7 @@ test('mutatorの報告に項目が1つも無ければ、空の一覧を書いて
 }, 120000);
 
 function checkChanges(f: Fixture) {
-  return run(f, [
-    '--no-env-file',
-    'scripts/feedback-loop/runtime.mjs',
-    'mutation',
-    '--check-changes',
-  ]);
+  return run(f, ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', '--check-changes']);
 }
 
 const changeFiles = { ...files, 'mutator.accepted.json': '{}\n' };
@@ -724,7 +717,7 @@ test('package.jsonがGitのルートより下にあるrepoでも、--check-chang
   const nested = Object.fromEntries(
     Object.entries({
       ...changeFiles,
-      '.feedback-loop.json': JSON.stringify({ ...config, testGlobs: ['**/*.test.ts'] }),
+      '.rein.json': JSON.stringify({ ...config, testGlobs: ['**/*.test.ts'] }),
     }).map(([path, body]) => [`workspace/${path}`, body]),
   );
   const sibling = `${header}test('x', () => expect(1).toBe(1));\n`;
@@ -757,7 +750,7 @@ test('package.jsonがGitのルートより下にあるrepoでも、--check-chang
 
 test('--check-changesは、branchへcommitしたテストでないファイルの変更も、比較元との分岐点から数えて外の変更とする', async () => {
   await installedFixture(changeFiles, async (f) => {
-    git(f.repo, 'checkout', '-b', 'feedback-loop/improve-tests-1');
+    git(f.repo, 'checkout', '-b', 'rein/improve-tests-1');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     git(f.repo, 'commit', '-am', 'change');
 

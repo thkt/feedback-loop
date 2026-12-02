@@ -35,10 +35,10 @@ package managerは、`package.json`の`packageManager`か、lockfile（`package-
 
 2から4のうち1つでも満たさなければ、何も変えずに非ゼロで終わる。
 
-次に、開いている改善のPRを探す。改善のPRは、branchの名前が`feedback-loop/improve-tests-`で始まるPRである。
+次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`で始まるPRである。
 
 ```sh
-gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.headRefName | startswith("feedback-loop/improve-tests-"))] | length'
+gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.headRefName | startswith("rein/improve-tests-"))] | length'
 ```
 
 結果が1以上なら、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。
@@ -73,7 +73,7 @@ gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.hea
 
 改善の処理が変えてよいのは、次のとおりである。
 
-- HEADにあるファイルのうち、`.feedback-loop.json`の`testGlobs`に当たるテストのファイルと、記録ファイル`mutator.accepted.json`の中身
+- HEADにあるファイルのうち、`.rein.json`の`testGlobs`に当たるテストのファイルと、記録ファイル`mutator.accepted.json`の中身
 - 新しいファイル。テストの補助（fixture、補助モジュール）として足す
 
 HEADにあるファイルは消さない。改名は、元のパスの削除にあたるので行わない。HEADにあるスナップショットのファイル（`__snapshots__/`など）を持つテストには、スナップショットの比較を足さない。そのファイルが変わるためである。
@@ -88,7 +88,7 @@ HEADにあるファイルは消さない。改名は、元のパスの削除に�
 
 ## PRを作る
 
-1. `feedback-loop/improve-tests-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。
+1. `rein/improve-tests-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。
 2. 変えたパスだけを`git add -- <パス>...`で加え、commitする。
 3. branchをpushする。
 4. `gh pr create --draft`で、既定のブランチへのdraft PRを作る。本文は、checkoutの外の一時ファイルに書いて`--body-file`で渡す。

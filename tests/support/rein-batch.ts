@@ -5,13 +5,13 @@ import { chmod, mkdir, readFile, readdir, writeFile, symlink } from 'node:fs/pro
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, header, recordFile } from './runner-affected.ts';
 import type { Fixture } from './runner-affected.ts';
-import { mutatorVersion, skillSetup } from './feedback-loop-skill.ts';
+import { mutatorVersion, skillSetup } from './rein-skill.ts';
 
 export { baseEnv, fixture, header, recordFile };
 export type { Fixture };
 export const setup = await skillSetup();
 // 導入がこのconfigから生成するcheck:affectedのうち、bunへ渡す引数。
-export const affectedArgs = ['--no-env-file', 'scripts/feedback-loop/runtime.mjs', 'affected'];
+export const affectedArgs = ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'];
 
 export const config = {
   runner: 'bun',
@@ -33,7 +33,7 @@ export const files = {
     scripts: { check: 'bun test ./test' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.feedback-loop.json': JSON.stringify(config),
+  '.rein.json': JSON.stringify(config),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').filter(p => p.endsWith('.test.ts')).map(p => 'test/' + p)));\n",
   'src/input.ts': 'export const value = 1;\n',
@@ -44,7 +44,7 @@ export const files = {
 };
 
 export function writeConfig(f: Fixture, value: unknown) {
-  return writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(value));
+  return writeFile(join(f.repo, '.rein.json'), JSON.stringify(value));
 }
 
 export function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}, timeoutMs = 15000) {
@@ -124,7 +124,7 @@ export const cliFiles = {
     scripts: { check: 'bun test test', 'lint:fix': 'echo explicit-fix' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.feedback-loop.json': JSON.stringify(cliConfig),
+  '.rein.json': JSON.stringify(cliConfig),
   // check:feedbackの前段に置く、何もしない検査。
   'scripts/probe.ts': '\n',
   'data/value.json': '{"value":1}\n',

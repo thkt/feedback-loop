@@ -13,9 +13,9 @@ import {
   runSetup as run,
   setup,
   snapshot,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { commitFixture, fixture } from './support/runner-affected.ts';
 import { vitestConfig } from './support/vitest.ts';
@@ -31,7 +31,7 @@ function npmRepo(config: Record<string, unknown>, dependencies: Record<string, u
       scripts: { check: 'bun test test' },
       ...dependencies,
     }),
-    '.feedback-loop.json': JSON.stringify(config),
+    '.rein.json': JSON.stringify(config),
   };
 }
 
@@ -41,14 +41,14 @@ async function packageJson(f: Fixture) {
   return { scripts: pkg.scripts, devDependencies: pkg.devDependencies };
 }
 
-const improveTestsPath = 'scripts/feedback-loop/improve-tests.md';
+const improveTestsPath = 'scripts/rein/improve-tests.md';
 const generatedProcedure = await readFile(join(setup, '../../references/improve-tests.md'), 'utf8');
 
 async function placedProcedure(f: Fixture) {
   return readFile(join(f.repo, improveTestsPath), 'utf8');
 }
 
-const preloadPath = 'scripts/feedback-loop/mutation-preload.ts';
+const preloadPath = 'scripts/rein/mutation-preload.ts';
 const generatedPreload = await readFile(join(setup, '../mutation-preload.ts'), 'utf8');
 
 async function placedPreload(f: Fixture) {
@@ -64,10 +64,10 @@ async function applyWithFakeNpm(f: Fixture) {
 }
 
 const npmInstall = ['install', '--save-dev', '--save-exact', `@mizchi/mutator@${mutatorVersion}`];
-const bunMutation = 'bun --no-env-file scripts/feedback-loop/runtime.mjs mutation';
-const vitestMutation = 'node scripts/feedback-loop/runtime.mjs mutation';
+const bunMutation = 'bun --no-env-file scripts/rein/runtime.mjs mutation';
+const vitestMutation = 'node scripts/rein/runtime.mjs mutation';
 
-test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをfeedback-loopのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadと改善の手順を生成した写しのまま置く', async () => {
+test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをreinのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadと改善の手順を生成した写しのまま置く', async () => {
   await fixture(npmRepo(cliConfig), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
@@ -89,7 +89,7 @@ test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同
     const pkg = await packageJson(f);
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
     expect(pkg.scripts.mutation).toBe(vitestMutation);
-    expect(pkg.scripts['check:affected']).toBe('node scripts/feedback-loop/runtime.mjs affected');
+    expect(pkg.scripts['check:affected']).toBe('node scripts/rein/runtime.mjs affected');
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });
@@ -147,7 +147,7 @@ for (const [installed, [runner, runnerConfig]] of [
   test(`${runner}のrepoで@mizchi/mutatorが${installed}で入っていれば、applyはどのファイルも変えずに止まり、版をそろえるかmutationをfalseにするよう示す`, async () => {
     await expectRefusedApply(
       npmRepo(runnerConfig, { devDependencies: { '@mizchi/mutator': installed } }),
-      `setup-feedback-loop未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
+      `setup-rein未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.rein.jsonのmutationをfalseにしてください`,
     );
   });
 }
@@ -202,7 +202,7 @@ test('既存のscriptと衝突して止まるapplyは、@mizchi/mutatorを入れ
 test('生成するコマンドを含まないmutation scriptがあれば、applyは止まり、mutationをfalseにすれば接続しないと示す', async () => {
   await expectRefusedApply(
     npmRepo(cliConfig, { scripts: { check: 'bun test test', mutation: 'stryker run' } }),
-    '既存コマンドと衝突しています: mutation。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません',
+    '既存コマンドと衝突しています: mutation。.rein.jsonのmutationをfalseにすると、mutationを接続しません',
   );
 });
 
@@ -241,7 +241,7 @@ test('mutationを接続していない導入済みのrepoで、applyを同じ引
     const apply = () =>
       applyFeedback(f, 'npm run check:affected', (target, args) => run(target, args, env));
     expectSuccess(apply());
-    await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(cliConfig));
+    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(cliConfig));
     expectSuccess(apply());
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     expect((await packageJson(f)).scripts.mutation).toBe(bunMutation);
@@ -285,7 +285,7 @@ process.exit(0);
         encoding: 'utf8',
         env: {
           ...process.env,
-          FEEDBACK_LOOP_MUTATION_BUN_OPTIONS: 'null',
+          REIN_MUTATION_BUN_OPTIONS: 'null',
           MUTATOR_BUN_MANIFEST: undefined,
         },
       },

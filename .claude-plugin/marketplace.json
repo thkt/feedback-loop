@@ -1,5 +1,5 @@
 {
-  "name": "feedback-loop",
+  "name": "rein",
   "owner": {
     "name": "thkt"
   },
@@ -8,8 +8,8 @@
   },
   "plugins": [
     {
-      "name": "setup-feedback-loop",
-      "source": "./plugins/setup-feedback-loop",
+      "name": "setup-rein",
+      "source": "./plugins/setup-rein",
       "description": "JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンドを導入するスキル"
     }
   ]

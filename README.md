@@ -1,4 +1,4 @@
-# feedback-loop
+# rein
 
 JavaScript／TypeScript の repo へ、静的検査と関連 quality テストの反復コマンド（`check:feedback`、`check:affected`、`check:classification`）を導入する CLI と、Claude Code と Codex のプラグインです。
 
@@ -7,28 +7,28 @@ JavaScript／TypeScript の repo へ、静的検査と関連 quality テスト�
 ## Claude Code へ導入する
 
 ```bash
-claude plugin marketplace add thkt/feedback-loop
+claude plugin marketplace add thkt/rein
 ```
 
 ```bash
-claude plugin install setup-feedback-loop@feedback-loop
+claude plugin install setup-rein@rein
 ```
 
-導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)にあります。
+導入後は、対象 repo の Claude Code で`setup-rein`スキルを呼びます。導入手順は[スキル本体](plugins/setup-rein/skills/setup-rein/SKILL.md)にあります。
 
-プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
+プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-rein/skills/setup-rein/references/improve-tests.md)`scripts/rein/improve-tests.md`に従います。
 
 ## Codex へ導入する
 
 ```bash
-codex plugin marketplace add thkt/feedback-loop
+codex plugin marketplace add thkt/rein
 ```
 
 ```bash
-codex plugin add setup-feedback-loop@feedback-loop
+codex plugin add setup-rein@rein
 ```
 
-導入後は、対象 repo の Codex で`$setup-feedback-loop`を呼びます。動作確認は[導入手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入したブランチで動作を確かめる)に従います。
+導入後は、対象 repo の Codex で`$setup-rein`を呼びます。動作確認は[導入手順](plugins/setup-rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)に従います。
 
 `improve-tests`スキルも、対象 repo の Codex で`$improve-tests`として呼べます。
 
@@ -39,43 +39,72 @@ codex plugin add setup-feedback-loop@feedback-loop
 プラグインを新しいバージョンにします。Claude Code では次の 2 つを実行して、Claude Code を再起動します。
 
 ```bash
-claude plugin marketplace update feedback-loop
+claude plugin marketplace update rein
 ```
 
 ```bash
-claude plugin update setup-feedback-loop@feedback-loop
+claude plugin update setup-rein@rein
 ```
 
 Codex では次の 2 つを実行します。
 
 ```bash
-codex plugin marketplace upgrade feedback-loop
+codex plugin marketplace upgrade rein
 ```
 
 ```bash
-codex plugin add setup-feedback-loop@feedback-loop
+codex plugin add setup-rein@rein
 ```
 
-プラグインを更新しても、対象 repo の`scripts/feedback-loop/`は古いバージョンのままです。対象 repo で`setup-feedback-loop`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
+プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
+
+## 旧名の feedback-loop から移る
+
+このツールの旧名は`feedback-loop`です。旧名のプラグインで導入した repo は、次の順で`rein`へ移ります。旧名のプラグインを残すと、commit の前の hook が 2 つ動きます。
+
+1. 旧名のプラグインとマーケットプレイスを外します。Claude Code では次の 2 つを実行します。
+
+   ```bash
+   claude plugin uninstall setup-feedback-loop@feedback-loop
+   ```
+
+   ```bash
+   claude plugin marketplace remove feedback-loop
+   ```
+
+   Codex では次の 2 つを実行します。
+
+   ```bash
+   codex plugin remove setup-feedback-loop@feedback-loop
+   ```
+
+   ```bash
+   codex plugin marketplace remove feedback-loop
+   ```
+
+2. [Claude Code へ導入する](#claude-code-へ導入する)または[Codex へ導入する](#codex-へ導入する)の手順で、`rein`のマーケットプレイスと`setup-rein`プラグインを入れます。
+3. 対象 repo で`setup-rein`スキルを呼び、`apply --update`を頼みます。`apply --update`は`.feedback-loop.json`を`.rein.json`へ移し、`scripts/feedback-loop/`の生成物と`.feedback-loop-records/`を消して、`scripts/rein/`に生成物を置きます。`package.json`の scripts は変えず、`scripts/rein/`を呼ぶ値との差分を表示します。
+
+移る前の repo で`git commit`を実行すると、`setup-rein`プラグインの hook は`check:feedback`を実行せずに commit を止め、`apply --update`での移行を促します。
 
 ## 導入後の対象 repo
 
-対象 repo の全体 check（`package.json`の`check` script）は、静的検査と全テストを実行します。feedback-loop は、全体 check が実行するテストを quality と assurance に分けます。
+対象 repo の全体 check（`package.json`の`check` script）は、静的検査と全テストを実行します。rein は、全体 check が実行するテストを quality と assurance に分けます。
 
 - quality：品質担保のためのテスト。コードが約束する振る舞い（要求、入出力、公開契約など）が変更で壊れていないかを確かめる。全体 check のテストは既定ですべて quality になる
 - assurance：安心のためのテスト。中断や環境障害などの異常時にも壊れないことを確かめる。`check:affected`の実行対象には選ばないが、全体 check と CI では必ず実行する
 
-assurance は、`setup-feedback-loop`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.feedback-loop.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
+assurance は、`setup-rein`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.rein.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
 
 スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。そのうえで、対象 repo へ次のものを置きます。
 
 | 置かれるもの | 役割 |
 | --- | --- |
-| `.feedback-loop.json` | テストの収集範囲、quality と assurance の分類、関連選択の補いを書く設定。スキルを実行したエージェントが内容を確かめて用意する |
-| `scripts/feedback-loop/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。`mutation`を接続する repo では、エージェントがテストの改善の draft PR を作る手順`improve-tests.md`も置き、Bun テストの repo では`mutation`がテストに読ませる preload`mutation-preload.ts`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
+| `.rein.json` | テストの収集範囲、quality と assurance の分類、関連選択の補いを書く設定。スキルを実行したエージェントが内容を確かめて用意する |
+| `scripts/rein/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。`mutation`を接続する repo では、エージェントがテストの改善の draft PR を作る手順`improve-tests.md`も置き、Bun テストの repo では`mutation`がテストに読ませる preload`mutation-preload.ts`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
 | `package.json`の scripts | 反復コマンド（`check:feedback`、`check:affected`、`check:classification`）と、改善のコマンド（`mutation`）の登録 |
 | `AGENTS.md`の「変更後の確認」 | Claude Code と Codex が変更のたびに`check:feedback`を実行して直す指示。`CLAUDE.md`があれば、その先頭で`@AGENTS.md`を読み込む |
-| `.feedback-loop-records/` | Bun テストの repo で`check:affected`が保存する依存記録。Git の変更には現れない |
+| `.rein-records/` | Bun テストの repo で`check:affected`が保存する依存記録。Git の変更には現れない |
 
 対象 repo へ追加される3つのコマンドの役割は次のとおりです。
 
@@ -87,9 +116,9 @@ assurance は、`setup-feedback-loop`スキルを実行したエージェント�
 
 ### `check:feedback`の実行が漏れるとき
 
-プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.feedback-loop.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
+プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
 
-hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
+hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
 ## 開発
 
@@ -98,16 +127,16 @@ CIは `proofs/*.lean` のモデルを検証します。モデルとTypeScript実
 | 置き場所 | 内容 |
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
-| [導入スキルのreferences](plugins/setup-feedback-loop/skills/setup-feedback-loop/references) | 手順書の正本 |
-| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.feedback-loop.json`に登録する |
-| `scripts/` | 生成（`build.ts`）や lint のスクリプト。`feedback-loop/`はこの repo へ`apply`で配置した導入版 |
-| `plugins/setup-feedback-loop/` | プラグイン。スキルの`scripts/`は生成物 |
+| [導入スキルのreferences](plugins/setup-rein/skills/setup-rein/references) | 手順書の正本 |
+| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.rein.json`に登録する |
+| `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
+| `plugins/setup-rein/` | プラグイン。スキルの`scripts/`は生成物 |
 
-`src/`または改善手順の正本（`improve-tests.md`）を変更したら`bun run build:feedback-loop`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
+`src/`または改善手順の正本（`improve-tests.md`）を変更したら`bun run build:rein`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
 
 テストファイルを個別に実行するときは、`bun run test:file ./tests/<ファイル名>`を使います。`bun test`を直接呼ぶと Bun の既定の 5 秒で動き、ほかの処理と並行して走るとテストが時間切れになります。
 
-バージョンを上げるときは、`plugins/setup-feedback-loop/.claude-plugin/plugin.json`の`version`と[変更履歴](CHANGELOG.md)を同じ PR で変えます。生成物の先頭にバージョンを書くので、`version`を変えたら`bun run build:feedback-loop`で再生成します。このコマンドは導入版の`scripts/feedback-loop/`も書きます。
+バージョンを上げるときは、`plugins/setup-rein/.claude-plugin/plugin.json`の`version`と[変更履歴](CHANGELOG.md)を同じ PR で変えます。生成物の先頭にバージョンを書くので、`version`を変えたら`bun run build:rein`で再生成します。このコマンドは導入版の`scripts/rein/`も書きます。
 
 Bun のバージョンは`package.json`の`packageManager`、Node.js のバージョンは`.node-version`で固定しています。CI も同じファイルを読みます。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
 

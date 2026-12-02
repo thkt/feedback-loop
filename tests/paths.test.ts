@@ -2,7 +2,7 @@ import { expectOutputToContain, expectOutputNotToContain } from './support/comma
 import { expect, test } from 'bun:test';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, fixture, header, installed, run } from './support/feedback-loop-batch.ts';
+import { files, fixture, header, installed, run } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 const dynamicFiles = {

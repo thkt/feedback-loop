@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, fixture, runSetup as run, setup, snapshot } from './support/feedback-loop-batch.ts';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import { files, fixture, runSetup as run, setup, snapshot } from './support/rein-batch.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 function apply(f: Fixture, manager = 'bun', extra: string[] = []) {
@@ -152,7 +152,7 @@ for (const { name, extra, diagnostic } of [
       const before = await snapshot(f.repo);
       const result = apply(f, 'bun', extra);
       expect(result.code, result.output).toBe(1);
-      expect(result.stderr).toContain(`setup-feedback-loop未完了: ${diagnostic}`);
+      expect(result.stderr).toContain(`setup-rein未完了: ${diagnostic}`);
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });

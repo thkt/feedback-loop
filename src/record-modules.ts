@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 // Bun 1.4.5のplugin()で読み込むモジュールをテストごとに記録します。
 // onLoadはundefined返却を拒否するため、コードをUTF-8文字列とloaderで返します。
 
-const recordDirVariable = 'FEEDBACK_LOOP_RECORD_DIR';
-const recordTopVariable = 'FEEDBACK_LOOP_RECORD_TOP';
+const recordDirVariable = 'REIN_RECORD_DIR';
+const recordTopVariable = 'REIN_RECORD_TOP';
 // テストファイルを起動した側が決めた持ち主です。子のbunは環境変数で引き継ぎます。
-const recordOwnerVariable = 'FEEDBACK_LOOP_RECORD_TEST';
+const recordOwnerVariable = 'REIN_RECORD_TEST';
 
 const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
 function moduleLoader(path: string): Bun.Loader {
@@ -34,8 +34,8 @@ const fileReaders = [
   'createReadStream',
   ...pairedReaders.flatMap((name) => [name, `${name}Sync`]),
 ];
-const unrecordedSegments = new Set(['node_modules', '.git', '.feedback-loop-records']);
-const originalKey = Symbol.for('feedback-loop.record-modules.original');
+const unrecordedSegments = new Set(['node_modules', '.git', '.rein-records']);
+const originalKey = Symbol.for('rein.record-modules.original');
 
 const inputSets = { module: 'modules', read: 'reads', list: 'lists', tree: 'trees' } as const;
 type InputKind = keyof typeof inputSets;

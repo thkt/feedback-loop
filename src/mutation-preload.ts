@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-const originalBunOptions = process.env.FEEDBACK_LOOP_MUTATION_BUN_OPTIONS;
+const originalBunOptions = process.env.REIN_MUTATION_BUN_OPTIONS;
 
 const childrenCreated = '    const children = new Set();\n';
 const childrenStopped =
@@ -33,7 +33,7 @@ if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST !== und
   }
 } else if (originalBunOptions !== undefined) {
   Bun.plugin({
-    name: 'feedback-loop-mutator-bun-cancel',
+    name: 'rein-mutator-bun-cancel',
     setup(build) {
       build.onLoad(
         { filter: /[\\/]@mizchi[\\/]mutator-bun[\\/]dist[\\/]session\.js$/ },

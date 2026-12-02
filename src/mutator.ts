@@ -34,7 +34,7 @@ export type KeyReport = ReturnType<typeof singleVerdict>;
 
 const bunDefaultTimeoutMs = 5000;
 const timeoutFactor = 3;
-const preloadOriginalVariable = 'FEEDBACK_LOOP_MUTATION_BUN_OPTIONS';
+const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const mutatorTestVariables = new Set([
   'MUTATOR_ACTIVE',
   'MUTATOR_BUN_MANIFEST',
@@ -43,7 +43,7 @@ const mutatorTestVariables = new Set([
   'MUTATOR_WATCH_PARENT',
 ]);
 const wrappingGuide =
-  'setup-feedback-loopスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
+  'setup-reinスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
 
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
@@ -299,7 +299,7 @@ export async function mutation(
   if (bun) {
     assert(
       isFile(join(root, mutationPreloadPath)),
-      `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`,
+      `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`,
     );
   }
   const environment = env ?? inheritedEnvironment();
