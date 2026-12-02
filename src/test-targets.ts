@@ -7,7 +7,7 @@ import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
 import { gitRoot } from './inspect.ts';
-import { errorMessage, isRecord } from './values.ts';
+import { errorMessage, isRecord, nearestFile } from './values.ts';
 
 type Unchecked = { unchecked: string };
 type Executed = { status: number | null; stdout: string; stderr: string };
@@ -46,18 +46,6 @@ function parseJson(text: string, source: string): unknown {
   }
 }
 
-function nearestBin(repo: string, top: string, name: string) {
-  for (let directory = repo; ; directory = dirname(directory)) {
-    const candidate = join(directory, 'node_modules/.bin', name);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-    if (directory === top || dirname(directory) === directory) {
-      return undefined;
-    }
-  }
-}
-
 const canonical = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 
 function listedFiles(stdout: string) {
@@ -90,15 +78,15 @@ function referencedProjects(tsc: string, project: string, repo: string) {
 }
 
 function tscProjects(tsc: string, repo: string, tsconfigs: string[]) {
-  const visited: string[] = [];
+  const visited = new Set<string>();
   const pending = tsconfigs.map((path) => projectFile(repo, path));
   for (let project = pending.shift(); project !== undefined; project = pending.shift()) {
-    if (!visited.includes(project)) {
-      visited.push(project);
+    if (!visited.has(project)) {
+      visited.add(project);
       pending.push(...referencedProjects(tsc, project, repo));
     }
   }
-  return visited;
+  return [...visited];
 }
 
 function outsideOf(repo: string, tests: string[], listed: string[]) {
@@ -116,7 +104,7 @@ function typecheck(
   if (tsconfigs.length === 0) {
     return { unchecked: '型検査のtsconfigが指定されていません' } satisfies Unchecked;
   }
-  const tsc = nearestBin(repo, top, 'tsc');
+  const tsc = nearestFile(repo, 'node_modules/.bin/tsc', top);
   if (tsc !== undefined) {
     const projects = tscProjects(tsc, repo, tsconfigs);
     const listed = projects.flatMap((project) =>
@@ -147,23 +135,11 @@ function typecheck(
   };
 }
 
-const linters: Record<
-  string,
-  { args: (path: string) => string[]; ignored: (result: Executed) => boolean }
-> = {
-  oxlint: {
-    args: (path) => [path],
-    ignored: (result) => result.stdout.includes('No files found to lint'),
-  },
-  biome: {
-    args: (path) => ['lint', path],
-    ignored: (result) => result.stderr.includes('These paths were provided but ignored'),
-  },
-  eslint: {
-    args: (path) => [path],
-    ignored: (result) => result.stdout.includes('File ignored because'),
-  },
-};
+const ignoreMessages = new Map([
+  ['oxlint', 'No files found to lint'],
+  ['biome', 'These paths were provided but ignored'],
+  ['eslint', 'File ignored because'],
+]);
 
 function enabledSeverity(value: unknown) {
   const severity: unknown = Array.isArray(value) ? value[0] : value;
@@ -179,12 +155,10 @@ function eslintHasEnabledRule(bin: string, path: string, repo: string) {
   return Object.values(rules).some(enabledSeverity);
 }
 
-function linted(linter: string, bin: string, path: string, repo: string) {
-  const definition = linters[linter];
-  assert(definition);
-  const args = definition.args(path);
+function linted(linter: string, ignored: string, bin: string, path: string, repo: string) {
+  const args = linter === 'biome' ? ['lint', path] : [path];
   const result = execute(bin, args, repo);
-  if (definition.ignored(result)) {
+  if (result[linter === 'biome' ? 'stderr' : 'stdout'].includes(ignored)) {
     return false;
   }
   assert(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
@@ -196,12 +170,13 @@ function lint(repo: string, top: string, options: TestTargetOptions, tests: stri
   if (linter === undefined) {
     return { unchecked: 'lintのコマンドが指定されていません' } satisfies Unchecked;
   }
-  if (!Object.hasOwn(linters, linter)) {
+  const ignored = ignoreMessages.get(linter);
+  if (ignored === undefined) {
     return {
       unchecked: `${linter}の対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです`,
     } satisfies Unchecked;
   }
-  const bin = nearestBin(repo, top, linter);
+  const bin = nearestFile(repo, `node_modules/.bin/${linter}`, top);
   if (bin === undefined) {
     return {
       unchecked: `node_modules/.bin/${linter}が見つからないため、lintの対象は確かめられません`,
@@ -214,7 +189,7 @@ function lint(repo: string, top: string, options: TestTargetOptions, tests: stri
   };
   return {
     linter,
-    outside: tests.filter((path) => !covered(path) || !linted(linter, bin, path, repo)),
+    outside: tests.filter((path) => !covered(path) || !linted(linter, ignored, bin, path, repo)),
   };
 }
 

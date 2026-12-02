@@ -3,6 +3,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   readObject,
+  nonblank,
   assertObject,
   assertRepoRelativePath,
   assertStringArray,
@@ -10,6 +11,14 @@ import {
 } from './values.ts';
 
 export type FeedbackConfig = ReturnType<typeof readConfig>;
+
+function configEntries<T>(value: unknown, key: string, read: (row: Record<string, unknown>) => T) {
+  assert(Array.isArray(value), `${key}配列が必要です`);
+  return value.map((row: unknown) => {
+    assertObject(row);
+    return read(row);
+  });
+}
 
 export function readConfig(root: string) {
   const value = readObject(join(root, '.feedback-loop.json'));
@@ -37,9 +46,7 @@ export function readConfig(root: string) {
     `.feedback-loop.jsonの未知のキーです: ${unknownKeys.join(', ')}`,
   );
   assert(runner === 'bun' || runner === 'vitest', 'runnerはbunまたはvitestです');
-  if (base !== undefined) {
-    assert(typeof base === 'string' && base.trim().length > 0, '比較元baseが必要です');
-  }
+  assert(base === undefined || nonblank(base), '比較元baseが必要です');
   if (collect !== undefined || runner === 'vitest') {
     assertStringArray(collect, 'collect');
     assert(collect.length > 0, '収集コマンドは空にできません');
@@ -63,33 +70,23 @@ export function readConfig(root: string) {
     runner === 'bun' || value.bunWorkers === undefined,
     'VitestにはbunWorkersを指定できません',
   );
-  if (runner === 'bun') {
-    assert(
-      ![...bunArgs, ...testArgs].some((arg) => /^--(?:no-)?(?:isolate|parallel)(?:=|$)/.test(arg)),
-      'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください',
-    );
-  }
-  assert(Array.isArray(assuranceValue), 'assurance配列が必要です');
-  const assurance = assuranceValue.map((item: unknown) => {
-    assertObject(item);
-    assert(
-      typeof item.path === 'string' &&
-        typeof item.reason === 'string' &&
-        item.reason.trim().length > 0,
-      'assuranceにはpathと指定理由が必要です',
-    );
-    assertRepoRelativePath(item.path);
-    return { path: item.path, reason: item.reason };
+  const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
+  assert(
+    runner !== 'bun' || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)),
+    'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください',
+  );
+  const assurance = configEntries(assuranceValue, 'assurance', ({ path, reason }) => {
+    assert(typeof path === 'string' && nonblank(reason), 'assuranceにはpathと指定理由が必要です');
+    assertRepoRelativePath(path);
+    return { path, reason };
   });
-  assert(Array.isArray(dependenciesValue), 'dependencies配列が必要です');
-  const dependencies = dependenciesValue.map((item: unknown) => {
-    assertObject(item);
-    assertStringArray(item.inputs, 'dependenciesのinputs');
-    assertStringArray(item.tests, 'dependenciesのtests');
-    assert(item.inputs.length > 0 && item.tests.length > 0, '依存対応は空にできません');
-    item.inputs.forEach(assertRepoRelativePath);
-    item.tests.forEach(assertRepoRelativePath);
-    return { inputs: item.inputs, tests: item.tests };
+  const dependencies = configEntries(dependenciesValue, 'dependencies', ({ inputs, tests }) => {
+    assertStringArray(inputs, 'dependenciesのinputs');
+    assertStringArray(tests, 'dependenciesのtests');
+    assert(inputs.length > 0 && tests.length > 0, '依存対応は空にできません');
+    inputs.forEach(assertRepoRelativePath);
+    tests.forEach(assertRepoRelativePath);
+    return { inputs, tests };
   });
   testGlobs.forEach(assertRepoRelativePath);
   globalChanges.forEach(assertRepoRelativePath);

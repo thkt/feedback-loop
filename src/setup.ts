@@ -21,7 +21,6 @@ import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, ReportedFailure } from './command.ts';
 import { testTargets } from './test-targets.ts';
-import type { TestTargetOptions } from './test-targets.ts';
 import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
 // build.tsが生成時にdefineで埋め込みます。このファイルは生成したsetup.mjsから実行します。
@@ -280,7 +279,7 @@ async function apply(
   ]
     .map(shellQuote)
     .join(' ');
-  const run = commandRunner(join(import.meta.dir, 'runtime.mjs'), retryCommand);
+  const run = setupRunner(retryCommand);
   await classification(root, config, run);
   const commands = reconcileCommands(config, inspected.scripts, feedback);
   const { updates } = planGeneratedFiles(root, config, inspected.packageManager, 'apply');
@@ -320,10 +319,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(argv[0] === 'bun' && argv.includes('test'), '--の後にbun testのargvが必要です');
   const config = readConfig(root);
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
-  const run = commandRunner(
-    join(import.meta.dir, 'runtime.mjs'),
-    'setup.mjs compare-testsを同じ引数で再実行',
-  );
+  const run = setupRunner('setup.mjs compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
   const temp = mkdtempSync(join(tmpdir(), 'feedback-loop-compare-'));
   try {
@@ -344,12 +340,8 @@ async function compareTests(root: string, argv: string[]) {
   }
 }
 
-function inspectTestTargets(root: string, options: TestTargetOptions) {
-  const run = commandRunner(
-    join(import.meta.dir, 'runtime.mjs'),
-    'setup.mjs test-targetsを同じ引数で再実行',
-  );
-  return testTargets(root, options, run);
+function setupRunner(retry: string) {
+  return commandRunner(join(import.meta.dir, 'runtime.mjs'), retry);
 }
 
 const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
@@ -435,7 +427,12 @@ async function setup(argv: string[]) {
       '--',
     ),
     'test-targets': setupOperation(
-      (repo) => inspectTestTargets(repo, { tsconfigs, linter, lintPaths }),
+      (repo) =>
+        testTargets(
+          repo,
+          { tsconfigs, linter, lintPaths },
+          setupRunner('setup.mjs test-targetsを同じ引数で再実行'),
+        ),
       '--tsconfig',
       '--linter',
       '--lint-path',

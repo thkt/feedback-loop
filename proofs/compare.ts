@@ -1230,10 +1230,17 @@ try {
   );
   function configurationResult(read: typeof readConfig) {
     try {
-      return { value: read(root) };
+      const value = read(root);
+      return { value, keys: Object.keys(value), json: JSON.stringify(value) };
     } catch (error) {
       assert(error instanceof Error);
-      return { name: error.name, message: error.message };
+      return {
+        name: error.name,
+        message: error.message,
+        actual: 'actual' in error ? error.actual : undefined,
+        expected: 'expected' in error ? error.expected : undefined,
+        operator: 'operator' in error ? error.operator : undefined,
+      };
     }
   }
   let configurations = 0;
@@ -1270,6 +1277,38 @@ try {
         );
         configurations++;
       }
+    }
+  }
+  // One bad field at a time cannot detect a change in diagnostic precedence.
+  const faults: Record<string, unknown>[] = [
+    { unknown: 1 },
+    { runner: false },
+    { base: '' },
+    { collect: [] },
+    { testGlobs: [] },
+    { prepare: 0 },
+    { testArgs: 0 },
+    { globalChanges: 0 },
+    { ignoredChanges: 0 },
+    { allowSkipped: 0 },
+    { mutation: 0 },
+    { commitHook: 0 },
+    { bunArgs: ['--parallel'] },
+    { bunWorkers: 0 },
+    { assurance: [null] },
+    { assurance: [{ path: '../a', reason: 'x' }] },
+    { dependencies: [null] },
+    { dependencies: [{ inputs: ['../a'], tests: [] }] },
+    { globalChanges: ['../x'] },
+  ];
+  for (const first of faults) {
+    for (const second of faults) {
+      const config = { runner: 'bun', testGlobs: ['*.ts'], ...first, ...second };
+      writeFileSync(join(root, '.feedback-loop.json'), JSON.stringify(config));
+      const original = configurationResult(originalConfig);
+      assert('message' in original);
+      assert.deepEqual(configurationResult(readConfig), original, JSON.stringify(config));
+      configurations++;
     }
   }
   console.log(configurations + ' configuration values and diagnostics match ' + baseline);

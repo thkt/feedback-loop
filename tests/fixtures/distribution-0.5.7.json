@@ -1,17 +1,17 @@
 {
   "plugins/setup-feedback-loop/hooks/commit-hook.mjs": "14bfea9dead6f77a46e9b74f823eee8eeb153f6b3c4af7d32eb26c17e2757f72",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/agent-instructions.md": "e0e840f1cc7b5a6ac6feb99a8641224efa6834e3c5a53807ce0bd43bdc1f91c5",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/contract.md": "55bc69c68defb5260cce0fff3b67589c2af508d01a4644a13599ae8102c3c99d",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/contract.md": "3972840ac57da25acc6e412259d731b933bd4e80fcdd9e0531aa07b98c5b9d7c",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/mutation.md": "84a7db592b289d76b91c0131c511a99e541cbd63970ad86223235cc05c1fc1cc",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md": "7a4f52f0fd0d160f5f3adc3fdd6893bb16c0c5418ecdfbd2a0e72d7ce3f67780",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md": "5137c30cb87f4b0ca1160adbcd680220b126aec1f346524cacdd464f4d66b75c",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "b73b511ac9e77b0c32d2afe5dba3d15ed42d9b1d372d34515979da6fe61393f8",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "2f1c10b9daf70b44479eb8df4156e7af1143434d660026eac4bc829ab0820624",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "6a04a4f72b005ff59e3e469d46abe233335ff1d70fb325b87f4d807437570681",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "9cc44c1c8382d5926700665f775f330702ab6f08827f6e227f1c4bcaf06de6ca",
   "scripts/feedback-loop/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
   "scripts/feedback-loop/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "scripts/feedback-loop/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "scripts/feedback-loop/runtime.mjs": "22ecfa5ebc3a9eed43db5759daa698684db443651dcaf0f818bc8de2d8ba26bc"
+  "scripts/feedback-loop/runtime.mjs": "4c27a43cda43c1b5863899c6e65a9000a9ae1ed84c45a2c6f01c62cf4c556d60"
 }

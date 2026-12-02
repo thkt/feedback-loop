@@ -4,30 +4,42 @@ import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
 import { existsSync as existsSync7, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
 import { tmpdir } from "os";
-import { isAbsolute as isAbsolute4, join as join8 } from "path";
+import { isAbsolute as isAbsolute4, join as join9 } from "path";
 import assert3 from "assert/strict";
 import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
-import { join as join2 } from "path";
+import { join as join3 } from "path";
 import assert2 from "assert/strict";
 import { existsSync as existsSync2, realpathSync, statSync } from "fs";
-import { isAbsolute as isAbsolute2, join, relative, resolve, sep } from "path";
+import { isAbsolute as isAbsolute2, join as join2, relative, resolve, sep } from "path";
 import assert from "assert/strict";
 import { existsSync, readFileSync } from "fs";
-import { isAbsolute } from "path";
+import { dirname, isAbsolute, join } from "path";
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function assertObject(value) {
   assert(isRecord(value), "\u30AA\u30D6\u30B8\u30A7\u30AF\u30C8\u304C\u5FC5\u8981\u3067\u3059");
 }
+function nonblank(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
 function isStringArray(value) {
-  return Array.isArray(value) && value.every((item) => typeof item === "string" && item.trim().length > 0);
+  return Array.isArray(value) && value.every(nonblank);
 }
 function assertStringArray(value, name) {
   assert(isStringArray(value), `${name}\u306F\u7A7A\u3067\u306A\u3044\u6587\u5B57\u5217\u306E\u914D\u5217\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044`);
 }
 function assertRepoRelativePath(path) {
   assert(!isAbsolute(path) && !path.split("/").includes("..") && !path.startsWith("./") && !path.includes("\\"), `repo\u76F8\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059: ${path}`);
+}
+function nearestFile(root, name, top) {
+  for (let directory = root;; directory = dirname(directory)) {
+    const path = join(directory, name);
+    if (existsSync(path))
+      return path;
+    if (directory === top || directory === dirname(directory))
+      return;
+  }
 }
 function existingText(path) {
   return existsSync(path) ? readFileSync(path, "utf8") : void 0;
@@ -79,8 +91,15 @@ function versionAtLeast(version, minimum) {
   }
   return !0;
 }
+function configEntries(value, key, read) {
+  assert2(Array.isArray(value), `${key}\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059`);
+  return value.map((row) => {
+    assertObject(row);
+    return read(row);
+  });
+}
 function readConfig(root) {
-  const value = readObject(join(root, ".feedback-loop.json")), {
+  const value = readObject(join2(root, ".feedback-loop.json")), {
     runner,
     base,
     collect,
@@ -100,8 +119,7 @@ function readConfig(root) {
   } = value, unknownKeys = Object.keys(unknown);
   assert2(unknownKeys.length === 0, `.feedback-loop.json\u306E\u672A\u77E5\u306E\u30AD\u30FC\u3067\u3059: ${unknownKeys.join(", ")}`);
   assert2(runner === "bun" || runner === "vitest", "runner\u306Fbun\u307E\u305F\u306Fvitest\u3067\u3059");
-  if (base !== void 0)
-    assert2(typeof base === "string" && base.trim().length > 0, "\u6BD4\u8F03\u5143base\u304C\u5FC5\u8981\u3067\u3059");
+  assert2(base === void 0 || nonblank(base), "\u6BD4\u8F03\u5143base\u304C\u5FC5\u8981\u3067\u3059");
   if (collect !== void 0 || runner === "vitest") {
     assertStringArray(collect, "collect");
     assert2(collect.length > 0, "\u53CE\u96C6\u30B3\u30DE\u30F3\u30C9\u306F\u7A7A\u306B\u3067\u304D\u307E\u305B\u3093");
@@ -119,24 +137,19 @@ function readConfig(root) {
   assert2(runner === "bun" || bunArgs.length === 0, "Vitest\u306B\u306FbunArgs\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
   assert2(typeof bunWorkers === "number" && Number.isSafeInteger(bunWorkers) && bunWorkers > 0, "bunWorkers\u306F\u6B63\u306E\u5B89\u5168\u306A\u6574\u6570\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   assert2(runner === "bun" || value.bunWorkers === void 0, "Vitest\u306B\u306FbunWorkers\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
-  if (runner === "bun")
-    assert2(![...bunArgs, ...testArgs].some((arg) => /^--(?:no-)?(?:isolate|parallel)(?:=|$)/.test(arg)), "\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u3054\u3068\u306E\u5206\u96E2\u306F\u56FA\u5B9A\u3067\u3059\u3002\u4E26\u5217\u6570\u306FbunWorkers\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  assert2(Array.isArray(assuranceValue), "assurance\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059");
-  const assurance = assuranceValue.map((item) => {
-    assertObject(item);
-    assert2(typeof item.path === "string" && typeof item.reason === "string" && item.reason.trim().length > 0, "assurance\u306B\u306Fpath\u3068\u6307\u5B9A\u7406\u7531\u304C\u5FC5\u8981\u3067\u3059");
-    assertRepoRelativePath(item.path);
-    return { path: item.path, reason: item.reason };
-  });
-  assert2(Array.isArray(dependenciesValue), "dependencies\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059");
-  const dependencies = dependenciesValue.map((item) => {
-    assertObject(item);
-    assertStringArray(item.inputs, "dependencies\u306Einputs");
-    assertStringArray(item.tests, "dependencies\u306Etests");
-    assert2(item.inputs.length > 0 && item.tests.length > 0, "\u4F9D\u5B58\u5BFE\u5FDC\u306F\u7A7A\u306B\u3067\u304D\u307E\u305B\u3093");
-    item.inputs.forEach(assertRepoRelativePath);
-    item.tests.forEach(assertRepoRelativePath);
-    return { inputs: item.inputs, tests: item.tests };
+  const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
+  assert2(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u3054\u3068\u306E\u5206\u96E2\u306F\u56FA\u5B9A\u3067\u3059\u3002\u4E26\u5217\u6570\u306FbunWorkers\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  const assurance = configEntries(assuranceValue, "assurance", ({ path, reason }) => {
+    assert2(typeof path === "string" && nonblank(reason), "assurance\u306B\u306Fpath\u3068\u6307\u5B9A\u7406\u7531\u304C\u5FC5\u8981\u3067\u3059");
+    assertRepoRelativePath(path);
+    return { path, reason };
+  }), dependencies = configEntries(dependenciesValue, "dependencies", ({ inputs, tests }) => {
+    assertStringArray(inputs, "dependencies\u306Einputs");
+    assertStringArray(tests, "dependencies\u306Etests");
+    assert2(inputs.length > 0 && tests.length > 0, "\u4F9D\u5B58\u5BFE\u5FDC\u306F\u7A7A\u306B\u3067\u304D\u307E\u305B\u3093");
+    inputs.forEach(assertRepoRelativePath);
+    tests.forEach(assertRepoRelativePath);
+    return { inputs, tests };
   });
   testGlobs.forEach(assertRepoRelativePath);
   globalChanges.forEach(assertRepoRelativePath);
@@ -202,13 +215,13 @@ function scanPaths(prefix, read, accept, mode = "leaves") {
 function filesUnder(root, prefix, mode) {
   return scanPaths(prefix, (dir) => {
     const directory = mode === "mutation" ? dir.slice(0, -1) : dir;
-    return readdirSync(join2(root, directory), { withFileTypes: !0 });
+    return readdirSync(join3(root, directory), { withFileTypes: !0 });
   }, (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
 }
 function mismatchDiagnostic(root, config, collected, globbed) {
   const inCollected = new Set(collected), inGlobbed = new Set(globbed), missing = [], unmatched = [], unlisted = [];
   for (const path of collected.filter((candidate) => !inGlobbed.has(candidate)))
-    if (!tryRead(() => lstatSync(join2(root, path), { throwIfNoEntry: !1 })))
+    if (!tryRead(() => lstatSync(join3(root, path), { throwIfNoEntry: !1 })))
       missing.push(path);
     else if (matchesAny(path, config.testGlobs))
       unlisted.push(path);
@@ -253,7 +266,7 @@ async function classification(root, config, run) {
     const fixed = glob.split(/[*?]/, 1)[0] ?? "";
     return fixed.slice(0, fixed.lastIndexOf("/") + 1);
   }), files = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent))).filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
-    const found = statSync2(join2(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
+    const found = statSync2(join3(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
     assert3(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
     return found;
   }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
@@ -270,10 +283,10 @@ async function classification(root, config, run) {
   };
 }
 import { existsSync as existsSync5 } from "fs";
-import { join as join6, relative as relative4 } from "path";
+import { join as join7, relative as relative4 } from "path";
 import assert4 from "assert/strict";
 import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as realpathSync2 } from "fs";
-import { join as join5, relative as relative3, sep as sep3 } from "path";
+import { join as join6, relative as relative3, sep as sep3 } from "path";
 import { execFile, spawnSync } from "child_process";
 function gitOutput(root, args, env) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env });
@@ -306,7 +319,7 @@ function defaultBase(root) {
   return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
 }
 import { mkdirSync, writeFileSync } from "fs";
-import { dirname, join as join3 } from "path";
+import { dirname as dirname2, join as join4 } from "path";
 var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/feedback-loop", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
   return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
@@ -325,17 +338,17 @@ function installedFiles(readSkillFile, packageManager, runner, mutation) {
 }
 function* changedPlacements(root, files) {
   for (const [path, body] of files) {
-    const target = join3(root, path), previous = existingText(target);
+    const target = join4(root, path), previous = existingText(target);
     if (previous !== body)
       yield { path, target, body, previous };
   }
 }
 function writePlaced(target, body) {
-  mkdirSync(dirname(target), { recursive: !0 });
+  mkdirSync(dirname2(target), { recursive: !0 });
   writeFileSync(target, body);
 }
 import { existsSync as existsSync3 } from "fs";
-import { dirname as dirname2, join as join4, relative as relative2, sep as sep2 } from "path";
+import { dirname as dirname3, join as join5, relative as relative2, sep as sep2 } from "path";
 var names = {
   bun: "bun.lock",
   npm: "package-lock.json",
@@ -343,9 +356,9 @@ var names = {
   pnpm: "pnpm-lock.yaml"
 }, lockfileNames = packageManagers.map((manager) => names[manager]);
 function nearestLockfiles(root, top, ancestor) {
-  for (let directory = root;; directory = dirname2(directory)) {
+  for (let directory = root;; directory = dirname3(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
-      const absolute = join4(directory, name), path = relative2(root, absolute).split(sep2).join("/");
+      const absolute = join5(directory, name), path = relative2(root, absolute).split(sep2).join("/");
       return (directory !== root && ancestor ? ancestor(manager, path) : existsSync3(absolute)) ? [{ manager, path }] : [];
     });
     if (files.length || directory === top || !directory.startsWith(top + sep2))
@@ -365,7 +378,7 @@ function detectPackageManager(root, top, localDeclaration) {
   if (directory !== root && files.length) {
     const local = relative3(root, directory).split(sep3).join("/");
     source = local + "/package.json";
-    const manifest = join5(directory, "package.json");
+    const manifest = join6(directory, "package.json");
     declared = void 0;
     if (existsSync4(manifest))
       try {
@@ -392,9 +405,9 @@ function detectPackageManager(root, top, localDeclaration) {
   return packageManager === void 0 ? rejectedManager(`${hint}\u306B\u306F\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u5BFE\u5FDC\u3059\u308B\u306E\u306F${packageManagers.join("\u30FB")}\u3067\u3059${where}`) : { packageManager, inherited };
 }
 function inspect(root) {
-  const pkg = readObject(join5(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|feedback-loop|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join5(directory, entry.name)))), workflow = join5(top, ".github/workflows");
+  const pkg = readObject(join6(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|feedback-loop|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join6(directory, entry.name)))), workflow = join6(top, ".github/workflows");
   if (existsSync4(workflow))
-    configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join5(workflow, name))));
+    configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join6(workflow, name))));
   const comparison = defaultBase(root);
   return {
     packageManager: manager.packageManager,
@@ -421,7 +434,7 @@ function inspectManaged(root) {
   return { ...inspected, packageManager: manager.packageManager };
 }
 function planAgentInstructions(root, packageManager, checkCommand) {
-  const updates = new Map, top = gitRoot(root), placed = (name) => relative4(root, join6(top, name)), agents = existingText(join6(top, "AGENTS.md")) ?? "", directory = relative4(top, root), enter = directory ? `cd ${shellQuote(directory)} && ` : "", subject = directory ? `\`${directory}/\`\u306E\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8` : "\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8", check = checkCommand ?? `${enter}${packageManager} run check`;
+  const updates = new Map, top = gitRoot(root), placed = (name) => relative4(root, join7(top, name)), agents = existingText(join7(top, "AGENTS.md")) ?? "", directory = relative4(top, root), enter = directory ? `cd ${shellQuote(directory)} && ` : "", subject = directory ? `\`${directory}/\`\u306E\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8` : "\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8", check = checkCommand ?? `${enter}${packageManager} run check`;
   if (/^## \u5909\u66F4\u5F8C\u306E\u78BA\u8A8D[ \t]*\r?$/m.test(agents))
     console.log("AGENTS.md\u306E\u300C## \u5909\u66F4\u5F8C\u306E\u78BA\u8A8D\u300D\u306F\u65E2\u5B58\u306E\u5185\u5BB9\u3092\u4FDD\u6301\u3057\u307E\u3059");
   else {
@@ -435,11 +448,11 @@ function planAgentInstructions(root, packageManager, checkCommand) {
 ${subject}\u3092\u5909\u66F4\u3057\u305F\u3089\u3001commit\u3059\u308B\u524D\u3068\u3001\u4F5C\u696D\u3092\u7D42\u3048\u308B\u524D\u306B\`${enter}${packageManager} run check:feedback\`\u3092\u5B9F\u884C\u3059\u308B\u3002\u5931\u6557\u3057\u305F\u3089\u8A3A\u65AD\u3092\u8AAD\u3093\u3067\u76F4\u3057\u3001\u6210\u529F\u3059\u308B\u307E\u3067\u518D\u5B9F\u884C\u3059\u308B\u3002assurance\u306E\u30C6\u30B9\u30C8\u3084\u3001\u5F71\u97FF\u3092\u5224\u65AD\u3067\u304D\u306A\u3044\u5909\u66F4\u3067\u306F\`${check}\`\u3082\u5B9F\u884C\u3059\u308B\u3002\`check:feedback\`\u306E\u6210\u529F\u3092\u5168\u4F53check\u306E\u6210\u529F\u3068\u3057\u3066\u5831\u544A\u3057\u306A\u3044\u3002
 `);
   }
-  const claude = existingText(join6(top, "CLAUDE.md"));
+  const claude = existingText(join7(top, "CLAUDE.md"));
   if (claude !== void 0 && !/^@AGENTS\.md[ \t]*\r?$/m.test(claude))
     updates.set(placed("CLAUDE.md"), `@AGENTS.md
 ${claude}`);
-  else if (claude === void 0 && existsSync5(join6(top, "CLAUDE.local.md")))
+  else if (claude === void 0 && existsSync5(join7(top, "CLAUDE.local.md")))
     console.log("CLAUDE.local.md\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5229\u7528\u8005\u304C@AGENTS.md\u306E\u884C\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044");
   return updates;
 }
@@ -697,7 +710,7 @@ async function superviseCommand(executable, args, options, command) {
 import assert7 from "assert/strict";
 import { spawnSync as spawnSync3 } from "child_process";
 import { existsSync as existsSync6, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
-import { dirname as dirname3, isAbsolute as isAbsolute3, join as join7, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
+import { dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
 var outputLimit = 1073741824;
 function execute(command, args, cwd) {
   const result = spawnSync3(command, args, { cwd, encoding: "utf8", maxBuffer: outputLimit });
@@ -723,15 +736,6 @@ ${text}`, {
     });
   }
 }
-function nearestBin(repo, top, name) {
-  for (let directory = repo;; directory = dirname3(directory)) {
-    const candidate = join7(directory, "node_modules/.bin", name);
-    if (existsSync6(candidate))
-      return candidate;
-    if (directory === top || dirname3(directory) === directory)
-      return;
-  }
-}
 var canonical = (path) => existsSync6(path) ? realpathSync3(path) : path;
 function listedFiles(stdout) {
   return stdout.split(`
@@ -739,33 +743,33 @@ function listedFiles(stdout) {
 }
 function projectFile(base, path) {
   const target = resolve2(base, path);
-  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() ? join7(target, "tsconfig.json") : target;
+  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() ? join8(target, "tsconfig.json") : target;
 }
 function referencedProjects(tsc, project, repo) {
   const shown = parseJson(succeeded(tsc, ["--showConfig", "-p", project], repo), `tsc --showConfig -p ${project}`);
   return (isRecord(shown) && Array.isArray(shown.references) ? shown.references : []).flatMap((reference) => {
     if (!isRecord(reference) || typeof reference.path !== "string")
       return [];
-    return [projectFile(dirname3(project), reference.path)];
+    return [projectFile(dirname4(project), reference.path)];
   });
 }
 function tscProjects(tsc, repo, tsconfigs) {
-  const visited = [], pending = tsconfigs.map((path) => projectFile(repo, path));
+  const visited = new Set, pending = tsconfigs.map((path) => projectFile(repo, path));
   for (let project = pending.shift();project !== void 0; project = pending.shift())
-    if (!visited.includes(project)) {
-      visited.push(project);
+    if (!visited.has(project)) {
+      visited.add(project);
       pending.push(...referencedProjects(tsc, project, repo));
     }
-  return visited;
+  return [...visited];
 }
 function outsideOf(repo, tests, listed) {
   const included = new Set(listed);
-  return tests.filter((path) => !included.has(canonical(join7(repo, path))));
+  return tests.filter((path) => !included.has(canonical(join8(repo, path))));
 }
 function typecheck(repo, top, config, tsconfigs, tests) {
   if (tsconfigs.length === 0)
     return { unchecked: "\u578B\u691C\u67FB\u306Etsconfig\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
-  const tsc = nearestBin(repo, top, "tsc");
+  const tsc = nearestFile(repo, "node_modules/.bin/tsc", top);
   if (tsc !== void 0) {
     const projects = tscProjects(tsc, repo, tsconfigs), listed = projects.flatMap((project) => listedFiles(succeeded(tsc, ["--listFilesOnly", "-p", project], repo)));
     return {
@@ -785,20 +789,11 @@ function typecheck(repo, top, config, tsconfigs, tests) {
     outside: outsideOf(repo, tests, listed)
   };
 }
-var linters = {
-  oxlint: {
-    args: (path) => [path],
-    ignored: (result) => result.stdout.includes("No files found to lint")
-  },
-  biome: {
-    args: (path) => ["lint", path],
-    ignored: (result) => result.stderr.includes("These paths were provided but ignored")
-  },
-  eslint: {
-    args: (path) => [path],
-    ignored: (result) => result.stdout.includes("File ignored because")
-  }
-};
+var ignoreMessages = new Map([
+  ["oxlint", "No files found to lint"],
+  ["biome", "These paths were provided but ignored"],
+  ["eslint", "File ignored because"]
+]);
 function enabledSeverity(value) {
   const severity = Array.isArray(value) ? value[0] : value;
   return severity !== "off" && severity !== 0;
@@ -807,11 +802,9 @@ function eslintHasEnabledRule(bin, path, repo) {
   const printed = parseJson(succeeded(bin, ["--print-config", path], repo), `eslint --print-config ${path}`), rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
   return Object.values(rules).some(enabledSeverity);
 }
-function linted(linter, bin, path, repo) {
-  const definition = linters[linter];
-  assert7(definition);
-  const args = definition.args(path), result = execute(bin, args, repo);
-  if (definition.ignored(result))
+function linted(linter, ignored, bin, path, repo) {
+  const args = linter === "biome" ? ["lint", path] : [path], result = execute(bin, args, repo);
+  if (result[linter === "biome" ? "stderr" : "stdout"].includes(ignored))
     return !1;
   assert7(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
   return linter !== "eslint" || eslintHasEnabledRule(bin, path, repo);
@@ -820,22 +813,23 @@ function lint(repo, top, options, tests) {
   const { linter, lintPaths } = options;
   if (linter === void 0)
     return { unchecked: "lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
-  if (!Object.hasOwn(linters, linter))
+  const ignored = ignoreMessages.get(linter);
+  if (ignored === void 0)
     return {
       unchecked: `${linter}\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093\u3002\u78BA\u304B\u3081\u3089\u308C\u308B\u306E\u306Foxlint\u30FBESLint\u30FBBiome\u3067\u3059`
     };
-  const bin = nearestBin(repo, top, linter);
+  const bin = nearestFile(repo, `node_modules/.bin/${linter}`, top);
   if (bin === void 0)
     return {
       unchecked: `node_modules/.bin/${linter}\u304C\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001lint\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093`
     };
   const roots = lintPaths.map((path) => resolve2(repo, path)), covered = (path) => {
-    const absolute = join7(repo, path);
+    const absolute = join8(repo, path);
     return roots.some((root) => absolute === root || absolute.startsWith(root + sep4));
   };
   return {
     linter,
-    outside: tests.filter((path) => !covered(path) || !linted(linter, bin, path, repo))
+    outside: tests.filter((path) => !covered(path) || !linted(linter, ignored, bin, path, repo))
   };
 }
 async function testTargets(repo, options, run) {
@@ -870,7 +864,7 @@ function install(root, inspected, packages) {
   addDevDependencies(root, inspected.packageManager, missing);
 }
 function addDevDependencies(root, packageManager, packages) {
-  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync7(join8(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
+  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync7(join9(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
     ...{
       bun: ["add", "--dev", "--exact"],
       npm: ["install", "--save-dev", "--save-exact"],
@@ -924,11 +918,11 @@ function reconcileCommands(config, scripts, feedback) {
 function writeFiles(root, updates) {
   for (const [path, body] of updates) {
     console.log(`\u914D\u7F6E: ${path}`);
-    writePlaced(join8(root, path), body);
+    writePlaced(join9(root, path), body);
   }
 }
 function planGeneratedFiles(root, config, manager, mode) {
-  const generated = installedFiles((path) => readFileSync2(join8(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
+  const generated = installedFiles((path) => readFileSync2(join9(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
     const placed = generatedVersion(previous ?? ""), bundled = generatedVersion(body);
     return placed && bundled && !versionAtLeast(bundled, placed) ? `${path}\uFF08${placed}\uFF09` : void 0;
   }).filter((path) => path !== void 0), updates = new Map, conflicts = [];
@@ -981,7 +975,7 @@ async function apply(root, inspected, feedback, checkCommand) {
     "--feedback-command",
     feedback,
     ...checkCommand === void 0 ? [] : ["--check-command", checkCommand]
-  ].map(shellQuote).join(" "), run = commandRunner(join8(import.meta.dir, "runtime.mjs"), retryCommand);
+  ].map(shellQuote).join(" "), run = setupRunner(retryCommand);
   await classification(root, config, run);
   const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), installMutator = needsMutator(config, inspected), instructions = planAgentInstructions(root, inspected.packageManager, checkCommand), current = installMutator ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.5"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg))
@@ -1008,9 +1002,9 @@ async function compareTests(root, argv) {
   assert8(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
   const config = readConfig(root);
   assert8(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
-  const run = commandRunner(join8(import.meta.dir, "runtime.mjs"), "setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join8(tmpdir(), "feedback-loop-compare-"));
+  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join9(tmpdir(), "feedback-loop-compare-"));
   try {
-    const report = join8(temp, "junit.xml");
+    const report = join9(temp, "junit.xml");
     await run([...argv, "--reporter=junit", "--reporter-outfile", report], {
       cwd: root,
       stdout: "capture",
@@ -1023,9 +1017,8 @@ async function compareTests(root, argv) {
     rmSync(temp, { recursive: !0, force: !0 });
   }
 }
-function inspectTestTargets(root, options) {
-  const run = commandRunner(join8(import.meta.dir, "runtime.mjs"), "setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
-  return testTargets(root, options, run);
+function setupRunner(retry) {
+  return commandRunner(join9(import.meta.dir, "runtime.mjs"), retry);
 }
 var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9> [\u5F15\u6570]
 
@@ -1091,7 +1084,7 @@ async function setup(argv) {
     apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback, checkCommand), "--feedback-command", "--check-command"),
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
-    "test-targets": setupOperation((repo) => inspectTestTargets(repo, { tsconfigs, linter, lintPaths }), "--tsconfig", "--linter", "--lint-path")
+    "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path")
   }, operation = name === "apply" && values.delete("--update") ? "apply --update" : name, definition = Object.hasOwn(operations, operation) && operations[operation];
   assert8(definition, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u3067\u3059");
   for (const [key, supplied] of values) {
@@ -1102,7 +1095,7 @@ async function setup(argv) {
   assert8(separator < 0 || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
   gitRoot(root);
   const repo = realpathSync4(root);
-  assert8(existsSync7(join8(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(existsSync7(join9(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   await definition.run(repo);
 }
 try {

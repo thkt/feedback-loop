@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -11,11 +11,12 @@ export function assertObject(value: unknown): asserts value is Record<string, un
   assert(isRecord(value), 'オブジェクトが必要です');
 }
 
+export function nonblank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 export function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.every((item) => typeof item === 'string' && item.trim().length > 0)
-  );
+  return Array.isArray(value) && value.every(nonblank);
 }
 
 /** nameは診断に書く、値の出どころである。設定のキーなどを渡す。 */
@@ -31,6 +32,18 @@ export function assertRepoRelativePath(path: string) {
       !path.includes('\\'),
     `repo相対パスが必要です: ${path}`,
   );
+}
+
+export function nearestFile(root: string, name: string, top?: string) {
+  for (let directory = root; ; directory = dirname(directory)) {
+    const path = join(directory, name);
+    if (existsSync(path)) {
+      return path;
+    }
+    if (directory === top || directory === dirname(directory)) {
+      return undefined;
+    }
+  }
 }
 
 export function existingText(path: string) {

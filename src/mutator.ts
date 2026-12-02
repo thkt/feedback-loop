@@ -13,6 +13,7 @@ import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory } from './records.ts';
 import {
   existingText,
+  nearestFile,
   optionValues,
   readObject,
   readJson,
@@ -89,17 +90,12 @@ function assertInstallOnlyBunfig(root: string) {
 }
 
 function resolveMutator(root: string) {
-  for (let directory = root; ; directory = dirname(directory)) {
-    const manifest = join(directory, 'node_modules', '@mizchi', 'mutator', 'package.json');
-    if (existsSync(manifest)) {
-      return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
-    }
-    if (dirname(directory) === directory) {
-      return assert.fail(
-        `@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`,
-      );
-    }
-  }
+  const manifest =
+    nearestFile(root, 'node_modules/@mizchi/mutator/package.json') ??
+    assert.fail(
+      `@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`,
+    );
+  return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
 }
 
 function mutatorFiles(root: string) {

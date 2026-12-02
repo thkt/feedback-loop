@@ -242,7 +242,12 @@ async function compareHooks({ sources, expose }: ProofContext) {
   );
 }
 
-function compareSetupOutput(entries: string[], root: string, args: string[]) {
+function compareSetupOutput(
+  entries: string[],
+  root: string,
+  args: string[],
+  afterRun?: () => void,
+) {
   const results = entries.map((entry) => {
     const result = spawnSync(process.execPath, [entry, ...args], {
       cwd: root,
@@ -250,6 +255,7 @@ function compareSetupOutput(entries: string[], root: string, args: string[]) {
       timeout: 15000,
     });
     assert.ifError(result.error);
+    afterRun?.();
     return {
       code: result.status,
       signal: result.signal,
@@ -259,6 +265,76 @@ function compareSetupOutput(entries: string[], root: string, args: string[]) {
   });
   assert.deepEqual(results[1]!, results[0]!, JSON.stringify(args));
   return results[0]!;
+}
+
+function compareProjectTraversal(entries: string[], root: string, bin: string) {
+  const tsc = join(bin, 'tsc');
+  const trace = join(root, 'commands.log');
+  const args = [
+    'test-targets',
+    '--repo',
+    root,
+    '--tsconfig',
+    'a',
+    '--tsconfig',
+    'b',
+    '--tsconfig',
+    'a',
+  ];
+  for (const failure of [false, true]) {
+    writeFileSync(
+      tsc,
+      `#!/bin/sh
+name=$(basename "$3")
+echo "$1 $name" >> commands.log
+if [ "$1" = --showConfig ]; then
+  case "$name" in
+    a) echo '{"references":[{"path":"c"},{"path":"b"},{}]}' ;;
+    b) echo '{"references":[{"path":"c"},{"path":"d"}]}' ;;
+    c) echo '{"references":[{"path":"a"}]}' ;;
+    d) echo '${failure ? 'broken' : '{}'}' ;;
+  esac
+else
+  ${failure ? 'exit 2' : 'echo "$PWD/first.test.ts"'}
+fi
+`,
+      { mode: 0o755 },
+    );
+    const expected = ['a', 'b', 'c', 'd'].map((name) => '--showConfig ' + name);
+    if (!failure) expected.push(...['a', 'b', 'c', 'd'].map((name) => '--listFilesOnly ' + name));
+    writeFileSync(trace, '');
+    const result = compareSetupOutput(entries, root, args, () => {
+      assert.deepEqual(readFileSync(trace, 'utf8').trimEnd().split('\n'), expected);
+      writeFileSync(trace, '');
+    });
+    assert.equal(result.code, failure ? 1 : 0, result.stderr);
+    if (failure) assert.match(result.stderr, /showConfig.*JSON/);
+    else assert.deepEqual(JSON.parse(result.stdout).typecheck.tsconfigs, ['a', 'b', 'c', 'd']);
+  }
+  // The queue appends each reference list as call arguments. A streaming Set
+  // walk has the same graph traversal but misses Bun's argument limit.
+  writeFileSync(
+    tsc,
+    `#!/bin/sh
+if [ "$1" = --showConfig ] && [ "$(basename "$3")" = a ]; then cat refs.json; else echo '{}'; fi
+`,
+    { mode: 0o755 },
+  );
+  const file = join(root, 'refs.json');
+  for (const count of [638514, 638515, 650000]) {
+    writeFileSync(file, JSON.stringify({ references: Array(count).fill({ path: 'b' }) }));
+    const wide = compareSetupOutput(entries, root, [
+      'test-targets',
+      '--repo',
+      root,
+      '--tsconfig',
+      'a',
+    ]);
+    // The cutoff depends on the Bun build and stack budget. Compare both
+    // sides at the observed boundary without imposing that number on every host.
+    if (wide.code !== 0) assert.match(wide.stderr, /Maximum call stack size exceeded/);
+  }
+  rmSync(file);
 }
 
 function compareTargetReports(entries: string[], root: string) {
@@ -295,6 +371,20 @@ function compareTargetReports(entries: string[], root: string) {
     [...lintArgs, '--linter', 'biome'],
   ]) {
     assert.equal(run(args).code, 1);
+  }
+  compareProjectTraversal(entries, root, bin);
+  const oxlint = join(bin, 'oxlint');
+  for (const marker of [true, false]) {
+    writeFileSync(
+      oxlint,
+      '#!/bin/sh\n' + (marker ? 'echo "No files found to lint"\n' : '') + 'exit 2\n',
+      { mode: 0o755 },
+    );
+    const result = run(['--linter', 'oxlint', '--lint-path', '.']);
+    assert.equal(result.code, marker ? 0 : 1, result.stderr);
+    if (marker)
+      assert.deepEqual(JSON.parse(result.stdout).lint.outside, ['first.test.ts', 'other.test.ts']);
+    else assert.match(result.stderr, /終了2/);
   }
 }
 
