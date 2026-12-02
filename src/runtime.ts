@@ -37,45 +37,41 @@ function callsOperation(script: unknown, operation: Operation) {
   );
 }
 
-const lifecycleScript = () => process.env.npm_lifecycle_event ?? '';
-
-/** 再実行の案内に出すscript名。 */
-function retryScript(root: string, operation: Operation) {
-  if (operation === 'mutation') {
-    return undefined;
-  }
-  if (operation === 'changed') {
-    const name = lifecycleScript();
-    return callsOperation(packageScripts(root)[name], operation) ? name : undefined;
-  }
-  const connected = `check:${operation}`;
-  const scripts = packageScripts(root);
-  // applyが接続する名前があれば、その名前を案内します。その名前のscriptが別のscriptを包んでいても、内側の名前を案内しません。
-  if (typeof scripts[connected] === 'string') {
-    return connected;
-  }
-  // 接続する名前がない導入先では、同じ操作を呼ぶscriptを探します。改名前のtest:affectedだけの導入先がこれに当たります。
-  // npm 11.20.0・pnpm 12.18.0・Bun 1.4.5は、実行中のscript名をnpm_lifecycle_eventで渡します。
-  // npxは「npx」を設定し、外側のscriptの名前を引き継ぐ場合もあるため、同じ操作を呼ぶscriptの名前だけを使います。
-  const candidates = [lifecycleScript(), `test:${operation}`, ...Object.keys(scripts)];
-  return candidates.find((name) => callsOperation(scripts[name], operation)) ?? connected;
-}
-
-// script名の後に引数を渡すときの区切り。npmは--の後の引数だけをscriptへ渡す。
+// npmは--の後の引数だけをscriptへ渡す。
 const argumentSeparator: Record<PackageManager, string> = { bun: '', npm: ' --', pnpm: '' };
 
-// 診断が案内する再実行のコマンド。optionsは実行時の指定で、同じ指定で再実行できる形で足す。
-function retryCommand(root: string, operation: Operation, options: string[]) {
-  const name = retryScript(root, operation);
-  if (name !== undefined) {
-    const suffix =
-      operation === 'changed' || options.length === 0
-        ? ''
-        : `${argumentSeparator[targetPackageManager]} ${options.map(shellQuote).join(' ')}`;
-    return `${targetPackageManager} run ${name}${suffix}`;
-  }
-  // mutationのscriptにはモジュールが書かれていることがある。引数を二重にしないよう、起動したコマンドをそのまま案内する。
+function directCommand() {
   return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
+}
+
+function retryCommand(root: string, operation: Operation, options: string[]) {
+  // mutationのscriptには既にモジュールが書かれていることがある。
+  if (operation === 'mutation') {
+    return directCommand();
+  }
+  if (operation === 'changed') {
+    const name = process.env.npm_lifecycle_event ?? '';
+    return callsOperation(packageScripts(root)[name], operation)
+      ? `${targetPackageManager} run ${name}`
+      : directCommand();
+  }
+  const scripts = packageScripts(root);
+  const connected = `check:${operation}`;
+  let name = connected;
+  // 接続済みの名前を優先し、なければ実行中のscript、改名前の名前、宣言順に探す。
+  if (typeof scripts[connected] !== 'string') {
+    const candidates = [
+      process.env.npm_lifecycle_event ?? '',
+      `test:${operation}`,
+      ...Object.keys(scripts),
+    ];
+    name =
+      candidates.find((candidate) => callsOperation(scripts[candidate], operation)) ?? connected;
+  }
+  const suffix = options.length
+    ? argumentSeparator[targetPackageManager] + ' ' + options.map(shellQuote).join(' ')
+    : '';
+  return `${targetPackageManager} run ${name}${suffix}`;
 }
 
 // 実行時に指定した比較元は、出どころを添えて表示する。alwaysなら、設定と既定の規則で決めた比較元も表示する。

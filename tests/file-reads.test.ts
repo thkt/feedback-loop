@@ -39,58 +39,40 @@ function readerTest(name: string, body: string) {
 test('${name}', async () => { console.log('RAN_${name.toUpperCase()}'); expect(await read()).toContain('${name}'); });\n`;
 }
 
-const readers: Record<string, string> = {
-  'test/named.test.ts': readerTest(
-    'named',
+const readerBodies = {
+  named:
     "import { readFileSync } from 'node:fs';\nconst read = () => readFileSync('data/named.txt', 'utf8');",
-  ),
-  'test/namespace.test.ts': readerTest(
-    'namespace',
+  namespace:
     "import * as fs from 'node:fs';\nconst read = () => fs.readFileSync('data/namespace.txt', 'utf8');",
-  ),
-  'test/default.test.ts': readerTest(
-    'default',
+  default:
     "import fs from 'node:fs';\nconst read = () => fs.readFileSync('data/default.txt', 'utf8');",
-  ),
-  'test/promises.test.ts': readerTest(
-    'promises',
+  promises:
     "import { readFile } from 'node:fs/promises';\nconst read = () => readFile('data/promises.txt', 'utf8');",
-  ),
-  'test/required.test.ts': readerTest(
-    'required',
+  required:
     "const { readFileSync } = require('node:fs');\nconst read = () => readFileSync('data/required.txt', 'utf8');",
-  ),
-  'test/bunfile.test.ts': readerTest(
-    'bunfile',
-    "const read = () => Bun.file('data/bunfile.txt').text();",
-  ),
-  'test/module.test.ts': readerTest(
-    'module',
-    "import { readData } from '../src/reader.ts';\nconst read = () => readData('module');",
-  ),
-  'test/child.test.ts': readerTest(
-    'child',
+  bunfile: "const read = () => Bun.file('data/bunfile.txt').text();",
+  module: "import { readData } from '../src/reader.ts';\nconst read = () => readData('module');",
+  child:
     "import { spawnSync } from 'node:child_process';\nconst read = () => spawnSync(process.execPath, ['src/child.ts'], { env: process.env, encoding: 'utf8' }).stdout;",
-  ),
-  'test/library.test.ts': readerTest(
-    'library',
+  library:
     "import { readText } from 'reader-lib';\nconst read = () => readText('data/library.txt');",
-  ),
-  'test/restored.test.ts': readerTest(
-    'restored',
+  restored:
     "import { mock } from 'bun:test';\nimport { readFileSync } from 'node:fs';\nconst read = () => { mock.restore(); return readFileSync('data/restored.txt', 'utf8'); };",
+};
+
+const readerNames = [...Object.keys(readerBodies), 'jsx'];
+const readerFiles = {
+  ...base,
+  ...Object.fromEntries(
+    Object.entries(readerBodies).map(([name, body]) => [
+      `test/${name}.test.ts`,
+      readerTest(name, body),
+    ]),
   ),
   'test/jsx.test.tsx': `#!/usr/bin/env bun
 /** @jsxRuntime classic */
 /** @jsx h */
 ${readerTest('jsx', "import { readFileSync } from 'node:fs';\nfunction h(tag: string) { return tag; }\nconst element = <div />;\nconst read = () => element + readFileSync('data/jsx.txt', 'utf8');")}`,
-};
-
-const readerNames = Object.keys(readers).map((path) => /^test\/(\w+)\.test\.tsx?$/.exec(path)?.[1]);
-
-const readerFiles = {
-  ...base,
-  ...readers,
   ...Object.fromEntries(readerNames.map((name) => [`data/${name}.txt`, `${name}\n`])),
   'src/reader.ts':
     "import { readFileSync } from 'node:fs';\nexport const readData = (name: string) => readFileSync(`data/${name}.txt`, 'utf8');\n",
@@ -140,7 +122,7 @@ test('node:fs、node:fs/promises、require、Bun.file、importしたモジュー
     for (const name of readerNames) {
       await appendFile(join(f.repo, `data/${name}.txt`), 'changed\n');
       const result = affected(f);
-      expectOnly(result, [`RAN_${String(name).toUpperCase()}`], ['RAN_OTHER']);
+      expectOnly(result, [`RAN_${name.toUpperCase()}`], ['RAN_OTHER']);
       commitFixture(f.repo, `${name}の変更`);
     }
   });
