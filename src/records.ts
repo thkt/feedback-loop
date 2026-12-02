@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { scanPaths } from './classification.ts';
 import {
   constants,
@@ -13,7 +14,14 @@ import { fileURLToPath } from 'node:url';
 import type { AffectedChanges } from './changes.ts';
 import type { RecordedInputs } from './record-modules.ts';
 import { pathStat, relativeInside, repoPath } from './config.ts';
-import { errorMessage, hasErrorCode, isRecord, sha256, stringRecord, tryRead } from './values.ts';
+import {
+  assertObject,
+  errorMessage,
+  hasErrorCode,
+  sha256,
+  stringRecord,
+  tryRead,
+} from './values.ts';
 import { gitOutput, gitText } from './git.ts';
 import { writePlaced } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
@@ -34,10 +42,6 @@ const recordsDirectoryName = '.feedback-loop-records';
 const recordsVersion = 4;
 const unlistedNames = new Set(['.git', recordsDirectoryName]);
 const unrecordedSegments = new Set(['node_modules', ...unlistedNames]);
-
-function recordsPath(root: string): string {
-  return join(root, recordsDirectoryName, 'records.json');
-}
 
 export function verifiedPath(root: string): string {
   return join(root, recordsDirectoryName, 'verified.json');
@@ -67,9 +71,10 @@ function parsedKey(key: string): { path: string; kind: ListingKind | undefined }
 }
 
 function readDependencyRecords(
-  path: string,
+  root: string,
   relocate?: (key: string) => string,
 ): DependencyRecords {
+  const path = join(root, recordsDirectoryName, 'records.json');
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -83,23 +88,18 @@ function readDependencyRecords(
       reason: `${path} を読めないため、記録なしとして扱います: ${errorMessage(error)}`,
     };
   }
-  const invalid = {
-    kind: 'rejected',
-    reason: `${path} の形が不正なため、記録なしとして扱います`,
-  } as const;
   try {
     const parsed: unknown = JSON.parse(text);
-    if (isRecord(parsed) && (parsed.version === 2 || parsed.version === 3)) {
+    assertObject(parsed);
+    if (parsed.version === 2 || parsed.version === 3) {
       return { kind: 'rejected', reason: '依存記録の形が古いため採用しません' };
     }
-    if (!isRecord(parsed) || parsed.version !== recordsVersion || !isRecord(parsed.tests)) {
-      return invalid;
-    }
+    assert(parsed.version === recordsVersion);
+    assertObject(parsed.tests);
     const entries = new Map<string, Entry>();
     for (const [file, value] of Object.entries(parsed.tests)) {
-      if (!isRecord(value) || typeof value.basis !== 'string') {
-        return invalid;
-      }
+      assertObject(value);
+      assert(typeof value.basis === 'string');
       let inputs = stringRecord(value.inputs);
       if (relocate) {
         inputs = Object.fromEntries(
@@ -110,7 +110,7 @@ function readDependencyRecords(
     }
     return { kind: 'valid', entries };
   } catch {
-    return invalid;
+    return { kind: 'rejected', reason: `${path} の形が不正なため、記録なしとして扱います` };
   }
 }
 
@@ -178,7 +178,7 @@ function worktreeEntries(root: string, top: string): Map<string, Entry>[] {
   const others = new Set(resolved.filter((path) => path !== undefined));
   others.delete(top);
   return [...others].flatMap((other) => {
-    const loaded = readDependencyRecords(recordsPath(join(other, prefix)), (key) => {
+    const loaded = readDependencyRecords(join(other, prefix), (key) => {
       const { path, kind } = parsedKey(key);
       const local = isAbsolute(path) ? relativeInside(other, path) : undefined;
       return listingKey(local === undefined ? path : join(top, local), kind);
@@ -278,7 +278,7 @@ export function treeState(root: string, paths: string[], ancestorLockfiles: stri
 }
 
 export function openRecords(root: string, current: RecordChanges, testFiles: string[]) {
-  const loaded = readDependencyRecords(recordsPath(root));
+  const loaded = readDependencyRecords(root);
   const { workspace, contents, hash, basis } = snapshot(
     root,
     [...current.changed, ...current.outside],

@@ -124,6 +124,26 @@ test('明示依存だけで選んだqualityが失敗したら、そのqualityは
   });
 });
 
+test('補完するqualityが読み込み中に失敗したら、実行対象外の記録だけを残す', async () => {
+  await seededFixture(
+    {
+      ...fallbackFiles,
+      'test/b.test.ts':
+        "if (process.env.FAIL_FALLBACK === 'load') throw new Error('LOAD_FAILURE');\n" +
+        fallbackFiles['test/b.test.ts'],
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+      await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
+      const result = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: 'load' });
+      expect(result.code, result.output).toBe(1);
+      expectOutputToContain(result, passedLine('a'), 'LOAD_FAILURE');
+      expect(result.output.match(/^実行: /gm)).toHaveLength(2);
+      expect(await recordedTests(f)).toEqual(['test/c.test.ts']);
+    },
+  );
+});
+
 async function recordedTests(f: Fixture) {
   const records: unknown = JSON.parse(await readFile(recordFile(f.repo), 'utf8'));
   assertObject(records);

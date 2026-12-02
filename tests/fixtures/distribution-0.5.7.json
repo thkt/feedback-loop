@@ -8,10 +8,10 @@
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md": "5137c30cb87f4b0ca1160adbcd680220b126aec1f346524cacdd464f4d66b75c",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "4df93b5b18126c928887174d3f01d3bdd14ae6b27a69b7f9cef692010c71551a",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "76d0b46cbad32dba85417d2192c10abb2345f868a76043bb3130cc8e4db388fa",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "2ecc826fdbcb7a1dd8687edb6531ccf10a224cb0604d49288b201c8af98ba034",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "f8f012a40df45ea2f4c1fd4a4d87d6d3000b4db124bb084bf58b25d953ea9fd9",
   "scripts/feedback-loop/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
   "scripts/feedback-loop/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "scripts/feedback-loop/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "scripts/feedback-loop/runtime.mjs": "0a8132f2ec8727ef44bd661c8361046aa0f27e1c1dd38262976a7819f1a2b688"
+  "scripts/feedback-loop/runtime.mjs": "295224d6d1f71a63783663ff32d6eb8c81857fcd2a802d086377746d7bf8b239"
 }

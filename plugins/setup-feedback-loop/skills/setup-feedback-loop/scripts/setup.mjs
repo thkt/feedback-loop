@@ -716,24 +716,21 @@ import { spawnSync as spawnSync3 } from "child_process";
 import { existsSync as existsSync6, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
 import { dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
 var outputLimit = 1073741824;
-function execute(command, args, cwd) {
+function execute(command, args, cwd, ignore) {
   const result = spawnSync3(command, args, { cwd, encoding: "utf8", maxBuffer: outputLimit });
   assert7(!result.error, `${command}\u3092\u8D77\u52D5\u3067\u304D\u307E\u305B\u3093: ${errorMessage(result.error)}`);
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  const ignored = ignore !== void 0 && result[ignore.stream].includes(ignore.message);
+  if (!ignored)
+    assert7(result.status === 0 || ignore !== void 0 && result.status === 1, `${[command, ...args].join(" ")}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
+${result.stdout}${result.stderr}`);
+  return { stdout: result.stdout, ignored };
 }
-function finishedMessage(command, args, result) {
-  return `${[command, ...args].join(" ")}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
-${result.stdout}${result.stderr}`;
-}
-function succeeded(command, args, cwd) {
-  const result = execute(command, args, cwd);
-  assert7(result.status === 0, finishedMessage(command, args, result));
-  return result.stdout;
-}
-function parseJson(text, source) {
+function commandJson(bin, name, args, repo) {
+  const { stdout: text } = execute(bin, args, repo);
   try {
     return JSON.parse(text);
   } catch (error) {
+    const source = [name, ...args].join(" ");
     throw Error(`${source}\u306E\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093: ${errorMessage(error)}
 ${text}`, {
       cause: error
@@ -750,7 +747,7 @@ function projectFile(base, path) {
   return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() ? join8(target, "tsconfig.json") : target;
 }
 function referencedProjects(tsc, project, repo) {
-  const shown = parseJson(succeeded(tsc, ["--showConfig", "-p", project], repo), `tsc --showConfig -p ${project}`);
+  const shown = commandJson(tsc, "tsc", ["--showConfig", "-p", project], repo);
   return (isRecord(shown) && Array.isArray(shown.references) ? shown.references : []).flatMap((reference) => {
     if (!isRecord(reference) || typeof reference.path !== "string")
       return [];
@@ -776,8 +773,8 @@ function typecheck(repo, top, config, tsconfigs, tests) {
     };
   const projects = tsc === void 0 ? [...new Set(tsconfigs.map((path) => projectFile(repo, path)))] : tscProjects(tsc, repo, tsconfigs), flags = tsc === void 0 ? ["check", "--no-script", "-b"] : [], included = new Set;
   for (const project of projects) {
-    const output = succeeded(tsc ?? "bun", [...flags, "--listFilesOnly", "-p", project], repo);
-    for (const path of listedFiles(output))
+    const { stdout } = execute(tsc ?? "bun", [...flags, "--listFilesOnly", "-p", project], repo);
+    for (const path of listedFiles(stdout))
       included.add(path);
   }
   return {
@@ -791,20 +788,18 @@ var ignoreMessages = new Map([
   ["biome", "These paths were provided but ignored"],
   ["eslint", "File ignored because"]
 ]);
-function enabledSeverity(value) {
-  const severity = Array.isArray(value) ? value[0] : value;
-  return severity !== "off" && severity !== 0;
-}
-function eslintHasEnabledRule(bin, path, repo) {
-  const printed = parseJson(succeeded(bin, ["--print-config", path], repo), `eslint --print-config ${path}`), rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
-  return Object.values(rules).some(enabledSeverity);
-}
 function linted(linter, ignored, bin, path, repo) {
-  const args = linter === "biome" ? ["lint", path] : [path], result = execute(bin, args, repo);
-  if (result[linter === "biome" ? "stderr" : "stdout"].includes(ignored))
-    return !1;
-  assert7(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
-  return linter !== "eslint" || eslintHasEnabledRule(bin, path, repo);
+  const args = linter === "biome" ? ["lint", path] : [path], { ignored: excluded } = execute(bin, args, repo, {
+    stream: linter === "biome" ? "stderr" : "stdout",
+    message: ignored
+  });
+  if (excluded || linter !== "eslint")
+    return !excluded;
+  const printed = commandJson(bin, "eslint", ["--print-config", path], repo), rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
+  return Object.values(rules).some((rule) => {
+    const severity = Array.isArray(rule) ? rule[0] : rule;
+    return severity !== "off" && severity !== 0;
+  });
 }
 function lint(repo, top, options, tests) {
   const { linter, lintPaths } = options;

@@ -9,9 +9,6 @@ import type { Run } from './command.ts';
 import { gitRoot } from './inspect.ts';
 import { errorMessage, isRecord, nearestFile } from './values.ts';
 
-type Unchecked = { unchecked: string };
-type Executed = { status: number | null; stdout: string; stderr: string };
-
 export type TestTargetOptions = {
   tsconfigs: string[];
   linter: string | undefined;
@@ -20,26 +17,30 @@ export type TestTargetOptions = {
 
 const outputLimit = 1 << 30;
 
-function execute(command: string, args: string[], cwd: string): Executed {
+function execute(
+  command: string,
+  args: string[],
+  cwd: string,
+  ignore?: { stream: 'stdout' | 'stderr'; message: string },
+) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: outputLimit });
   assert(!result.error, `${command}を起動できません: ${errorMessage(result.error)}`);
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  const ignored = ignore !== undefined && result[ignore.stream].includes(ignore.message);
+  if (!ignored) {
+    assert(
+      result.status === 0 || (ignore !== undefined && result.status === 1),
+      `${[command, ...args].join(' ')}が終了${result.status ?? 'シグナル'}で終わりました\n${result.stdout}${result.stderr}`,
+    );
+  }
+  return { stdout: result.stdout, ignored };
 }
 
-function finishedMessage(command: string, args: string[], result: Executed) {
-  return `${[command, ...args].join(' ')}が終了${result.status ?? 'シグナル'}で終わりました\n${result.stdout}${result.stderr}`;
-}
-
-function succeeded(command: string, args: string[], cwd: string) {
-  const result = execute(command, args, cwd);
-  assert(result.status === 0, finishedMessage(command, args, result));
-  return result.stdout;
-}
-
-function parseJson(text: string, source: string): unknown {
+function commandJson(bin: string, name: string, args: string[], repo: string): unknown {
+  const { stdout: text } = execute(bin, args, repo);
   try {
     return JSON.parse(text);
   } catch (error) {
+    const source = [name, ...args].join(' ');
     throw new Error(`${source}の出力をJSONとして読めません: ${errorMessage(error)}\n${text}`, {
       cause: error,
     });
@@ -64,10 +65,7 @@ function projectFile(base: string, path: string) {
 }
 
 function referencedProjects(tsc: string, project: string, repo: string) {
-  const shown = parseJson(
-    succeeded(tsc, ['--showConfig', '-p', project], repo),
-    `tsc --showConfig -p ${project}`,
-  );
+  const shown = commandJson(tsc, 'tsc', ['--showConfig', '-p', project], repo);
   const references = isRecord(shown) && Array.isArray(shown.references) ? shown.references : [];
   return references.flatMap((reference: unknown) => {
     if (!isRecord(reference) || typeof reference.path !== 'string') {
@@ -97,14 +95,14 @@ function typecheck(
   tests: string[],
 ) {
   if (tsconfigs.length === 0) {
-    return { unchecked: '型検査のtsconfigが指定されていません' } satisfies Unchecked;
+    return { unchecked: '型検査のtsconfigが指定されていません' };
   }
   const tsc = nearestFile(repo, 'node_modules/.bin/tsc', top);
   if (tsc === undefined && config.runner !== 'bun') {
     return {
       unchecked:
         'node_modules/.bin/tscがなく、runnerがbunでないため、型検査の対象は確かめられません',
-    } satisfies Unchecked;
+    };
   }
   const projects =
     tsc === undefined
@@ -113,8 +111,8 @@ function typecheck(
   const flags = tsc === undefined ? ['check', '--no-script', '-b'] : [];
   const included = new Set<string>();
   for (const project of projects) {
-    const output = succeeded(tsc ?? 'bun', [...flags, '--listFilesOnly', '-p', project], repo);
-    for (const path of listedFiles(output)) {
+    const { stdout } = execute(tsc ?? 'bun', [...flags, '--listFilesOnly', '-p', project], repo);
+    for (const path of listedFiles(stdout)) {
       included.add(path);
     }
   }
@@ -131,46 +129,39 @@ const ignoreMessages = new Map([
   ['eslint', 'File ignored because'],
 ]);
 
-function enabledSeverity(value: unknown) {
-  const severity: unknown = Array.isArray(value) ? value[0] : value;
-  return severity !== 'off' && severity !== 0;
-}
-
-function eslintHasEnabledRule(bin: string, path: string, repo: string) {
-  const printed = parseJson(
-    succeeded(bin, ['--print-config', path], repo),
-    `eslint --print-config ${path}`,
-  );
-  const rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
-  return Object.values(rules).some(enabledSeverity);
-}
-
 function linted(linter: string, ignored: string, bin: string, path: string, repo: string) {
   const args = linter === 'biome' ? ['lint', path] : [path];
-  const result = execute(bin, args, repo);
-  if (result[linter === 'biome' ? 'stderr' : 'stdout'].includes(ignored)) {
-    return false;
+  const { ignored: excluded } = execute(bin, args, repo, {
+    stream: linter === 'biome' ? 'stderr' : 'stdout',
+    message: ignored,
+  });
+  if (excluded || linter !== 'eslint') {
+    return !excluded;
   }
-  assert(result.status === 0 || result.status === 1, finishedMessage(bin, args, result));
-  return linter !== 'eslint' || eslintHasEnabledRule(bin, path, repo);
+  const printed = commandJson(bin, 'eslint', ['--print-config', path], repo);
+  const rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
+  return Object.values(rules).some((rule) => {
+    const severity: unknown = Array.isArray(rule) ? rule[0] : rule;
+    return severity !== 'off' && severity !== 0;
+  });
 }
 
 function lint(repo: string, top: string, options: TestTargetOptions, tests: string[]) {
   const { linter, lintPaths } = options;
   if (linter === undefined) {
-    return { unchecked: 'lintのコマンドが指定されていません' } satisfies Unchecked;
+    return { unchecked: 'lintのコマンドが指定されていません' };
   }
   const ignored = ignoreMessages.get(linter);
   if (ignored === undefined) {
     return {
       unchecked: `${linter}の対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです`,
-    } satisfies Unchecked;
+    };
   }
   const bin = nearestFile(repo, `node_modules/.bin/${linter}`, top);
   if (bin === undefined) {
     return {
       unchecked: `node_modules/.bin/${linter}が見つからないため、lintの対象は確かめられません`,
-    } satisfies Unchecked;
+    };
   }
   const roots = lintPaths.map((path) => resolve(repo, path));
   const covered = (path: string) => {

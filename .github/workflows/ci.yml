@@ -39,6 +39,13 @@ jobs:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
+      - name: Check Lean proofs
+        if: matrix.name == 'checks'
+        run: |
+          sudo apt-get update && sudo apt-get install -y elan
+          for file in proofs/*.lean; do
+            lean +leanprover/lean4:v4.36.0 -DwarningAsError=true "$file"
+          done
 
   verify:
     name: verify
