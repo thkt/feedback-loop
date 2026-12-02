@@ -1,4 +1,6 @@
 [install]
+linker = "isolated"
+
 minimumReleaseAge = 259200
 minimumReleaseAgeExcludes = [
   "@mizchi/mutator",
@@ -10,4 +12,3 @@ minimumReleaseAgeExcludes = [
   "@mizchi/mutator-vitest",
   "@mizchi/test-impact",
 ]
-linker = "isolated"

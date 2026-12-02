@@ -1,5 +1,7 @@
 {
   "runner": "bun",
+  "bunWorkers": 4,
+  "testArgs": ["--timeout", "60000"],
   "allowSkipped": true,
   "testGlobs": ["tests/*.test.ts"],
   "assurance": [
@@ -10,8 +12,6 @@
     "tests/interruption.test.ts",
     "tests/mutation-interruption.test.ts"
   ],
-  "bunWorkers": 4,
-  "testArgs": ["--timeout", "60000"],
   "globalChanges": ["src/**"],
   "dependencies": [
     {
