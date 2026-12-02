@@ -165,7 +165,7 @@ async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'exist
 /**
  * baseとの分岐点と、そこからの変更を返す。
  * changedはrootの中の変更、outsideはrootの外にある追跡済みファイルの変更で、どちらもrootからの相対パスである。
- * topはGitのルートの絶対パスである。
+ * prefixはGitのルートからrootへのパスで、/で終わるか空である。topはGitのルートの絶対パスである。
  * --no-renames により rename は旧パスと新パスの両方を数える。
  * existingOnlyなら、削除したパスと改名前のパスを含めない。
  */
@@ -181,6 +181,7 @@ export async function changesSince(root: string, base: DiffBase, existingOnly = 
     changed: [...new Set([...inside, ...untracked])],
     untracked,
     outside: outsideRoot(prefix, fields),
+    prefix,
     top: resolve(root, up),
   };
 }

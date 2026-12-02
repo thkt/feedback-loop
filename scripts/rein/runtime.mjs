@@ -214,6 +214,7 @@ async function changesSince(root, base, existingOnly = false) {
     changed: [...new Set([...inside, ...untracked])],
     untracked,
     outside: outsideRoot(prefix, fields),
+    prefix,
     top: resolve(root, up)
   };
 }
@@ -2056,23 +2057,32 @@ function jsonRequested(args) {
 }
 function changedRequest(args) {
   const separator = args.indexOf("--");
-  assert13(separator !== -1 && separator < args.length - 1, "changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます");
+  assert13(separator !== -1 && separator < args.length - 1, "changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます");
   const options = args.slice(0, separator);
   let values;
   try {
     values = parseArgs({
       args: options,
-      options: { ext: { type: "string", multiple: true }, base: { type: "string" } }
+      options: {
+        ext: { type: "string", multiple: true },
+        base: { type: "string" },
+        "git-root": { type: "boolean" }
+      }
     }).values;
   } catch {
     const valueless = options.some((option, index) => option === "--base" && (options[index + 1] ?? "-").startsWith("-"));
     assert13(!valueless, `--baseには参照を指定してください: ${options.join(" ")}`);
-    assert13.fail(`changedの指定は--ext <拡張子>と--base <参照>だけです: ${options.join(" ")}`);
+    assert13.fail(`changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: ${options.join(" ")}`);
   }
   assert13(values.base !== "", `--baseには参照を指定してください: ${options.join(" ")}`);
   const extensions = values.ext?.flatMap((value) => value.split(",")).map((extension) => extension.startsWith(".") ? extension : `.${extension}`);
   assert13(extensions === undefined || extensions.every((extension) => /^\.[\w.-]+$/.test(extension)), `--extには拡張子をカンマ区切りで指定してください: ${values.ext?.join(" ")}`);
-  return { extensions, base: values.base, command: args.slice(separator + 1) };
+  return {
+    extensions,
+    base: values.base,
+    gitRoot: values["git-root"] === true,
+    command: args.slice(separator + 1)
+  };
 }
 var shownFiles = 20;
 var batchBytes = 1e5;
@@ -2101,10 +2111,10 @@ function comparisonRun(root, operation, option) {
   return { run, config, base: comparisonBase(root, config, specified) };
 }
 async function runOnChanged(root, args) {
-  const { extensions, command, base } = changedRequest(args);
+  const { extensions, command, base, gitRoot } = changedRequest(args);
   const { run, base: comparison } = comparisonRun(root, "changed", base);
-  const { changed } = await changesSince(root, comparison, true);
-  const files = changed.filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join14(root, path))).sort().map((path) => path.startsWith("-") ? `./${path}` : path);
+  const { changed, prefix, top } = await changesSince(root, comparison, true);
+  const files = changed.filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join14(root, path))).sort().map((path) => gitRoot ? `${prefix}${path}` : path).map((path) => path.startsWith("-") ? `./${path}` : path);
   showBase(comparison, files.length === 0);
   if (files.length === 0) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(" ")}`);
@@ -2114,6 +2124,7 @@ async function runOnChanged(root, args) {
     const shown = batch.slice(0, shownFiles);
     const rest = batch.length - shown.length;
     await run([...command, ...batch], {
+      ...gitRoot ? { cwd: top } : {},
       display: [...command, ...shown, ...rest > 0 ? [`…ほか${rest}件`] : []]
     });
   }
