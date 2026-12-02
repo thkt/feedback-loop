@@ -2019,31 +2019,31 @@ function singleVerdict({ item, outcome }, typeError) {
 function callsOperation(script, operation) {
   return typeof script === "string" && script.split(runtimePath).slice(1).some((rest) => new RegExp(`^["']?\\s+${operation}(\\s|$)`).test(rest));
 }
-var lifecycleScript = () => process.env.npm_lifecycle_event ?? "";
-function retryScript(root, operation) {
+var argumentSeparator = { bun: "", npm: " --", pnpm: "" };
+function directCommand() {
+  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+}
+function retryCommand(root, operation, options) {
   if (operation === "mutation") {
-    return;
+    return directCommand();
   }
   if (operation === "changed") {
-    const name = lifecycleScript();
-    return callsOperation(packageScripts(root)[name], operation) ? name : undefined;
+    const name = process.env.npm_lifecycle_event ?? "";
+    return callsOperation(packageScripts(root)[name], operation) ? `bun run ${name}` : directCommand();
   }
-  const connected = `check:${operation}`;
   const scripts = packageScripts(root);
-  if (typeof scripts[connected] === "string") {
-    return connected;
+  const connected = `check:${operation}`;
+  let name = connected;
+  if (typeof scripts[connected] !== "string") {
+    const candidates = [
+      process.env.npm_lifecycle_event ?? "",
+      `test:${operation}`,
+      ...Object.keys(scripts)
+    ];
+    name = candidates.find((candidate) => callsOperation(scripts[candidate], operation)) ?? connected;
   }
-  const candidates = [lifecycleScript(), `test:${operation}`, ...Object.keys(scripts)];
-  return candidates.find((name) => callsOperation(scripts[name], operation)) ?? connected;
-}
-var argumentSeparator = { bun: "", npm: " --", pnpm: "" };
-function retryCommand(root, operation, options) {
-  const name = retryScript(root, operation);
-  if (name !== undefined) {
-    const suffix = operation === "changed" || options.length === 0 ? "" : `${argumentSeparator["bun"]} ${options.map(shellQuote).join(" ")}`;
-    return `bun run ${name}${suffix}`;
-  }
-  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(" ");
+  const suffix = options.length ? argumentSeparator["bun"] + " " + options.map(shellQuote).join(" ") : "";
+  return `bun run ${name}${suffix}`;
 }
 function showBase(base, always = false) {
   if (base.runtime !== undefined || always) {
