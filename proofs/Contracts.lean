@@ -1250,3 +1250,20 @@ theorem outside_order (projects : List (List Path)) (tests : List Path) :
   simp [after_projects]
 
 end TargetFileCoverage
+
+namespace ExternalCommand
+
+-- "safe" means no execution prefix contains a particular line on stdout.
+-- If a claimed total checker can itself run as a program, a child can ask it
+-- about (input,input), then print that line exactly when it predicts safety.
+theorem no_total_marker_checker {Program : Type} (emits : Program → Program → Prop)
+    (saysSafe : Program → Program → Bool) (child : Program)
+    (childBehavior : ∀ input, emits child input ↔ saysSafe input input = true) :
+    ¬ ∀ program input, saysSafe program input = true ↔ ¬ emits program input := by
+  intro correct
+  have self := (childBehavior child).trans (correct child child)
+  by_cases prints : emits child child
+  · exact self.mp prints prints
+  · exact prints (self.mpr prints)
+
+end ExternalCommand

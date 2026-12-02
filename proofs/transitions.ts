@@ -798,6 +798,48 @@ test('${name}', () => expect(read('${name}')).toBeTruthy());`,
     'Identical per-test LCOV, sources, Git changes and invocation select opposite tests after different read histories in both versions.',
   );
   compareSupplementCache(root, install, run);
+  compareMarker(root, install);
+}
+
+// An arbitrary child can consume a proposed checker's answer for its own input.
+function compareMarker(root: string, install: (old: boolean) => void) {
+  const file = 'diagonal.mjs';
+  const child = `import { spawnSync } from 'node:child_process';
+const input = process.argv[2];
+if (spawnSync(process.execPath, ['guess.mjs', input, input]).status === 0) console.log('PROOF_MARK');`;
+  writeFileSync(join(root, file), child);
+  writeFileSync(join(root, 'guess.mjs'), 'process.exitCode = Number(process.env.PROOF_GUESS);');
+  commitFixture(root);
+  writeFileSync(join(root, file), child + '\n');
+  for (const old of [true, false]) {
+    install(old);
+    for (const guess of ['0', '1']) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          'scripts/feedback-loop/runtime.mjs',
+          'changed',
+          '--ext',
+          'mjs',
+          '--',
+          process.execPath,
+          file,
+        ],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 30000,
+          env: { ...process.env, PROOF_GUESS: guess },
+        },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.split('\n').includes('PROOF_MARK'), guess === '0');
+    }
+  }
+  console.log(
+    'The distributed changed command relays both branches of a child that contradicts an executable marker prediction.',
+  );
 }
 
 function compareSupplementCache(
