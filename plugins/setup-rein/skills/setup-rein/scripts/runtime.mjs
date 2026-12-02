@@ -238,7 +238,6 @@ var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
-var configName = ".rein.json";
 function writePlaced(target, body) {
   mkdirSync(dirname2(target), { recursive: true });
   writeFileSync(target, body);
@@ -331,8 +330,8 @@ import { join as join7 } from "node:path";
 import assert4 from "node:assert/strict";
 import { existsSync as existsSync4, realpathSync, statSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve2, sep as sep3 } from "node:path";
-function readConfig(root, name = configName) {
-  const value = readObject(join6(root, name));
+function readConfig(root) {
+  const value = readObject(join6(root, ".rein.json"));
   const {
     runner,
     base,

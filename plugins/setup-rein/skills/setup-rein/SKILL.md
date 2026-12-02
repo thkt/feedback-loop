@@ -47,8 +47,6 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 
 旧名`test:affected`を移す場合は、環境変数のラッパーごと値を`check:affected`に移し、旧名を消す。pre・postのscript、ほかのscriptsとCIからの呼び出し、globで一括実行する箇所も確認する。
 
-旧名の`.feedback-loop.json`だけがあるrepoでは、`apply --update`が`.rein.json`へ移し、`.feedback-loop.json`・`scripts/feedback-loop/`の生成物・`.feedback-loop-records/`を消す。package.jsonは変えないので、表示された「改名前のscript」の差分のとおり、各scriptの`scripts/feedback-loop/`を`scripts/rein/`へ書き換える。ほかのscripts、CI、`.gitignore`などから`scripts/feedback-loop/`を参照する箇所も確認する。
-
 ## 導入したブランチで動作を確かめる
 
 1. `check:affected`を実行し、全qualityが成功し、assuranceを実行していないことを確かめる。Bunでは設定した`bunWorkers`で実行する。

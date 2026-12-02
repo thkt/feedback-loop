@@ -9,12 +9,11 @@ import {
   assertStringArray,
   hasErrorCode,
 } from './values.ts';
-import { configName } from './installed.ts';
 
 export type FeedbackConfig = ReturnType<typeof readConfig>;
 
-export function readConfig(root: string, name = configName) {
-  const value = readObject(join(root, name));
+export function readConfig(root: string) {
+  const value = readObject(join(root, '.rein.json'));
   const {
     runner,
     base,

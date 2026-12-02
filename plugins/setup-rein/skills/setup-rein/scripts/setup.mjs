@@ -2,15 +2,15 @@
 // バージョン: 0.5.7
 import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync7, mkdtempSync, readdirSync as readdirSync3, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
+import { existsSync as existsSync7, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
 import { tmpdir } from "os";
 import { isAbsolute as isAbsolute4, join as join9 } from "path";
 import assert3 from "assert/strict";
 import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
-import { join as join4 } from "path";
+import { join as join3 } from "path";
 import assert2 from "assert/strict";
 import { existsSync as existsSync2, realpathSync, statSync } from "fs";
-import { isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "path";
+import { isAbsolute as isAbsolute2, join as join2, relative, resolve, sep } from "path";
 import assert from "assert/strict";
 import { existsSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
@@ -91,41 +91,8 @@ function versionAtLeast(version, minimum) {
   }
   return !0;
 }
-import { mkdirSync, writeFileSync } from "fs";
-import { dirname as dirname2, join as join2 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, configName = ".rein.json", legacyNames = {
-  config: ".feedback-loop.json",
-  directory: "scripts/feedback-loop",
-  records: ".feedback-loop-records"
-}, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
-function generatedVersion(body) {
-  return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
-`, 2)[1] ?? "")?.[1];
-}
-function installedFiles(readSkillFile, packageManager, runner, mutation) {
-  const bun = runner === "bun", runtime = readSkillFile("scripts/runtime.mjs").replaceAll(packageManagerToken, packageManager), files = new Map([[runtimePath, runtime]]);
-  for (const [target, source, enabled] of [
-    [recorderPath, "scripts/record-modules.ts", bun],
-    [mutationPreloadPath, "scripts/mutation-preload.ts", bun && mutation],
-    [improveTestsPath, "references/improve-tests.md", mutation]
-  ])
-    if (enabled)
-      files.set(target, readSkillFile(source));
-  return files;
-}
-function* changedPlacements(root, files) {
-  for (const [path, body] of files) {
-    const target = join2(root, path), previous = existingText(target);
-    if (previous !== body)
-      yield { path, target, body, previous };
-  }
-}
-function writePlaced(target, body) {
-  mkdirSync(dirname2(target), { recursive: !0 });
-  writeFileSync(target, body);
-}
-function readConfig(root, name = configName) {
-  const value = readObject(join3(root, name)), {
+function readConfig(root) {
+  const value = readObject(join2(root, ".rein.json")), {
     runner,
     base,
     collect,
@@ -242,13 +209,13 @@ function scanPaths(prefix, read, accept, mode = "leaves") {
 function filesUnder(root, prefix, mode) {
   return scanPaths(prefix, (dir) => {
     const directory = mode === "mutation" ? dir.slice(0, -1) : dir;
-    return readdirSync(join4(root, directory), { withFileTypes: !0 });
+    return readdirSync(join3(root, directory), { withFileTypes: !0 });
   }, (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
 }
 function mismatchDiagnostic(root, config, collected, globbed) {
   const inCollected = new Set(collected), inGlobbed = new Set(globbed), missing = [], unmatched = [], unlisted = [];
   for (const path of collected.filter((candidate) => !inGlobbed.has(candidate)))
-    if (!tryRead(() => lstatSync(join4(root, path), { throwIfNoEntry: !1 })))
+    if (!tryRead(() => lstatSync(join3(root, path), { throwIfNoEntry: !1 })))
       missing.push(path);
     else if (matchesAny(path, config.testGlobs))
       unlisted.push(path);
@@ -293,7 +260,7 @@ async function classification(root, config, run) {
     const fixed = glob.split(/[*?]/, 1)[0] ?? "";
     return fixed.slice(0, fixed.lastIndexOf("/") + 1);
   }), files = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent))).filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
-    const found = statSync2(join4(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
+    const found = statSync2(join3(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
     assert3(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
     return found;
   }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
@@ -348,6 +315,35 @@ function defaultBase(root) {
       return { base: null, reason: `${label}main\u3068${label}master\u306E\u4E21\u65B9\u304C\u3042\u308A\u307E\u3059` };
   }
   return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
+}
+import { mkdirSync, writeFileSync } from "fs";
+import { dirname as dirname2, join as join4 } from "path";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
+function generatedVersion(body) {
+  return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
+`, 2)[1] ?? "")?.[1];
+}
+function installedFiles(readSkillFile, packageManager, runner, mutation) {
+  const bun = runner === "bun", runtime = readSkillFile("scripts/runtime.mjs").replaceAll(packageManagerToken, packageManager), files = new Map([[runtimePath, runtime]]);
+  for (const [target, source, enabled] of [
+    [recorderPath, "scripts/record-modules.ts", bun],
+    [mutationPreloadPath, "scripts/mutation-preload.ts", bun && mutation],
+    [improveTestsPath, "references/improve-tests.md", mutation]
+  ])
+    if (enabled)
+      files.set(target, readSkillFile(source));
+  return files;
+}
+function* changedPlacements(root, files) {
+  for (const [path, body] of files) {
+    const target = join4(root, path), previous = existingText(target);
+    if (previous !== body)
+      yield { path, target, body, previous };
+  }
+}
+function writePlaced(target, body) {
+  mkdirSync(dirname2(target), { recursive: !0 });
+  writeFileSync(target, body);
 }
 import { existsSync as existsSync3 } from "fs";
 import { dirname as dirname3, join as join5, relative as relative2, sep as sep2 } from "path";
@@ -945,67 +941,16 @@ function reportRenameDiffs(scripts) {
       renameDiff(name, value, renamed);
   }
 }
-var legacyGenerated = [
-  "runtime.mjs",
-  "record-modules.ts",
-  "mutation-preload.ts",
-  "improve-tests.md"
-];
-function hasLegacyConfigOnly(root) {
-  const legacy = existsSync7(join9(root, legacyNames.config)), current = existsSync7(join9(root, configName));
-  assert8(!legacy || !current, `${legacyNames.config}\u3068${configName}\u306E\u4E21\u65B9\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002${legacyNames.config}\u306E\u8A2D\u5B9A\u3092${configName}\u3078\u79FB\u3057\u3066\u304B\u3089\u3001${legacyNames.config}\u3092\u6D88\u3057\u3066\u304F\u3060\u3055\u3044: ${join9(root, legacyNames.config)}, ${join9(root, configName)}`);
-  return legacy;
-}
-function assertLegacyDirectoryCommitted(root) {
-  const status = gitOutput(root, [
-    "status",
-    "--porcelain",
-    "--untracked-files=all",
-    "--",
-    legacyNames.directory
-  ]);
-  assert8(status === "", `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${legacyNames.directory}/`);
-}
-function migratedScripts(scripts) {
-  const from = `${legacyNames.directory}/`, to = `${installedDirectory}/`, migrated = {};
-  for (const [name, value] of Object.entries(scripts)) {
-    migrated[name] = value.replaceAll(from, to);
-    if (migrated[name] !== value)
-      renameDiff(name, value, migrated[name]);
-  }
-  return migrated;
-}
-function removeLegacyInstallation(root) {
-  const directory = join9(root, legacyNames.directory);
-  for (const name of legacyGenerated)
-    rmSync(join9(directory, name), { force: !0 });
-  if (existsSync7(directory) && readdirSync3(directory).length === 0)
-    rmSync(directory, { recursive: !0 });
-  rmSync(join9(root, legacyNames.records), { recursive: !0, force: !0 });
-  rmSync(join9(root, legacyNames.config));
-  console.log(`\u524A\u9664: ${legacyNames.config}, ${legacyNames.directory}/\u306E\u751F\u6210\u7269, ${legacyNames.records}/`);
-}
 function update(root, inspected) {
-  const migrating = hasLegacyConfigOnly(root);
-  if (migrating)
-    assertLegacyDirectoryCommitted(root);
-  const config = readConfig(root, migrating ? legacyNames.config : configName), { updates, version } = planGeneratedFiles(root, config, inspected.packageManager, "update"), scripts = migrating ? migratedScripts(inspected.scripts) : inspected.scripts;
-  reconcileCommands(config, scripts);
-  reportRenameDiffs(scripts);
-  if (migrating)
-    updates.set(configName, readFileSync2(join9(root, legacyNames.config), "utf8"));
+  const config = readConfig(root), { updates, version } = planGeneratedFiles(root, config, inspected.packageManager, "update");
+  reconcileCommands(config, inspected.scripts);
+  reportRenameDiffs(inspected.scripts);
   writeFiles(root, updates);
-  if (migrating) {
-    removeLegacyInstallation(root);
-    console.log(`${legacyNames.config}\u304B\u3089${configName}\u3078\u79FB\u3057\u307E\u3057\u305F\u3002package.json\u306Escripts\u3078\u4E0A\u306E\u5DEE\u5206\u3092\u9069\u7528\u3057\u3001check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044`);
-    return;
-  }
   console.log(updates.size === 0 ? `\u751F\u6210\u7269\u306F\u6700\u65B0\u3067\u3059\uFF08${version}\uFF09\u3002\u5909\u66F4\u3057\u307E\u305B\u3093` : "\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
 }
 async function apply(root, inspected, feedback, checkCommand) {
   assert8(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   assert8(checkCommand !== void 0 || inspected.scripts.check !== void 0, "\u5168\u4F53check\u304C\u672A\u6307\u5B9A\u3067\u3059\u3002--check-command\u306B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  assert8(!hasLegacyConfigOnly(root), `\u65E7\u540D\u306E${legacyNames.config}\u304C\u3042\u308A\u307E\u3059\u3002apply --update\u3067${configName}\u3078\u79FB\u3057\u3066\u304F\u3060\u3055\u3044`);
   const config = readConfig(root), retryCommand = [
     process.execPath,
     ...process.execArgv,

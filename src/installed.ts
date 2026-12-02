@@ -18,14 +18,6 @@ export const improveTestsPath = `${installedDirectory}/improve-tests.md`;
 
 export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 
-export const configName = '.rein.json';
-
-export const legacyNames = {
-  config: '.feedback-loop.json',
-  directory: 'scripts/feedback-loop',
-  records: '.feedback-loop-records',
-} as const;
-
 // 生成したruntime.mjsで、導入時にpackage managerへ置き換える文字列です。
 export const packageManagerToken = '__REIN_TARGET_PACKAGE_MANAGER__';
 

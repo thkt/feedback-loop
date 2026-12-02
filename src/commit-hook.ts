@@ -3,8 +3,9 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gitOutput } from './git.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
-import { configName, legacyNames } from './installed.ts';
 import { optionalObject, errorMessage, isRecord } from './values.ts';
+
+const configName = '.rein.json';
 const outputLimit = 64 * 1024 * 1024;
 const keptHeadLength = 2000;
 const keptTailLength = 8000;
@@ -34,8 +35,7 @@ function invokesGitCommit(command: string) {
   return false;
 }
 
-function configDirectories(top: string) {
-  const names = [configName, legacyNames.config];
+function targetDirectories(top: string) {
   const listed = gitOutput(top, [
     'ls-files',
     '--cached',
@@ -43,32 +43,14 @@ function configDirectories(top: string) {
     '--exclude-standard',
     '-z',
     '--',
-    ...names.flatMap((name) => [name, `*/${name}`]),
+    configName,
+    `*/${configName}`,
   ]);
-  const paths = [...new Set((listed ?? '').split('\0'))].filter((path) =>
-    existsSync(join(top, path)),
+  const configs = [...new Set((listed ?? '').split('\0'))].filter(
+    (path) => path.endsWith(configName) && existsSync(join(top, path)),
   );
-  const directories = (name: string) =>
-    new Set(
-      paths
-        .filter((path) => path === name || path.endsWith(`/${name}`))
-        .map((path) => dirname(path)),
-    );
-  return { current: directories(configName), legacy: directories(legacyNames.config) };
-}
-
-function legacyDirectories(top: string, { current, legacy }: ReturnType<typeof configDirectories>) {
-  return [...legacy]
-    .filter(
-      (directory) =>
-        !current.has(directory) &&
-        optionalObject(join(top, directory, legacyNames.config))?.commitHook !== false,
-    )
-    .toSorted();
-}
-
-function targetDirectories(top: string, { current }: ReturnType<typeof configDirectories>) {
-  return [...current]
+  return configs
+    .map((path) => dirname(path))
     .filter(
       (directory) => typeof packageScripts(join(top, directory))['check:feedback'] === 'string',
     )
@@ -132,14 +114,6 @@ function checkDirectory(top: string, directory: string, failures: string[], noti
   );
 }
 
-function writeOutput(
-  messages: { systemMessage?: string },
-  decision: Record<string, string | undefined>,
-) {
-  const hookSpecificOutput = { hookEventName: 'PreToolUse', ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}\n`);
-}
-
 function main() {
   const input = optionalObject(0);
   if (!isRecord(input?.tool_input)) {
@@ -155,19 +129,7 @@ function main() {
     return;
   }
   const top = realpathSync(found);
-  const configs = configDirectories(top);
-  const legacy = legacyDirectories(top, configs);
-  if (legacy.length > 0) {
-    const reasons = legacy.map(
-      (directory) =>
-        `${directory}: 旧名の${legacyNames.config}だけがあるため、check:feedbackを実行せずにcommitを止めました。setup-reinスキルでapply --updateを実行し、${configName}へ移してください`,
-    );
-    writeOutput({}, { permissionDecision: 'deny', permissionDecisionReason: reasons.join('\n\n') });
-    return;
-  }
-  const directories = targetDirectories(top, configs).filter((directory) =>
-    shouldCheck(top, directory),
-  );
+  const directories = targetDirectories(top).filter((directory) => shouldCheck(top, directory));
   const failures: string[] = [];
   const notices: string[] = [];
   for (const directory of directories) {
@@ -184,7 +146,8 @@ function main() {
         permissionDecisionReason: [...failures, ...(notices.length ? [notice] : [])].join('\n\n'),
       }
     : { additionalContext: notice };
-  writeOutput(messages, decision);
+  const hookSpecificOutput = { hookEventName: 'PreToolUse', ...decision };
+  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}\n`);
 }
 
 main();

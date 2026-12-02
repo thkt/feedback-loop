@@ -1,15 +1,15 @@
 {
-  "plugins/setup-rein/hooks/commit-hook.mjs": "ec5eb7b63ae76241be0a5df1e7bb13902b8c2db046ce467521280e4c9f049a28",
+  "plugins/setup-rein/hooks/commit-hook.mjs": "d9ff7f7f711934f563467d772af34ef3669144e8894c70d26b47022b45585963",
   "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "6973bff84aa0011ccaa29bbd1ff5b84b4aaf27274757e3405e3d09790ac9b91a",
   "plugins/setup-rein/skills/setup-rein/references/mutation.md": "f872b87ccc752d43c8e30fc648a0f162f5422c2e30f7fbfa562ac9c002822887",
   "plugins/setup-rein/skills/setup-rein/references/runners.md": "8bb03275ced5c8c5864209f7c0fc7138263e3a40ed357126ea5cbd8538b45b1c",
   "plugins/setup-rein/skills/setup-rein/references/tools.md": "59a4e6d36d8853b2f858da711e721df71b641ccc0fd7ac9c779dde99f46e1200",
   "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "76c9bafe44067b81ef98f3eb71396f733013e28c37dc5e73e3915e0861b58981",
   "plugins/setup-rein/skills/setup-rein/scripts/record-modules.ts": "837863bf9c4184f83571f2ca8ebbb72ee66e9681ed0d2918030a225c1e5765d9",
-  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "461e8ddf92837bff496a68906fde286792bf208b019ec53e5cb5344859499eea",
-  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "6c5c4b56589c106620949dcb33ac420fa5f664a43b325b82234f813a90fb8b99",
+  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "e88f983b6e1398f8d2608215b423786c9b8bf08ef46222669b4676c902f15c69",
+  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "fc456db47e6e02630ea6300732cb0b6ec1b577da32332b5472bbd7df14911034",
   "scripts/rein/improve-tests.md": "6973bff84aa0011ccaa29bbd1ff5b84b4aaf27274757e3405e3d09790ac9b91a",
   "scripts/rein/mutation-preload.ts": "76c9bafe44067b81ef98f3eb71396f733013e28c37dc5e73e3915e0861b58981",
   "scripts/rein/record-modules.ts": "837863bf9c4184f83571f2ca8ebbb72ee66e9681ed0d2918030a225c1e5765d9",
-  "scripts/rein/runtime.mjs": "f6d6e1ac5f7f507c4af6d3cfa4b8e0d824a6b1952b652d6c81e0e30c246365b4"
+  "scripts/rein/runtime.mjs": "2e01ef0a789ac79a51bac053d827afbc39209d3a5142503a083e62162f995122"
 }

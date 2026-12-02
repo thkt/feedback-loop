@@ -213,45 +213,6 @@ test('.rein.jsonが無いrepoでは、check:feedbackを実行しない', async (
   });
 });
 
-function legacyPackage(directory: string, config: Record<string, unknown> = {}) {
-  const prefix = directory === '' ? '' : `${directory}/`;
-  const { [`${prefix}.rein.json`]: current = '', ...files } = feedbackPackage(directory, config);
-  return { ...files, [`${prefix}.feedback-loop.json`]: current };
-}
-
-test('.feedback-loop.jsonだけがあるディレクトリを含むrepoでは、どのcheck:feedbackも実行せずにcommitを止め、理由にそのディレクトリとapply --updateを示す', async () => {
-  await fixture({ ...feedbackPackage('a'), ...legacyPackage('b') }, async (f) => {
-    await change(f, 'a/change.txt');
-    const result = runHook(f, 'git commit -m x');
-    expect(result.code).toBe(0);
-    expect(result.ran).toEqual([]);
-    const reason = denyOutput(result.stdout);
-    expect(reason).toStartWith('b: ');
-    expect(reason).toContain('.feedback-loop.json');
-    expect(reason).toContain('apply --update');
-    expect(reason).not.toContain('a: ');
-  });
-});
-
-test('.rein.jsonがあるディレクトリでは、.feedback-loop.jsonが残っていても、commitを止めずにcheck:feedbackを実行する', async () => {
-  await fixture({ ...feedbackPackage(''), '.feedback-loop.json': '{}' }, async (f) => {
-    await change(f);
-    expect(runHook(f, 'git commit -m x')).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [f.repo],
-    });
-  });
-});
-
-test('.feedback-loop.jsonだけがあっても、そのcommitHookがfalseなら、commitを止めない', async () => {
-  await fixture(legacyPackage('', { commitHook: false }), async (f) => {
-    await change(f);
-    expect(runHook(f, 'git commit -m x')).toEqual(noChecks);
-  });
-});
-
 test('作業ツリーに変更が無ければ、check:feedbackを実行しない', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     expect(runHook(f, 'git commit --allow-empty -m x', { exit: 1 })).toEqual(noChecks);

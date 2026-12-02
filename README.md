@@ -58,35 +58,6 @@ codex plugin add setup-rein@rein
 
 プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
 
-## 旧名の feedback-loop から移る
-
-このツールの旧名は`feedback-loop`です。旧名のプラグインで導入した repo は、次の順で`rein`へ移ります。旧名のプラグインを残すと、commit の前の hook が 2 つ動きます。
-
-1. 旧名のプラグインとマーケットプレイスを外します。Claude Code では次の 2 つを実行します。
-
-   ```bash
-   claude plugin uninstall setup-feedback-loop@feedback-loop
-   ```
-
-   ```bash
-   claude plugin marketplace remove feedback-loop
-   ```
-
-   Codex では次の 2 つを実行します。
-
-   ```bash
-   codex plugin remove setup-feedback-loop@feedback-loop
-   ```
-
-   ```bash
-   codex plugin marketplace remove feedback-loop
-   ```
-
-2. [Claude Code へ導入する](#claude-code-へ導入する)または[Codex へ導入する](#codex-へ導入する)の手順で、`rein`のマーケットプレイスと`setup-rein`プラグインを入れます。
-3. 対象 repo で`setup-rein`スキルを呼び、`apply --update`を頼みます。`apply --update`は`.feedback-loop.json`を`.rein.json`へ移し、`scripts/feedback-loop/`の生成物と`.feedback-loop-records/`を消して、`scripts/rein/`に生成物を置きます。`package.json`の scripts は変えず、`scripts/rein/`を呼ぶ値との差分を表示します。
-
-移る前の repo で`git commit`を実行すると、`setup-rein`プラグインの hook は`check:feedback`を実行せずに commit を止め、`apply --update`での移行を促します。
-
 ## 導入後の対象 repo
 
 対象 repo の全体 check（`package.json`の`check` script）は、静的検査と全テストを実行します。rein は、全体 check が実行するテストを quality と assurance に分けます。

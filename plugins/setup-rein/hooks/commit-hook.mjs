@@ -49,12 +49,6 @@ var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
-var configName = ".rein.json";
-var legacyNames = {
-  config: ".feedback-loop.json",
-  directory: "scripts/feedback-loop",
-  records: ".feedback-loop-records"
-};
 import { existsSync as existsSync2 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 var names = {
@@ -121,6 +115,7 @@ function packageScripts(root) {
   const pkg = optionalObject(join2(root, "package.json"));
   return isRecord(pkg?.scripts) ? pkg.scripts : {};
 }
+var configName = ".rein.json";
 var outputLimit = 64 * 1024 * 1024;
 var keptHeadLength = 2000;
 var keptTailLength = 8000;
@@ -145,8 +140,7 @@ function invokesGitCommit(command) {
   }
   return false;
 }
-function configDirectories(top) {
-  const names = [configName, legacyNames.config];
+function targetDirectories(top) {
   const listed = gitOutput(top, [
     "ls-files",
     "--cached",
@@ -154,17 +148,11 @@ function configDirectories(top) {
     "--exclude-standard",
     "-z",
     "--",
-    ...names.flatMap((name) => [name, `*/${name}`])
+    configName,
+    `*/${configName}`
   ]);
-  const paths = [...new Set((listed ?? "").split("\x00"))].filter((path) => existsSync4(join3(top, path)));
-  const directories = (name) => new Set(paths.filter((path) => path === name || path.endsWith(`/${name}`)).map((path) => dirname2(path)));
-  return { current: directories(configName), legacy: directories(legacyNames.config) };
-}
-function legacyDirectories(top, { current, legacy }) {
-  return [...legacy].filter((directory) => !current.has(directory) && optionalObject(join3(top, directory, legacyNames.config))?.commitHook !== false).toSorted();
-}
-function targetDirectories(top, { current }) {
-  return [...current].filter((directory) => typeof packageScripts(join3(top, directory))["check:feedback"] === "string").toSorted();
+  const configs = [...new Set((listed ?? "").split("\x00"))].filter((path) => path.endsWith(configName) && existsSync4(join3(top, path)));
+  return configs.map((path) => dirname2(path)).filter((directory) => typeof packageScripts(join3(top, directory))["check:feedback"] === "string").toSorted();
 }
 function shouldCheck(top, directory) {
   const status = gitOutput(top, ["status", "--porcelain", "--", directory], {
@@ -219,11 +207,6 @@ function checkDirectory(top, directory, failures, notices) {
   failures.push(`${directory}: check:feedbackが失敗しました
 ${shortenedOutput(output, root, manager)}`);
 }
-function writeOutput(messages, decision) {
-  const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
-`);
-}
 function main() {
   const input = optionalObject(0);
   if (!isRecord(input?.tool_input)) {
@@ -239,16 +222,7 @@ function main() {
     return;
   }
   const top = realpathSync2(found);
-  const configs = configDirectories(top);
-  const legacy = legacyDirectories(top, configs);
-  if (legacy.length > 0) {
-    const reasons = legacy.map((directory) => `${directory}: 旧名の${legacyNames.config}だけがあるため、check:feedbackを実行せずにcommitを止めました。setup-reinスキルでapply --updateを実行し、${configName}へ移してください`);
-    writeOutput({}, { permissionDecision: "deny", permissionDecisionReason: reasons.join(`
-
-`) });
-    return;
-  }
-  const directories = targetDirectories(top, configs).filter((directory) => shouldCheck(top, directory));
+  const directories = targetDirectories(top).filter((directory) => shouldCheck(top, directory));
   const failures = [];
   const notices = [];
   for (const directory of directories) {
@@ -266,6 +240,8 @@ function main() {
 
 `)
   } : { additionalContext: notice };
-  writeOutput(messages, decision);
+  const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
+  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
+`);
 }
 main();
