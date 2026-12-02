@@ -13,7 +13,6 @@
   "ignoreDependencies": ["vitest", "@mizchi/mutator"],
   "rules": {
     "complexity-crap": "off",
-    "complexity-cyclomatic": "off",
     "unused-dev-dependencies": "error",
     "unused-optional-dependencies": "error"
   }
