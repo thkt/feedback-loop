@@ -694,16 +694,11 @@ async function runSelection(selected, execute) {
   notice(selected.ignoredButUsed.map(shownPath), "ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください");
   if (selected.kind === "all") {
     const { inputs, deleted, unreached, untracked, record, reachConfirmed } = selected.reasons;
-    const kinds = [
-      ["全件の入力", inputs],
-      ["削除", deleted],
-      ["依存先不明", unreached],
-      ["未追跡", untracked]
-    ];
-    const parts = [
-      ...kinds.filter(([, paths]) => paths.length > 0).map(([kind, paths]) => `${kind}: ${paths.map(shownPath).join(", ")}`),
-      ...record === undefined ? [] : [record]
-    ];
+    const groups = { 全件の入力: inputs, 削除: deleted, 依存先不明: unreached, 未追跡: untracked };
+    const parts = Object.entries(groups).flatMap(([reason, paths]) => paths.length ? [`${reason}: ${paths.map(shownPath).join(", ")}`] : []);
+    if (record !== undefined) {
+      parts.push(record);
+    }
     console.log(`quality全件の理由: ${parts.join("; ")}`);
     if (untracked.length > 0 && reachConfirmed) {
       console.log("未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください");
