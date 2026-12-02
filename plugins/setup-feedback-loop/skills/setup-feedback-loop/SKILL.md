@@ -9,10 +9,13 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 
 ## 導入先を調べる
 
-1. 対象repoの指示、通常の検査、作業中の差分を確認する。対象はnpm・pnpm・Bunと、Vitest・Bunテスト。導入CLIにはBun 1.4.5以上を使う。
-2. `bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。`--repo`には対象のpackage.jsonがあるディレクトリを渡す。Codexなどで変数が展開されない場合は、このSKILL.mdのある絶対パスを使う。引数は同じCLIの`--help`で確認する。
-3. package manager、runner、lockfile、型検査のtsconfig、lintの設定と対象パス、収集・準備・coverage・buildの各コマンドを、package scriptsとCIで照合する。祖先のlockfileを使う場合はworkspaceの定義に対象packageが含まれるか確かめる。比較元が不明な場合や既定ブランチ以外に取り込む場合は、取り込み先を確認して設定の`base`に指定する。
-4. [ツール選定](references/tools.md)に従い、不足する依存だけを`install --package 名前@固定バージョン`で導入し、devDependenciesとlockfileの差分を確認する。ネットワークが制限されている環境では取得に必要な承認を得る。
+複数packageに導入する場合は、調査・設定・動作確認を対象packageごとに行う。対象repoの指示と作業中の差分を読み、Bun 1.4.5以上で次を実行する。`--repo` は対象packageの絶対パス。変数が展開されない環境では、このスキルの絶対パスを使う。以降のCLI操作も同じ `setup.mjs` で実行する。引数は `--help` で確認できる。
+
+```sh
+bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
+```
+
+`inspect` の結果を通常check・CIと照らし、既存のテスト収集、型検査、lint、準備処理の範囲を確認する。祖先のlockfileを使う場合はworkspaceへの所属を確かめる。取り込み先が不明なら利用者に確認し、既定と異なる場合は `base` に指定する。[ツール選定](references/tools.md)に従い、不足分だけ固定バージョンで `install` する。
 
 ## 分類と設定
 
@@ -27,15 +30,15 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 }
 ```
 
-- [分類基準とrunnerの接続](references/runners.md)に従い、収集集合の全テストを読んで分類する。assuranceのパスは独立評価で照合し、判断が割れたものは見直すか利用者に確認する。
-- Vitestと独自の収集処理には`collect`を設定する。Bunでは`compare-tests --repo /absolute/project -- bun test ./test`の末尾を通常checkの実引数に合わせて実行する。`extra`は空であることを確かめ、`missing`は各ファイルを読んでJUnitに現れない理由を調べる。テストを含むファイルが漏れていれば収集範囲を直す。
+- [分類基準](references/runners.md#全テストの分類)に従い、全ファイルの分類とassuranceの独立評価を行う。
+- Vitestや独自の収集には `collect` を設定する。Bunでは `compare-tests` に通常checkの `bun test` 引数を渡す。余分なファイルがあれば設定を直し、JUnitに現れないファイルは本文を読んでテストの取りこぼしがないか確かめる。
 - codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
 
 ## ファイルの配置と接続
 
 1. テストに環境変数が必要なら、`apply`の前に`check:affected`と`check:classification`、導入する場合は`mutation`も環境を読み込むコマンドで包む。例は`dotenv -e .env.sample -- node scripts/feedback-loop/runtime.mjs affected`。Bunのテストには同じ呼び出しで`bun`を使う。`bunArgs`で環境を設定するスクリプトもこの位置へ移す。
-2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。全体checkが`check`以外なら`--check-command`で渡す。複数packageに導入する場合はpackageごとに実行し、GitルートのAGENTS.mdに対象ディレクトリへ移動する手順をまとめる。
-3. 衝突で止まったら既存のscript・生成物との差を利用者に示す。mutationの依存バージョンやscriptが衝突した場合は、そろえるか改善を外すかを確認する。衝突が解消して終了0になるまで次へ進まない。成功後、配置したファイルとpackage scripts、依存を追加した場合はlockfileも確認する。
+2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。全体checkが`check`以外なら`--check-command`で渡す。Gitルートから対象packageへの移動が必要なら、独自の全体checkコマンドにもその移動を含める。
+3. 衝突したら差分を示し、既存設定をどう扱うか利用者に確認する。成功後は配置内容とpackage scripts、依存とlockfileの差分を確認する。
 4. 全体checkとCIには分類検査と全テストを接続し、既存のcoverage・build・静的検査を保つ。`check:*`を一括で呼ぶ箇所は`check:affected`と`check:feedback`を除く明示的な一覧に直す。
 
 ### 導入済みのファイルを更新する
@@ -47,7 +50,7 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 ## 導入したブランチで動作を確かめる
 
 1. `check:affected`を実行し、全qualityが成功し、assuranceを実行していないことを確かめる。Bunでは設定した`bunWorkers`で実行する。
-2. [関連選択を補う手順](references/runners.md#関連選択を補う)に従い、候補を読んで設定を直す。`test-targets --repo /absolute/project --tsconfig tsconfig.json --linter oxlint --lint-path src --lint-path tests`に通常checkで使う設定とパスを渡す。独自のlintスクリプトや専用設定は中身も照合する。型検査・lintの対象を広げるかは利用者に確認する。
+2. [関連選択を補う手順](references/runners.md#関連選択を補う)に従い、候補を読んで設定を直す。`test-targets` に通常checkのtsconfig、linter、対象パスを渡す。独自のlintスクリプトや専用設定は中身も照合する。型検査・lintの対象を広げるかは利用者に確認する。
 3. 設定変更後の全qualityを成功させる。次にqualityが読み込み、`globalChanges`に当たらないソースを1つだけ、テストが通る範囲で変更する。`check:affected`で関連するqualityだけが選ばれることを確認する。Bunで記録がなく全件になった場合は、成功後に同じブランチ・同じ差分で再実行する。比較元の参照は動かさず、確認用の変更を元に戻す。
 4. 導入先で普段使う環境で、採用した検査に小さな既知の違反を入れる。エージェントが診断を読んで直し、`check:feedback`を全段通せることを確認する。Codexでは普段使うサンドボックスで行い、外部接続などで止まった段は未完了として報告する。
 
@@ -55,7 +58,7 @@ commitしていない変更だけを比較するには、npmなら`npm run check
 
 ## エージェントへの指示と引き継ぎ
 
-- GitルートのAGENTS.mdで、`apply`が置いた「変更後の確認」と既存の検証指示を統合する。全体check・CI・提出前の確認を残す。CLAUDE.mdがあれば検証指示をAGENTS.mdへ移し、先頭の`@AGENTS.md`を確かめる。CLAUDE.mdがなければ新しく作らない。共有しないCLAUDE.local.mdだけがある場合は利用者に追記を案内する。
+- `apply` の案内を確認し、既存の検証指示はGitルートのAGENTS.mdに統合する。複数packageでは各ディレクトリからの実行方法を残す。CLAUDE.mdに重複があれば移し、CLAUDE.local.mdの手動編集が必要なら利用者に伝える。
 - Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。hookを通らないcommitでも事前に`check:feedback`を実行する。
 - 関連選択の確認で変えたソースと、選ばれたテストを報告する。調べた入力の扱い（ignoredChanges・globalChanges・dependencies・残したもの）と、型検査やlintの対象外・確認できなかった項目を「パス・種類・理由」の表にまとめる。
 - 改善手順を接続した場合は、[CIやスケジュールからの起動](references/mutation.md)を案内する。

@@ -1,14 +1,14 @@
 {
   "plugins/setup-feedback-loop/hooks/commit-hook.mjs": "8cbf19d9d42c24aa141db9726016bd9034103cc7a65a143a4ab61c945f299895",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md": "81d4467d665d91f45e0671800ab5d0df8c4b09e7d16f26d04def8cbe115355a0",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md": "4a0171482b3f9a095de26aac3caabaf3a59ad9edc117d6813f87e1686add1a49",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/mutation.md": "8ebe24aea2c1d7a6c98db2f4b93695a16a6302f0ee92e404a99d635e612b936b",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md": "08aac98edff6f3165baacb10edb0968d8872d59eda62abe294589f6a8e708d7a",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md": "f666bd76b11fa420a72b619017fd151da2bf6063be9ac4e3abd49b062ed47538",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md": "75ae5d06460af241b01c4df5284c6cc6cc12d55359ab5fec233ed550b99383d8",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/record-modules.ts": "af0448d6b0fac6e707dc8d6e0a69c200fa7c6527a5f5e630e77b09005bdc7253",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "1319a605b69ad9b2617c75a6fac87cffd63dee1099e5514b939b7f44792071a6",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "a2f46417082c33d697d0211c2fdb48ad94a6794dd4a7ab059ddcab11ba5fd2ed",
-  "scripts/feedback-loop/improve-tests.md": "81d4467d665d91f45e0671800ab5d0df8c4b09e7d16f26d04def8cbe115355a0",
+  "scripts/feedback-loop/improve-tests.md": "4a0171482b3f9a095de26aac3caabaf3a59ad9edc117d6813f87e1686add1a49",
   "scripts/feedback-loop/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "scripts/feedback-loop/record-modules.ts": "af0448d6b0fac6e707dc8d6e0a69c200fa7c6527a5f5e630e77b09005bdc7253",
   "scripts/feedback-loop/runtime.mjs": "f5bad74b29895ac6b4c3a0cbf46eaf7a095a25fd6dd0ea9a9923f8475f0df810"
