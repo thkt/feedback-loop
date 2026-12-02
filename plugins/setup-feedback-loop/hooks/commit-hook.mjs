@@ -32,8 +32,12 @@ function optionalObject(path) {
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
+var bufferLimit = 64 * 1024 * 1024;
+function gitSync(cwd, args, options) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+}
 function gitOutput(root, args, env) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env });
+  const result = gitSync(root, args, { env });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 import assert2 from "node:assert/strict";

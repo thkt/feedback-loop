@@ -4,8 +4,28 @@ import { execFile, spawnSync } from 'node:child_process';
 import { posix, resolve } from 'node:path';
 import { errorMessage } from './values.ts';
 
+const bufferLimit = 64 * 1024 * 1024;
+const gitError = (args: string[], stderr: string) =>
+  new Error(`git ${args.join(' ')} failed: ${stderr}`);
+
+function gitSync(
+  cwd: string,
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv; maxBuffer?: number },
+) {
+  return spawnSync('git', args, { cwd, encoding: 'utf8', ...options });
+}
+
+export function gitText(cwd: string, args: string[]) {
+  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  if (result.status !== 0) {
+    throw gitError(args, result.stderr);
+  }
+  return result.stdout;
+}
+
 export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv) {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', env });
+  const result = gitSync(root, args, { env });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
@@ -19,11 +39,8 @@ export function resolveCommit(root: string, ref: string, subject: string): strin
   assert(!ref.startsWith('-'), unreadable);
   // :/<文>のような参照は、^{commit}を続けて書けない。object idへ解決してから、commitへたどる。
   let commit = ref;
-  for (const revision of [(id: string) => id, (id: string) => `${id}^{commit}`]) {
-    const result = spawnSync('git', ['rev-parse', '--verify', revision(commit)], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+  for (const suffix of ['', '^{commit}']) {
+    const result = gitSync(root, ['rev-parse', '--verify', commit + suffix]);
     commit = result.status === 0 ? result.stdout.trim() : '';
     // ^HEADのような除外の指定は、検証を通って^付きのidになる。object idだけを受け取る。
     if (!/^[0-9a-f]{40,64}$/.test(commit)) {
@@ -75,19 +92,15 @@ export function defaultBase(root: string): DefaultBase {
 class NoMergeBase extends Error {}
 
 function git(root: string, args: string[]): Promise<string> {
+  const options = { cwd: root, encoding: 'utf8', maxBuffer: bufferLimit } as const;
   return new Promise((done, fail) => {
-    execFile(
-      'git',
-      args,
-      { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          fail(new Error(`git ${args.join(' ')} failed: ${stderr}`));
-        } else {
-          done(stdout);
-        }
-      },
-    );
+    execFile('git', args, options, (error, stdout, stderr) => {
+      if (error) {
+        fail(gitError(args, stderr));
+      } else {
+        done(stdout);
+      }
+    });
   });
 }
 
@@ -113,16 +126,15 @@ function prefixOf(root: string) {
   return git(root, ['rev-parse', '--show-prefix']).then((prefix) => prefix.trim());
 }
 
-function untrackedPaths(root: string, wholeTree: boolean, paths: string[] = []) {
-  const scope = wholeTree ? ['--', ':/'] : paths.length ? ['--', ...paths] : [];
-  return git(root, [
-    'ls-files',
-    '--others',
-    '--exclude-standard',
-    ...(wholeTree ? ['--full-name'] : []),
-    '-z',
-    ...scope,
-  ]).then(nulSeparated);
+const wholeTree = ['--full-name', '-z', '--', ':/'];
+
+function untrackedPaths(root: string, scope: string[]) {
+  return git(root, ['ls-files', '--others', '--exclude-standard', ...scope]).then(nulSeparated);
+}
+
+/** An empty requested selection must not turn into the Git command for listing every path. */
+export async function untrackedAmong(root: string, paths: string[]) {
+  return paths.length ? untrackedPaths(root, ['-z', '--', ...paths]) : [];
 }
 
 function outsideRoot(prefix: string, paths: string[]) {
@@ -131,24 +143,19 @@ function outsideRoot(prefix: string, paths: string[]) {
     .map((path) => posix.relative(prefix, path));
 }
 
-async function trackedChanges(
-  root: string,
-  base: DiffBase,
-  format: '--name-only' | '--name-status',
-  existingOnly = false,
-) {
+async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'existing' | 'status') {
   const [merged, untracked, prefix] = await Promise.all([
     mergeBase(root, base),
-    untrackedPaths(root, format === '--name-status'),
+    untrackedPaths(root, mode === 'status' ? wholeTree : ['-z']),
     prefixOf(root),
   ]);
   const comparison = merged.trim();
   const fields = await git(root, [
     'diff',
-    format,
+    mode === 'status' ? '--name-status' : '--name-only',
     '--no-renames',
     '--no-relative',
-    ...(existingOnly ? ['--diff-filter=d'] : []),
+    ...(mode === 'existing' ? ['--diff-filter=d'] : []),
     '-z',
     comparison,
   ]).then(nulSeparated);
@@ -163,12 +170,8 @@ async function trackedChanges(
  * existingOnlyなら、削除したパスと改名前のパスを含めない。
  */
 export async function changesSince(root: string, base: DiffBase, existingOnly = false) {
-  const { fields, untracked, prefix, comparison } = await trackedChanges(
-    root,
-    base,
-    '--name-only',
-    existingOnly,
-  );
+  const mode = existingOnly ? 'existing' : 'all';
+  const { fields, untracked, prefix, comparison } = await trackedChanges(root, base, mode);
   const up = '../'.repeat(prefix.split('/').filter(Boolean).length);
   const inside = fields
     .filter((path) => path.startsWith(prefix))
@@ -182,18 +185,13 @@ export async function changesSince(root: string, base: DiffBase, existingOnly = 
   };
 }
 
-/** pathsのうち、未追跡のファイルを返す。pathsはrootからの相対パスで、rootの外でもよい。 */
-export async function untrackedAmong(root: string, paths: string[]): Promise<string[]> {
-  return paths.length === 0 ? [] : untrackedPaths(root, false, paths);
-}
-
 export async function untrackedOutsideRoot(root: string): Promise<string[]> {
-  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, true)]);
+  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, wholeTree)]);
   return outsideRoot(prefix, untracked);
 }
 
 export async function changesWithStatus(root: string, base: DiffBase) {
-  const { fields, untracked, prefix } = await trackedChanges(root, base, '--name-status');
+  const { fields, untracked, prefix } = await trackedChanges(root, base, 'status');
   const fromRoot = (path: string) => posix.relative(prefix, path);
   return [
     ...fields.flatMap((status, index) =>

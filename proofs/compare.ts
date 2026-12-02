@@ -475,8 +475,64 @@ try {
   git('mv', 'data/tracked', 'renamed');
   writeFileSync(join(directory, 'new file'), '');
   writeFileSync(join(root, 'outside'), '');
+  const priorHead = git('rev-parse', 'HEAD').toString().trim();
+  const status = () => git('status', '--porcelain=v1', '-z', '--untracked-files=all');
+  const beforeCommit = status();
+  const committedChanges = (api: typeof currentGit) => api.changesSince(root, priorHead);
+  const prior = await committedChanges(currentGit);
+  assert.deepEqual(prior, await committedChanges(originalGit));
+  const spaced = join(root, ' leading space');
+  mkdirSync(spaced);
+  writeFileSync(join(spaced, 'tracked'), 'before');
+  git('add', ' leading space/tracked');
+  git(
+    '-c',
+    'user.name=Proof',
+    '-c',
+    'user.email=proof@localhost',
+    'commit',
+    '--only',
+    '-qm',
+    'space prefix',
+    '--',
+    ' leading space/tracked',
+  );
+  // A porcelain-only implementation sees identical bytes before and after this commit.
+  assert.deepEqual(status(), beforeCommit);
+  const afterCommit = await committedChanges(currentGit);
+  assert.deepEqual(afterCommit, await committedChanges(originalGit));
+  assert(!prior.changed.includes(' leading space/tracked'));
+  assert(afterCommit.changed.includes(' leading space/tracked'));
+  writeFileSync(join(spaced, 'tracked'), 'after');
+  writeFileSync(join(directory, 'line\nbreak'), '');
+  const spacedPath = ' leading space/tracked';
+  const inventoryArgs = ['ls-files', '-z', '--', spacedPath];
+  const legacyRecords = await expose(sources[0], 'records.ts', ['gitText']);
+  const blob = 'x'.repeat(2 * 1024 * 1024);
+  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: blob })
+    .toString()
+    .trim();
+  const blobArgs = ['cat-file', 'blob', oid];
+  for (const strictRead of [legacyRecords.gitText, currentGit.gitText]) {
+    assert.equal(strictRead(root, inventoryArgs), spacedPath + '\0');
+    assert.equal(strictRead(root, blobArgs), blob);
+    assert.throws(() => strictRead(root, ['invalid-command']), /git invalid-command failed:/);
+  }
+  for (const api of [originalGit, currentGit]) {
+    assert.equal(api.gitOutput(root, inventoryArgs), spacedPath.trimStart() + '\0');
+    assert.equal(api.gitOutput(root, ['invalid-command']), undefined);
+    assert.equal(api.gitOutput(root, blobArgs), undefined);
+  }
+  for (const api of [originalGit, currentGit]) {
+    const result = await api.changesSince(spaced, 'HEAD');
+    // --show-prefix is trimmed. A physically local tracked edit can be classified outside.
+    assert(!result.changed.includes('tracked'));
+    assert(result.outside.includes('../ leading space/tracked'));
+    assert.deepEqual(await api.untrackedAmong(directory, []), []);
+    assert((await api.untrackedAmong(directory, ['*'])).includes('line\nbreak'));
+  }
   let gitCases = 0;
-  for (const cwd of [root, directory]) {
+  for (const cwd of [root, directory, spaced]) {
     const probes: ((api: typeof currentGit) => Promise<unknown>)[] = [
       (api) => api.changesSince(cwd, 'HEAD', false),
       (api) => api.changesSince(cwd, 'HEAD', true),

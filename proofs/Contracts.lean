@@ -1170,3 +1170,53 @@ theorem failed_iff (marker eslint : Bool) (code : Option Int) :
 example : decision true false (some 2) = .outside := rfl
 
 end TargetLint
+
+namespace GitInventory
+
+inductive Mode where | all | existing | status deriving DecidableEq
+inductive Scope where | directory | tree | selected (paths : List String) deriving DecidableEq
+
+-- Nothing skips the subprocess. An invocation with no pathspec lists the whole local directory.
+def scopeArgs : Scope → Option (List String)
+  | .directory => some ["-z"]
+  | .tree => some ["--full-name", "-z", "--", ":/"]
+  | .selected [] => none
+  | .selected paths => some (["-z", "--"] ++ paths)
+
+def legacy (whole : Bool) (paths : List String) :=
+  (if whole then ["--full-name"] else []) ++ ["-z"] ++
+    (if whole then ["--", ":/"] else if paths.isEmpty then [] else "--" :: paths)
+
+theorem scope_arguments (s : Scope) :
+    scopeArgs s = match s with
+      | .directory => some (legacy false [])
+      | .tree => some (legacy true [])
+      | .selected paths => if paths.isEmpty then none else some (legacy false paths) := by
+  cases s with
+  | directory | tree => rfl
+  | selected paths => cases paths <;> rfl
+
+def switches (m : Mode) : Bool × Bool := (decide (m = .status), decide (m = .existing))
+
+-- Exactly the three old call patterns are reachable. A status scan never omits deletions.
+theorem representable (status existing : Bool) :
+    (∃ m, switches m = (status, existing)) ↔ ¬ (status = true ∧ existing = true) := by
+  constructor
+  · rintro ⟨m, hm⟩ ⟨rfl, rfl⟩
+    cases m <;> simp [switches] at hm
+  · intro h
+    cases status <;> cases existing
+    · exact ⟨.all, rfl⟩
+    · exact ⟨.existing, rfl⟩
+    · exact ⟨.status, rfl⟩
+    · exact False.elim (h ⟨rfl, rfl⟩)
+
+-- The executable fixture holds base and porcelain bytes fixed across a commit.
+-- A decoder of just those two inputs therefore cannot produce both required lists.
+theorem porcelain_loses_history (decode : Base → Bytes → List Path)
+    (base : Base) (status : Bytes) (before after : List Path) (different : before ≠ after) :
+    ¬ (decode base status = before ∧ decode base status = after) := by
+  rintro ⟨h₁, h₂⟩
+  exact different (h₁.symm.trans h₂)
+
+end GitInventory

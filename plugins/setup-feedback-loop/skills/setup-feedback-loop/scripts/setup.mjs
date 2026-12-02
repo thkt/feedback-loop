@@ -288,8 +288,12 @@ import assert4 from "assert/strict";
 import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as realpathSync2 } from "fs";
 import { join as join6, relative as relative3, sep as sep3 } from "path";
 import { execFile, spawnSync } from "child_process";
+var bufferLimit = 67108864;
+function gitSync(cwd, args, options) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+}
 function gitOutput(root, args, env) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env });
+  const result = gitSync(root, args, { env });
   return result.status === 0 ? result.stdout.trim() : void 0;
 }
 function defaultBase(root) {

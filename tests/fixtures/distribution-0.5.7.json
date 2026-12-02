@@ -1,5 +1,5 @@
 {
-  "plugins/setup-feedback-loop/hooks/commit-hook.mjs": "14bfea9dead6f77a46e9b74f823eee8eeb153f6b3c4af7d32eb26c17e2757f72",
+  "plugins/setup-feedback-loop/hooks/commit-hook.mjs": "8cbf19d9d42c24aa141db9726016bd9034103cc7a65a143a4ab61c945f299895",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/agent-instructions.md": "e0e840f1cc7b5a6ac6feb99a8641224efa6834e3c5a53807ce0bd43bdc1f91c5",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/contract.md": "3972840ac57da25acc6e412259d731b933bd4e80fcdd9e0531aa07b98c5b9d7c",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
@@ -8,10 +8,10 @@
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md": "5137c30cb87f4b0ca1160adbcd680220b126aec1f346524cacdd464f4d66b75c",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "6a04a4f72b005ff59e3e469d46abe233335ff1d70fb325b87f4d807437570681",
-  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "9cc44c1c8382d5926700665f775f330702ab6f08827f6e227f1c4bcaf06de6ca",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/runtime.mjs": "1d93041f36edb2d9dd56400f9d1c8baf4b1ca24ba226350a13307a8323fa9ced",
+  "plugins/setup-feedback-loop/skills/setup-feedback-loop/scripts/setup.mjs": "3372e5b95d446a1fa61f40e90c7903615c3a9c5fec313f40d2d4b2ed65e8d89a",
   "scripts/feedback-loop/improve-tests.md": "ad2bdb8f147ecafec865f8813661fb9314eb6742cf5696a5f18d542070cc48fb",
   "scripts/feedback-loop/mutation-preload.ts": "5cd8bac135247325d8c94441f8349c43e3e642519b0fdd21ba2791fb61f67a18",
   "scripts/feedback-loop/record-modules.ts": "9c088ab64afdddd4acd15e246ba983eb3fd13a92d289dc605b539c242765a09d",
-  "scripts/feedback-loop/runtime.mjs": "4c27a43cda43c1b5863899c6e65a9000a9ae1ed84c45a2c6f01c62cf4c556d60"
+  "scripts/feedback-loop/runtime.mjs": "707e8837be1b0872c3dc2cc874fe5071dde2b5fb576b9ee37afc6351d51be430"
 }

@@ -87,19 +87,28 @@ function hasErrorCode(error, code) {
 function sha256(body) {
   return createHash("sha256").update(body).digest("hex");
 }
+var bufferLimit = 64 * 1024 * 1024;
+var gitError = (args, stderr) => new Error(`git ${args.join(" ")} failed: ${stderr}`);
+function gitSync(cwd, args, options) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+}
+function gitText(cwd, args) {
+  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  if (result.status !== 0) {
+    throw gitError(args, result.stderr);
+  }
+  return result.stdout;
+}
 function gitOutput(root, args, env) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env });
+  const result = gitSync(root, args, { env });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
 function resolveCommit(root, ref, subject) {
   const unreadable = `${subject}をGitのcommitとして読めません: ${ref}`;
   assert2(!ref.startsWith("-"), unreadable);
   let commit = ref;
-  for (const revision of [(id) => id, (id) => `${id}^{commit}`]) {
-    const result = spawnSync("git", ["rev-parse", "--verify", revision(commit)], {
-      cwd: root,
-      encoding: "utf8"
-    });
+  for (const suffix of ["", "^{commit}"]) {
+    const result = gitSync(root, ["rev-parse", "--verify", commit + suffix]);
     commit = result.status === 0 ? result.stdout.trim() : "";
     if (!/^[0-9a-f]{40,64}$/.test(commit)) {
       const reason = result.error?.message ?? result.stderr.trim();
@@ -141,10 +150,11 @@ function defaultBase(root) {
 class NoMergeBase extends Error {
 }
 function git(root, args) {
+  const options = { cwd: root, encoding: "utf8", maxBuffer: bufferLimit };
   return new Promise((done, fail) => {
-    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", args, options, (error, stdout, stderr) => {
       if (error) {
-        fail(new Error(`git ${args.join(" ")} failed: ${stderr}`));
+        fail(gitError(args, stderr));
       } else {
         done(stdout);
       }
@@ -166,40 +176,37 @@ function nulSeparated(text) {
 function prefixOf(root) {
   return git(root, ["rev-parse", "--show-prefix"]).then((prefix) => prefix.trim());
 }
-function untrackedPaths(root, wholeTree, paths = []) {
-  const scope = wholeTree ? ["--", ":/"] : paths.length ? ["--", ...paths] : [];
-  return git(root, [
-    "ls-files",
-    "--others",
-    "--exclude-standard",
-    ...wholeTree ? ["--full-name"] : [],
-    "-z",
-    ...scope
-  ]).then(nulSeparated);
+var wholeTree = ["--full-name", "-z", "--", ":/"];
+function untrackedPaths(root, scope) {
+  return git(root, ["ls-files", "--others", "--exclude-standard", ...scope]).then(nulSeparated);
+}
+async function untrackedAmong(root, paths) {
+  return paths.length ? untrackedPaths(root, ["-z", "--", ...paths]) : [];
 }
 function outsideRoot(prefix, paths) {
   return paths.filter((path) => !path.startsWith(prefix)).map((path) => posix.relative(prefix, path));
 }
-async function trackedChanges(root, base, format, existingOnly = false) {
+async function trackedChanges(root, base, mode) {
   const [merged, untracked, prefix] = await Promise.all([
     mergeBase(root, base),
-    untrackedPaths(root, format === "--name-status"),
+    untrackedPaths(root, mode === "status" ? wholeTree : ["-z"]),
     prefixOf(root)
   ]);
   const comparison = merged.trim();
   const fields = await git(root, [
     "diff",
-    format,
+    mode === "status" ? "--name-status" : "--name-only",
     "--no-renames",
     "--no-relative",
-    ...existingOnly ? ["--diff-filter=d"] : [],
+    ...mode === "existing" ? ["--diff-filter=d"] : [],
     "-z",
     comparison
   ]).then(nulSeparated);
   return { fields, untracked, prefix, comparison };
 }
 async function changesSince(root, base, existingOnly = false) {
-  const { fields, untracked, prefix, comparison } = await trackedChanges(root, base, "--name-only", existingOnly);
+  const mode = existingOnly ? "existing" : "all";
+  const { fields, untracked, prefix, comparison } = await trackedChanges(root, base, mode);
   const up = "../".repeat(prefix.split("/").filter(Boolean).length);
   const inside = fields.filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
   return {
@@ -210,15 +217,12 @@ async function changesSince(root, base, existingOnly = false) {
     top: resolve(root, up)
   };
 }
-async function untrackedAmong(root, paths) {
-  return paths.length === 0 ? [] : untrackedPaths(root, false, paths);
-}
 async function untrackedOutsideRoot(root) {
-  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, true)]);
+  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, wholeTree)]);
   return outsideRoot(prefix, untracked);
 }
 async function changesWithStatus(root, base) {
-  const { fields, untracked, prefix } = await trackedChanges(root, base, "--name-status");
+  const { fields, untracked, prefix } = await trackedChanges(root, base, "status");
   const fromRoot = (path) => posix.relative(prefix, path);
   return [
     ...fields.flatMap((status, index) => index % 2 === 0 ? [{ status, path: fromRoot(fields[index + 1] ?? "") }] : []),
@@ -708,7 +712,6 @@ async function runSelection(selected, execute) {
   await execute(selected);
   return { kind: "ran", full: selected.kind === "all" };
 }
-import { spawnSync as spawnSync2 } from "node:child_process";
 import {
   constants,
   readdirSync as readdirSync2,
@@ -795,17 +798,6 @@ function ignoredPaths(top) {
     const segments = fromTop.split("/");
     return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join("/")));
   };
-}
-function gitText(cwd, args) {
-  const result = spawnSync2("git", args, {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024
-  });
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
-  }
-  return result.stdout;
 }
 function listedPaths(workspace, absolute, kind) {
   return scanPaths("", (prefix) => readdirSync2(resolve3(absolute, prefix), { withFileTypes: true }), (entry, path) => {
@@ -1360,7 +1352,7 @@ async function runVitestTests(ctx) {
   });
 }
 import assert9 from "node:assert/strict";
-import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import { spawn, spawnSync as spawnSync2 } from "node:child_process";
 import { constants as constants2 } from "node:os";
 function isSignal(value) {
   return typeof value === "string" && Object.hasOwn(constants2.signals, value);
@@ -1508,7 +1500,7 @@ function deniedGroupFailure(pgid, error, readProcessList) {
   }
 }
 function listProcesses() {
-  const result = spawnSync3("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" });
+  const result = spawnSync2("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" });
   if (result.error) {
     throw result.error;
   }

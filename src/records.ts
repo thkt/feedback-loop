@@ -1,5 +1,4 @@
 import { scanPaths } from './classification.ts';
-import { spawnSync } from 'node:child_process';
 import {
   constants,
   readdirSync,
@@ -15,7 +14,7 @@ import type { AffectedChanges } from './changes.ts';
 import type { RecordedInputs } from './record-modules.ts';
 import { pathStat, relativeInside, repoPath } from './config.ts';
 import { errorMessage, hasErrorCode, isRecord, sha256, stringRecord, tryRead } from './values.ts';
-import { gitOutput } from './git.ts';
+import { gitOutput, gitText } from './git.ts';
 import { writePlaced } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 
@@ -127,18 +126,6 @@ function ignoredPaths(top: string): (fromTop: string) => boolean {
     const segments = fromTop.split('/');
     return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join('/')));
   };
-}
-
-function gitText(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
-  }
-  return result.stdout;
 }
 
 type Workspace = { root: string; top: string; ignored: (fromTop: string) => boolean };
