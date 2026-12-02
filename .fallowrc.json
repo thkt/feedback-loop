@@ -9,15 +9,11 @@
     "scripts/build.ts"
   ],
   "includeEntryExports": true,
-  "ignorePatterns": [
-    "plugins/**",
-    "scripts/feedback-loop/**"
-  ],
+  "ignorePatterns": ["plugins/**", "scripts/feedback-loop/**"],
   "ignoreDependencies": ["vitest", "@mizchi/mutator"],
   "rules": {
+    "complexity-crap": "off",
     "unused-dev-dependencies": "error",
-    "unused-optional-dependencies": "error",
-    "complexity-cyclomatic": "off",
-    "complexity-crap": "off"
+    "unused-optional-dependencies": "error"
   }
 }

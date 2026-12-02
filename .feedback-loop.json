@@ -1,40 +1,21 @@
 {
   "runner": "bun",
+  "bunWorkers": 4,
+  "testArgs": ["--timeout", "60000"],
   "allowSkipped": true,
   "testGlobs": ["tests/*.test.ts"],
   "assurance": [
-    {
-      "path": "tests/collection-interruption.test.ts",
-      "reason": "収集中の取消とapply中の取消でcollectorとpipeを回収し、実Vitestを使うNode入口の準備中にホストがプロセスグループを強制終了したとき、準備処理へ取消を伝え、1秒の猶予の後に強制終了して子とpipeを回収し、次回実行へ復帰することを確かめる。classificationのstdoutがJSONだけで準備を実行しないことの確認は、同じcollectorを取消なしで実行する対照である。準備中の取消の前に準備が一度だけ完了することの確認は、取消の前提を揃える対照である。準備順序のqualityと重なるが、取消が起点なので混在と扱わない"
-    },
-    {
-      "path": "tests/command.test.ts",
-      "reason": "終わったコマンドが別のプロセスグループに残した孫が、出力のpipeを開いたままにする異常時に、実行部が終わった時点で孫が生きていることで、実行部が孫を待たずに終わることを確かめる。標準エラーを開いたままの孫では、コマンドの失敗の終了コードを監視プロセスの診断に示す。captureで標準出力と標準エラーの両方を開いたままの孫では、両方の出力を保ち、待つのをやめたpipeごとに、そのpipeを示す診断を1行出す。既定の標準出力の行き先が端末でない実行で標準出力を開いたままの孫では、孫が生きている間に、出力を読む側がコマンドの出力と標準出力の終わりを受け取り、標準出力のpipeを示す診断を1行出す。終わったコマンドの標準出力へ孫が書き続けても、監視プロセスは孫の出力を際限なく読みためずに標準出力のpipeを閉じ、診断を1行出す。実行部がSIGHUPで取り消されると、コマンドにはSIGTERMを送って止め、診断には受けたSIGHUPを示す。孫が残る環境障害と取消が起点なので、コマンドの終わり方を示すqualityと重なっても混在と扱わない"
-    },
-    {
-      "path": "tests/command-interruption.test.ts",
-      "reason": "実行部へのSIGTERM・SIGHUPと、ホストによるプロセスグループの強制終了の3つで確かめる。prepare実行中の取消では、処理とpipeを解放し、テスト本体を開始せず原記録を保持する。本物のVitestをforks poolで実行中の取消では、CLI・workerとpipeを解放して成功扱いしない。どちらも次回実行へ復帰することを確かめる。監視プロセスだけが強制終了されたときは、実行部が取消の理由を示す行を1回だけ表示することを確かめる。失敗を許す実行の途中で監視プロセスが強制終了されたときは、コマンドの終わりを失敗にしない扱いに入らず、検査失敗または取消: SIGKILLで止まることを確かめる。quality選択の件数の確認は取消前後の対照である"
-    },
-    {
-      "path": "tests/host-interruption.test.ts",
-      "reason": "ホストがプロセスグループを強制終了したとき、Bunのleader・workerとpipeを解放し、保存済みの記録を使い、中断直後から部分選択へ戻ることを確かめる。部分選択の確認は記録の基点を扱うqualityと重なるが、取消が起点なので混在と扱わない"
-    },
-    {
-      "path": "tests/interruption.test.ts",
-      "reason": "SIGINTとSIGTERMの取消で、起動済みのworkerを終了し、一括候補の成功記録を採用せず、未完了の候補を利用中の依存記録から外すことを確かめる。取消前のaの完了とworkerの生存は取消の前提を揃える対照である。記録の不採用の確認は結果判定のqualityと重なるが、取消が起点なので混在と扱わない"
-    },
-    {
-      "path": "tests/mutation-interruption.test.ts",
-      "reason": "mutationの実行部へのSIGHUP・SIGTERM・SIGINTの取消で、mutatorが起こしたテストのプロセスが止まり、標準出力に何も書かず非ゼロで終わることを確かめる。mutatorは自分の子孫をpsで探して止める。Bunテストの導入先では、mutationのpreloadが@mizchi/mutator-bunの取消の処理を書き換えるので、psを実行できない環境でもテストのプロセスが止まる。Vitestの導入先では、壊し方の実行中に、psの無いPATHで取り消し、実行部がmutatorのプロセスグループへ送るシグナルでVitestのworkerが止まることを確かめる。6つのテストはどの環境でもskipしない"
-    }
+    "tests/collection-interruption.test.ts",
+    "tests/command.test.ts",
+    "tests/command-interruption.test.ts",
+    "tests/host-interruption.test.ts",
+    "tests/interruption.test.ts",
+    "tests/mutation-interruption.test.ts"
   ],
-  "bunWorkers": 4,
-  "testArgs": ["--timeout", "60000"],
   "globalChanges": ["src/**"],
   "dependencies": [
     {
       "inputs": [
-        "references/*.md",
         "plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md",
         "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/*.md"
       ],

@@ -237,7 +237,7 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
       ...base,
       '.feedback-loop.json': JSON.stringify({
         ...config,
-        assurance: [{ path: 'test/assurance.test.ts', reason: '資源解放の確認' }],
+        assurance: ['test/assurance.test.ts'],
       }),
       'test/assurance.test.ts': assurance,
       'test/uses.test.ts': `${header}import { resource } from './assurance.test.ts';\ntest('uses', () => { console.log('RAN_USES'); expect(resource).toBe(1); });\n`,

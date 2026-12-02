@@ -27,6 +27,8 @@ try {
           '--unused-exports',
           '--unused-types',
           '--unused-deps',
+          '--unlisted-deps',
+          '--unresolved-imports',
           '--circular-deps',
           '--fail-on-issues',
         ];

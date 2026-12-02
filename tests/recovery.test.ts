@@ -467,7 +467,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
       ...files,
       '.feedback-loop.json': JSON.stringify({
         ...config,
-        assurance: [{ path: 'test/assurance.test.ts', reason: '資源解放の確認' }],
+        assurance: ['test/assurance.test.ts'],
         ignoredChanges: ['docs/**'],
       }),
       'src/orphan.ts': 'export const orphan = 1;\n',

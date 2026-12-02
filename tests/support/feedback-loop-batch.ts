@@ -110,7 +110,7 @@ export function applyFeedback(
 
 export const cliConfig = {
   ...config,
-  assurance: [{ path: 'test/assurance.test.ts', reason: '資源解放の確認' }],
+  assurance: ['test/assurance.test.ts'],
   testArgs: ['--timeout', '15000'],
   dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts'] }],
 };

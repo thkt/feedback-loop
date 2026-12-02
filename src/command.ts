@@ -62,7 +62,7 @@ export class ReportedFailure extends Error {}
  */
 export const reportedExitCode = 79;
 
-export const cancellationSignals = [
+const cancellationSignals = [
   'SIGINT',
   'SIGTERM',
   'SIGHUP',

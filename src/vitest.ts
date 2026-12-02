@@ -149,10 +149,7 @@ export async function runVitestTests(ctx: TestContext) {
   assertObject(installed.bin);
   assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');
   const cli = join(dirname(packagePath), installed.bin.vitest);
-  const exclude = config.assurance.flatMap((entry) => [
-    '--exclude',
-    excludePattern(root, entry.path),
-  ]);
+  const exclude = config.assurance.flatMap((path) => ['--exclude', excludePattern(root, path)]);
   // 到達先の照会でVitestがprocess.envへNODE_ENV=developmentなどを書き込むため、照会の前の環境を実行へ渡します。
   const env = { ...process.env };
   const selected = await selectVitest(ctx, require.resolve('vitest/node'));

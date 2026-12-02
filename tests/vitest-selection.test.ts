@@ -36,7 +36,7 @@ const config = {
   base: 'main',
   collect: [process.execPath, 'scripts/collect.ts'],
   testGlobs: ['test/*.test.ts'],
-  assurance: [{ path: 'test/assurance.test.ts', reason: '資源解放の確認' }],
+  assurance: ['test/assurance.test.ts'],
   prepare: [],
   testArgs: [],
   globalChanges: [],
@@ -185,7 +185,7 @@ test('repoとassuranceのパスにglobの記号があっても、そのassurance
     'test/c.test.ts': quality('c', sharedImport),
     '.feedback-loop.json': JSON.stringify({
       ...config,
-      assurance: [...config.assurance, { path: bracketNamed, reason: '記号を含む名前の対照' }],
+      assurance: [...config.assurance, bracketNamed],
     }),
   };
   await fixture(withSymbols, async (initial) => {
@@ -427,7 +427,7 @@ test('Vitestはassuranceのテストにしか届かない変更を全qualityへ�
     'assuranceのテストにしか届かない変更は、このコマンドでは確かめません。全体checkとCIで実行します: src/guard-helper.ts';
   const guarded = {
     ...withConfig({
-      assurance: [...config.assurance, { path: 'test/guard.test.ts', reason: '資源解放の確認' }],
+      assurance: [...config.assurance, 'test/guard.test.ts'],
       dependencies: [...dependencies, { inputs: ['src/mapped.ts'], tests: ['test/guard.test.ts'] }],
       ignoredChanges: ['fixtures/**'],
     }),
@@ -506,11 +506,7 @@ for (const { state, broken } of [
   test(`Vitestはassuranceのテストに${state}とき、どのテストにも届かない変更を全qualityへ広げる`, async () => {
     const brokenAssurance = {
       ...withConfig({
-        assurance: [
-          ...config.assurance,
-          { path: 'test/guard.test.ts', reason: '資源解放の確認' },
-          { path: 'test/healthy.test.ts', reason: '資源解放の確認' },
-        ],
+        assurance: [...config.assurance, 'test/guard.test.ts', 'test/healthy.test.ts'],
       }),
       'src/guard-helper.ts': 'export const helper = 1;\n',
       'src/healthy-helper.ts': 'export const healthy = 1;\n',
@@ -546,7 +542,7 @@ for (const { state, broken } of [
 test('Vitestはqualityがimportするassuranceのテストファイルの変更で、importしているqualityを実行する', async () => {
   const importedAssurance = {
     ...withConfig({
-      assurance: [...config.assurance, { path: 'test/resource.test.ts', reason: '資源解放の確認' }],
+      assurance: [...config.assurance, 'test/resource.test.ts'],
     }),
     'test/resource.test.ts':
       "import { expect, test } from 'vitest';\nexport const resource = 1;\ntest('resource', () => expect(resource).toBe(1));\n",
@@ -568,7 +564,7 @@ test('Vitestはqualityがimportするassuranceのテストファイルの変更�
 
 const recordedFiles = {
   ...withConfig({
-    assurance: [...config.assurance, { path: 'test/guard.test.ts', reason: '資源解放の確認' }],
+    assurance: [...config.assurance, 'test/guard.test.ts'],
   }),
   '.gitignore': 'node_modules\n.vitest-cache\n',
   'vitest.config.ts':

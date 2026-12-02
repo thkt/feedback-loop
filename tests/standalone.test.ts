@@ -5,7 +5,6 @@ import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { cancellationSignals } from '../src/command.ts';
 import { improveTestsPath } from '../src/installed.ts';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
@@ -111,19 +110,16 @@ test('improve-testsスキルが従わせる手順のパスは、applyが導入�
   }
 });
 
-test('手順書・SKILL.md・READMEのリンクは、正本でも同梱先でも、実在するファイルとその見出しを指す', async () => {
+test('手順書・SKILL.md・READMEのリンクは、実在するファイルとその見出しを指す', async () => {
   const skill = join(pluginSkills, 'setup-feedback-loop');
   const sources = [
-    ...(await readdir(join(repoRoot, 'references'))).map((name) =>
-      join(repoRoot, 'references', name),
-    ),
     ...(await readdir(join(skill, 'references'))).map((name) => join(skill, 'references', name)),
     ...(await skillDirectories()).map((name) => join(pluginSkills, name, 'SKILL.md')),
     join(repoRoot, 'README.md'),
   ];
   const links = (await Promise.all(sources.map(relativeLinks))).flat();
   expect(links.map((link) => relative(repoRoot, link.target))).toContain(
-    'plugins/setup-feedback-loop/skills/setup-feedback-loop/references/agent-instructions.md',
+    'plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md',
   );
   for (const { file, link, target } of links) {
     expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
@@ -214,43 +210,9 @@ test('導入先に置く改善の手順は、ほかの手順書へのリンク�
   }
 });
 
-function matchesForm(forms: string[], call: string) {
-  return forms.some((form) => form === call || formPattern(form).test(call));
-}
-
-test('改善のコマンドの呼び方の表は、runtimeの使い方の表示のすべての形を書き、表示にない呼び方を書かない', async () => {
-  const mutation = await bundledReference('mutation.md');
-  const start = mutation.indexOf('## 改善のコマンド');
-  expect(start).toBeGreaterThan(-1);
-  const section = mutation.slice(start, mutation.indexOf('\n#', start + 1));
-  const rows = [...section.matchAll(/^\| `(mutation [^`]+)` \|/gm)].map((match) =>
-    String(match[1]),
-  );
-  expect(rows.length).toBeGreaterThan(0);
-  const forms = await mutationUsageForms();
-  for (const row of rows) {
-    expect(matchesForm(forms, row), `runtimeの使い方の表示にない呼び方: ${row}`).toBe(true);
-  }
-  for (const form of forms) {
-    expect(
-      rows.some((row) => matchesForm([form], row)),
-      `契約の呼び方の表にない使い方の形: ${form}`,
-    ).toBe(true);
-  }
-});
-
-test('契約で取消として受けるシグナルを並べた文は1つだけで、実行部とmutationが取消として受けるシグナルと一致する', async () => {
-  const contract = await bundledReference('contract.md');
-  const sentences = [...contract.matchAll(/取消として受けるシグナルは、([^。]+)です。/g)].map(
-    (match) => String(match[1]),
-  );
-  expect(sentences).toHaveLength(1);
-  expect(String(sentences[0]).split('・')).toEqual([...cancellationSignals]);
-});
-
-test('契約のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
-  const contract = await bundledReference('contract.md');
-  const paragraph = contract
+test('ツール選定手順のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
+  const guide = await bundledReference('tools.md');
+  const paragraph = guide
     .split('\n')
     .find((line) =>
       line.startsWith('導入したブランチで、対象が0件のときにコマンドを実行しないこと'),
@@ -270,12 +232,8 @@ test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkに
   expect(pkg.scripts.check).toContain('bun run check:classification');
 });
 
-test('スキルの手順はエージェントへの指示の手順書へリンクし、READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
+test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
   const root = join(import.meta.dir, '..');
-  const skill = join(root, 'plugins/setup-feedback-loop/skills/setup-feedback-loop');
-  const body = await readFile(join(skill, 'SKILL.md'), 'utf8');
-  expect(body).toContain('](references/agent-instructions.md)');
-  expect(existsSync(join(skill, 'references/agent-instructions.md'))).toBe(true);
   const marketplace: unknown = JSON.parse(
     await readFile(join(root, '.claude-plugin/marketplace.json'), 'utf8'),
   );
@@ -296,20 +254,10 @@ test('スキルの手順はエージェントへの指示の手順書へリン�
   }
 });
 
-test('変更履歴の先頭のバージョンは、プラグインのバージョンと同じで、releaseへのリンクを持つ', async () => {
-  const root = join(import.meta.dir, '..');
-  const plugin = pluginManifest();
-  const lines = (await readFile(join(root, 'CHANGELOG.md'), 'utf8')).split('\n');
-  // バージョンの見出しは「## [0.4.0] - 2026-11-12」の形で、新しいバージョンを上に書く。
-  const latest = lines.find((line) => line.startsWith('## '));
-  expect(
-    latest?.replace(/\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD'),
-    `CHANGELOG.mdの先頭のバージョンの見出しを「## [${plugin.version}] - 日付」の形にし、このバージョンの変更を書いてください`,
-  ).toBe(`## [${plugin.version}] - YYYY-MM-DD`);
-  expect(
-    lines,
-    'CHANGELOG.mdの末尾に、このバージョンの見出しが指すreleaseへのリンクの定義を足してください',
-  ).toContain(`[${plugin.version}]: ${plugin.repository}/releases/tag/v${plugin.version}`);
+test('変更履歴の先頭のバージョンはプラグインのバージョンと一致する', async () => {
+  const changelog = await readFile(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  const latest = changelog.split('\n').find((line) => line.startsWith('## '));
+  expect(latest).toBe(`## ${pluginManifest().version}`);
 });
 
 for (const { version, expected } of [
@@ -708,9 +656,10 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
-    await writeFile(join(root, skillPath, 'references/tools.md'), '手で編集した\n');
+    const procedure = join(root, skillPath, 'references/improve-tests.md');
+    await writeFile(procedure, '更新した改善手順\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
-    await writeFile(join(root, skillPath, 'references/collect.md'), '<!-- 生成元 -->\n');
+    await writeFile(join(root, skillPath, 'references/collect.md'), '新しい手順\n');
     await writeFile(
       join(root, 'plugins/setup-feedback-loop/hooks/commit-hook.mjs'),
       '// 手で編集した\n',
@@ -719,12 +668,13 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
     expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
-    expect(checkedLines).toContain('正本と食い違う生成物: references/tools.md');
+    expect(checkedLines).toContain(
+      '生成物と食い違う導入版: scripts/feedback-loop/improve-tests.md',
+    );
     expect(checkedLines).toContain(
       '正本と食い違う生成物: plugins/setup-feedback-loop/hooks/commit-hook.mjs',
     );
     expect(checkedLines).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(checkedLines).toContain('生成対象外のファイル: references/collect.md');
     expect(checkedLines).toContain(
       '生成物が正本と一致しません。bun run build:feedback-loopで再生成してください',
     );
@@ -732,11 +682,14 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
       '// 手で編集した\n',
     );
 
-    // 再生成は、正本から外れたreferences/を消し、scripts/の余分なファイルは報告だけする。
     const regenerated = build(root);
     expect(regenerated.code).toBe(1);
     expect(regenerated.stderr.split('\n')).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(existsSync(join(root, skillPath, 'references/collect.md'))).toBe(false);
+    expect(await readFile(join(root, skillPath, 'references/collect.md'), 'utf8')).toBe(
+      '新しい手順\n',
+    );
+    expect(await readFile(procedure, 'utf8')).toBe('更新した改善手順\n');
+    expect(await readFile(join(root, improveTestsPath), 'utf8')).toBe('更新した改善手順\n');
   });
 });
 

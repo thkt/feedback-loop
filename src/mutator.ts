@@ -43,7 +43,7 @@ const mutatorTestVariables = new Set([
   'MUTATOR_WATCH_PARENT',
 ]);
 const wrappingGuide =
-  'references/contract.mdの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
+  'setup-feedback-loopスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
 
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');

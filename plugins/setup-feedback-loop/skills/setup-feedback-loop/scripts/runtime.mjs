@@ -330,13 +330,6 @@ import { join as join7 } from "node:path";
 import assert4 from "node:assert/strict";
 import { existsSync as existsSync4, realpathSync, statSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve2, sep as sep3 } from "node:path";
-function configEntries(value, key, read) {
-  assert4(Array.isArray(value), `${key}配列が必要です`);
-  return value.map((row) => {
-    assertObject(row);
-    return read(row);
-  });
-}
 function readConfig(root) {
   const value = readObject(join6(root, ".feedback-loop.json"));
   const {
@@ -353,7 +346,7 @@ function readConfig(root) {
     allowSkipped = true,
     mutation = true,
     commitHook = true,
-    assurance: assuranceValue = [],
+    assurance = [],
     dependencies: dependenciesValue = [],
     ...unknown
   } = value;
@@ -380,12 +373,12 @@ function readConfig(root) {
   assert4(runner === "bun" || value.bunWorkers === undefined, "VitestにはbunWorkersを指定できません");
   const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
   assert4(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください");
-  const assurance = configEntries(assuranceValue, "assurance", ({ path, reason }) => {
-    assert4(typeof path === "string" && nonblank(reason), "assuranceにはpathと指定理由が必要です");
-    assertRepoRelativePath(path);
-    return { path, reason };
-  });
-  const dependencies = configEntries(dependenciesValue, "dependencies", ({ inputs, tests }) => {
+  assertStringArray(assurance, "assurance");
+  assurance.forEach(assertRepoRelativePath);
+  assert4(Array.isArray(dependenciesValue), "dependencies配列が必要です");
+  const dependencies = dependenciesValue.map((entry) => {
+    assertObject(entry);
+    const { inputs, tests } = entry;
     assertStringArray(inputs, "dependenciesのinputs");
     assertStringArray(tests, "dependenciesのtests");
     assert4(inputs.length > 0 && tests.length > 0, "依存対応は空にできません");
@@ -428,7 +421,7 @@ function matchesAny(path, globs) {
 }
 var mutantsRecordFile = "mutator.accepted.json";
 function isAssurance(path, config) {
-  return config.assurance.some((entry) => entry.path === path);
+  return config.assurance.includes(path);
 }
 function mappedTests(path, config) {
   return config.dependencies.filter((entry) => matchesAny(path, entry.inputs)).flatMap((entry) => entry.tests);
@@ -558,7 +551,7 @@ async function classification(root, config, run) {
   if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path))) {
     assert5.fail(mismatchDiagnostic(root, config, actual, expected));
   }
-  const assurance = new Set(config.assurance.map((item) => item.path));
+  const assurance = new Set(config.assurance);
   assert5(assurance.size === config.assurance.length, "assurance指定が重複しています");
   assert5([...assurance].every((path) => inExpected.has(path)), "assuranceに存在しないテストか集合外の指定があります");
   assert5(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "依存対応に集合外のテストがあります");
@@ -1297,10 +1290,7 @@ async function runVitestTests(ctx) {
   assertObject(installed.bin);
   assert9(typeof installed.bin.vitest === "string", "Vitestの公開CLIがありません");
   const cli = join11(dirname5(packagePath), installed.bin.vitest);
-  const exclude = config.assurance.flatMap((entry) => [
-    "--exclude",
-    excludePattern(root, entry.path)
-  ]);
+  const exclude = config.assurance.flatMap((path) => ["--exclude", excludePattern(root, path)]);
   const env = { ...process.env };
   const selected = await selectVitest(ctx, require2.resolve("vitest/node"));
   return runSelection(selected, async (ready) => {
@@ -1742,7 +1732,7 @@ var mutatorTestVariables = new Set([
   "MUTATOR_HIT_LIMIT",
   "MUTATOR_WATCH_PARENT"
 ]);
-var wrappingGuide = "references/contract.mdの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
+var wrappingGuide = "setup-feedback-loopスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください";
 function escapeGlob(path) {
   return path.replace(/[*?[\]{}()]/g, "[$&]");
 }

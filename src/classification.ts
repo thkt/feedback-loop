@@ -171,7 +171,7 @@ export async function classification(root: string, config: FeedbackConfig, run: 
   if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path))) {
     assert.fail(mismatchDiagnostic(root, config, actual, expected));
   }
-  const assurance = new Set(config.assurance.map((item) => item.path));
+  const assurance = new Set(config.assurance);
   assert(assurance.size === config.assurance.length, 'assurance指定が重複しています');
   assert(
     [...assurance].every((path) => inExpected.has(path)),

@@ -1,5 +1,3 @@
-<!-- 生成元: thkt/feedback-loop references/tools.md。直接編集せず、正本を変更して再生成してください -->
-
 # ツールの選定と静的検査
 
 | 既存構成 | 選び方 |
@@ -15,8 +13,11 @@
 
 依存は対象repoのdevDependenciesへ固定バージョンで置く。スキルのnode_modules、グローバルツール、毎回取得する最新版に日常実行を依存させない。runtime付属機能にはruntimeの固定を使う。npmは既存package-lock、pnpmは既存pnpm-lock、Bunは既存Bun lockを更新し、通常の固定依存インストールから起動を確認する。
 
-formatは、対応する変更ファイルへ書込みなしで実行する。変更ファイルは、`apply`が配置する実行部の`changed`でコマンドへ渡す。書き方、比較元、導入したブランチでの確かめ方、診断は[変更したファイルをコマンドへ渡す](contract.md#変更したファイルをコマンドへ渡す)にある。独自のscriptで変更ファイルを集める場合も、`changed`と同じ条件を満たす。
+## 変更ファイルに整形検査をかける
 
+対象packageのscriptから `node scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- prettier --check` のように呼ぶ。Bunテストでは実行系を `bun` にする。formatterは書き込みなしで実行する。flat configのESLintで無視対象を明示した警告が出る場合は `--no-warn-ignored` を付ける。
+
+導入したブランチで、対象が0件のときにコマンドを実行しないことを確かめるには、導入の変更をcommitし、scriptの呼び出しの最初の`--`の前に`--base HEAD`を足して直接実行する。
 
 lintのファイル内規則だけを変更ファイルへ限定する。型・importの検査、型検査、fallowの参照関係は、変更ファイルだけへ狭めない。安全な限定を確認できなければ全件のまま接続する。fallowの重複・複雑度等の追加レポートは個別に採否を決め、全機能を必須化しない。
 
@@ -38,6 +39,6 @@ Bunを日常実行に使うrepoでは、固定したBunの`bun check --no-script
 
 ### 準備処理か反復コマンドへ接続する
 
-型検査は[CLIと設定](contract.md#ファイルの配置と接続)の置き分けに従って置く。必要なcodegen等があるrepoでは、生成後に型検査が走る順序を保つ。依存の照合や環境変数等の既存処理も保ち、通常check・CIの検査範囲を狭めない。
+codegenが必要なら生成後に型検査を実行する。
 
 記録器`record-modules.ts`はBunの型定義を使う。対象repoに`@types/bun`がない場合、記録器を型検査の対象へ入れると型エラーになる。記録器を型検査から外す場合は、生成元で型検査済みであることを確認する。記録器も型検査する場合は、`@types/bun`を固定Bunと同じバージョンで導入し、その追加を依存の変更として扱う。

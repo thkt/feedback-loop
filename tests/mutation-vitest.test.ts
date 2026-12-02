@@ -50,7 +50,7 @@ test('must-not-run', () => expect(isAdult(1)).toBe('never'));
 const repoConfig = {
   ...vitestConfig(config),
   testArgs: [],
-  assurance: [{ path: 'test/assurance.test.ts', reason: '資源解放の確認' }],
+  assurance: ['test/assurance.test.ts'],
   prepare: [process.execPath, 'scripts/prepare.ts'],
 };
 
@@ -130,10 +130,7 @@ const assuranceFiles = {
   ...vitestFiles,
   '.feedback-loop.json': JSON.stringify({
     ...repoConfig,
-    assurance: [
-      { path: 'test/assurance.test.ts', reason: '足し算の結果の確認' },
-      { path: 'test/excluded.test.ts', reason: '設定のexcludeで外したassurance' },
-    ],
+    assurance: ['test/assurance.test.ts', 'test/excluded.test.ts'],
   }),
   'vitest.config.ts': `import { defineConfig } from 'vitest/config';
 export default defineConfig({ test: { exclude: ['test/excluded.test.ts', '**/node_modules/**'] } });
@@ -353,10 +350,7 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
       ...vitestFiles,
       '.feedback-loop.json': JSON.stringify({
         ...repoConfig,
-        assurance: ['a', 'b', 'rules', 'assurance'].map((name) => ({
-          path: `test/${name}.test.ts`,
-          reason: '全候補をassuranceへ分類する対照',
-        })),
+        assurance: ['a', 'b', 'rules', 'assurance'].map((name) => `test/${name}.test.ts`),
       }),
     },
     async (f) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
@@ -53,6 +53,14 @@ function skillDir() {
     assert(
       spawnSync('git', ['rev-parse', '--git-dir'], { cwd: root }).status !== 0,
       `スキルの置き場がGit checkoutの中にあります: ${root}`,
+    );
+    cpSync(
+      resolve(
+        import.meta.dir,
+        '../../plugins/setup-feedback-loop/skills/setup-feedback-loop/references',
+      ),
+      join(root, 'references'),
+      { recursive: true },
     );
     for (const [path, body] of await generate()) {
       mkdirSync(dirname(join(root, path)), { recursive: true });

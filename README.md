@@ -14,9 +14,9 @@ claude plugin marketplace add thkt/feedback-loop
 claude plugin install setup-feedback-loop@feedback-loop
 ```
 
-導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。手順と呼び出し仕様は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)と[references](references/contract.md)にあります。
+導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)にあります。
 
-プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
+プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
 
 ## Codex へ導入する
 
@@ -28,7 +28,7 @@ codex plugin marketplace add thkt/feedback-loop
 codex plugin add setup-feedback-loop@feedback-loop
 ```
 
-導入後は、対象 repo の Codex で`$setup-feedback-loop`を呼びます。サンドボックスの扱いは[Codex のサンドボックス](references/agent-instructions.md#codexのサンドボックス)にあります。
+導入後は、対象 repo の Codex で`$setup-feedback-loop`を呼びます。動作確認は[導入手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入したブランチで動作を確かめる)に従います。
 
 `improve-tests`スキルも、対象 repo の Codex で`$improve-tests`として呼べます。
 
@@ -56,7 +56,7 @@ codex plugin marketplace upgrade feedback-loop
 codex plugin add setup-feedback-loop@feedback-loop
 ```
 
-プラグインを更新しても、対象 repo の`scripts/feedback-loop/`は古いバージョンのままです。対象 repo で`setup-feedback-loop`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](references/contract.md#ファイルの配置と接続)を実行し、`package.json`の scripts との差分を表示します。
+プラグインを更新しても、対象 repo の`scripts/feedback-loop/`は古いバージョンのままです。対象 repo で`setup-feedback-loop`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
 
 ## 導入後の対象 repo
 
@@ -65,7 +65,7 @@ codex plugin add setup-feedback-loop@feedback-loop
 - quality：品質担保のためのテスト。コードが約束する振る舞い（要求、入出力、公開契約など）が変更で壊れていないかを確かめる。全体 check のテストは既定ですべて quality になる
 - assurance：安心のためのテスト。中断や環境障害などの異常時にも壊れないことを確かめる。`check:affected`の実行対象には選ばないが、全体 check と CI では必ず実行する
 
-assurance は、`setup-feedback-loop`スキルを実行したエージェントが内容を読んで判断し、理由を添えて`.feedback-loop.json`に指定します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
+assurance は、`setup-feedback-loop`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.feedback-loop.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
 
 スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。そのうえで、対象 repo へ次のものを置きます。
 
@@ -89,19 +89,21 @@ assurance は、`setup-feedback-loop`スキルを実行したエージェント�
 
 プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.feedback-loop.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
 
-hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。hook が動かない場合と切り方の詳細は[commit の前の PreToolUse hook](references/agent-instructions.md#commitの前のpretooluse-hook)にあります。
+hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
 ## 開発
+
+CIは `proofs/*.lean` のモデルを検証します。モデルとTypeScript実装の対応は手作業で確認します。
 
 | 置き場所 | 内容 |
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
-| `references/` | 手順書の正本 |
-| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance は`.feedback-loop.json`に理由付きで登録する |
+| [導入スキルのreferences](plugins/setup-feedback-loop/skills/setup-feedback-loop/references) | 手順書の正本 |
+| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.feedback-loop.json`に登録する |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`feedback-loop/`はこの repo へ`apply`で配置した導入版 |
-| `plugins/setup-feedback-loop/` | プラグイン。`scripts/`と`references/`は生成物 |
+| `plugins/setup-feedback-loop/` | プラグイン。スキルの`scripts/`は生成物 |
 
-正本を変更したら`bun run build:feedback-loop`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
+`src/`または改善手順の正本（`improve-tests.md`）を変更したら`bun run build:feedback-loop`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
 
 テストファイルを個別に実行するときは、`bun run test:file ./tests/<ファイル名>`を使います。`bun test`を直接呼ぶと Bun の既定の 5 秒で動き、ほかの処理と並行して走るとテストが時間切れになります。
 

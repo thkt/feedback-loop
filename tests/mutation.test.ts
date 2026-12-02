@@ -61,10 +61,7 @@ const failing = `${header}test('never', () => expect(1).toBe(2));\n`;
 
 const mutationConfig = {
   ...mutatorConfig,
-  assurance: [
-    { path: 'test/assurance.test.ts', reason: '資源解放の確認' },
-    { path: 'test/.hidden.test.ts', reason: '名前が.で始まるassuranceの確認' },
-  ],
+  assurance: ['test/assurance.test.ts', 'test/.hidden.test.ts'],
   prepare: [process.execPath, 'scripts/prepare.ts'],
 };
 
@@ -400,7 +397,7 @@ const assuranceFiles = {
   ...mutatorFiles,
   '.feedback-loop.json': JSON.stringify({
     ...mutatorConfig,
-    assurance: [{ path: 'test/assurance.test.ts', reason: '足し算の結果の確認' }],
+    assurance: ['test/assurance.test.ts'],
   }),
   'src/rules.ts': rulesSource,
   'test/rules.test.ts': `${header}import { isAdult, label } from '../src/rules.ts';
@@ -550,9 +547,7 @@ test('prepareが失敗するか、qualityが0件なら、mutatorを起こさず�
     await writeFile(join(f.repo, 'scripts/prepare.ts'), mutationFiles['scripts/prepare.ts']);
     await writeConfig(f, {
       ...mutationConfig,
-      assurance: Object.keys(mutationFiles)
-        .filter((path) => /^test\/[^/]+\.test\.ts$/.test(path))
-        .map((path) => ({ path, reason: '全候補をassuranceへ分類する対照' })),
+      assurance: Object.keys(mutationFiles).filter((path) => /^test\/[^/]+\.test\.ts$/.test(path)),
     });
     const empty = expectFailure(mutation(f, ['src/rules.ts']));
     expect(empty.stdout).toBe('');

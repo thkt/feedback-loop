@@ -315,12 +315,12 @@ for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
 
 const duplicateAssurance = {
   ...config,
-  assurance: [
-    { path: 'test/assurance.test.ts', reason: '資源解放の確認' },
-    { path: 'test/assurance.test.ts', reason: '資源解放の確認' },
-  ],
+  assurance: ['test/assurance.test.ts', 'test/assurance.test.ts'],
 };
-const emptyReason = { ...config, assurance: [{ path: 'test/assurance.test.ts', reason: '   ' }] };
+const legacyAssurance = {
+  ...config,
+  assurance: [{ path: 'test/assurance.test.ts', reason: '中断時の復旧' }],
+};
 
 // 設定の検査は、分類検査と関連実行で同じ処理を通る。関連実行の行は、テストへ進まないことを確かめる。
 for (const { scenario, command, changed, diagnostic } of [
@@ -339,14 +339,14 @@ for (const { scenario, command, changed, diagnostic } of [
   {
     scenario: 'outside',
     command: 'check:classification',
-    changed: { ...config, assurance: [{ path: 'src/input.ts', reason: '資源解放の確認' }] },
+    changed: { ...config, assurance: ['src/input.ts'] },
     diagnostic: 'assuranceに存在しないテストか集合外の指定があります',
   },
   {
-    scenario: 'empty-reason',
+    scenario: 'legacy-assurance',
     command: 'check:classification',
-    changed: emptyReason,
-    diagnostic: 'assuranceにはpathと指定理由が必要です',
+    changed: legacyAssurance,
+    diagnostic: 'assuranceは空でない文字列の配列で指定してください',
   },
   {
     // 集合内のテストと並べても、集合外のテストが1つあれば拒否する。
@@ -472,10 +472,10 @@ for (const { scenario, changed, packageJson, diagnostic } of [
     diagnostic: 'assurance指定が重複しています',
   },
   {
-    scenario: 'empty-reason',
-    changed: { ...config, assurance: [{ path: 'test/assurance.test.ts', reason: '' }] },
+    scenario: 'legacy-assurance',
+    changed: legacyAssurance,
     packageJson: files['package.json'],
-    diagnostic: '指定理由が必要です',
+    diagnostic: 'assuranceは空でない文字列の配列で指定してください',
   },
   {
     scenario: 'command-conflict',

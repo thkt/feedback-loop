@@ -61,7 +61,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
     };
     const config = {
       ...batchConfig,
-      assurance: [{ path: 'test/assurance.test.ts', reason: '資源の後始末だけを確認する対照' }],
+      assurance: ['test/assurance.test.ts'],
       prepare,
       bunArgs: ['--no-env-file'],
       testArgs: [],
