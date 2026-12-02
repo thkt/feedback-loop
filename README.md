@@ -16,7 +16,7 @@ claude plugin install setup-feedback-loop@feedback-loop
 
 導入後は、対象 repo の Claude Code で`setup-feedback-loop`スキルを呼びます。導入手順は[スキル本体](plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md)にあります。
 
-プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
+プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-feedback-loop/skills/setup-feedback-loop/references/improve-tests.md)`scripts/feedback-loop/improve-tests.md`に従います。
 
 ## Codex へ導入する
 
@@ -98,12 +98,12 @@ CIは `proofs/*.lean` のモデルを検証します。モデルとTypeScript実
 | 置き場所 | 内容 |
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
-| `references/` | 手順書の正本 |
+| [導入スキルのreferences](plugins/setup-feedback-loop/skills/setup-feedback-loop/references) | 手順書の正本 |
 | `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.feedback-loop.json`に登録する |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`feedback-loop/`はこの repo へ`apply`で配置した導入版 |
-| `plugins/setup-feedback-loop/` | プラグイン。`scripts/`と`references/`は生成物 |
+| `plugins/setup-feedback-loop/` | プラグイン。スキルの`scripts/`は生成物 |
 
-正本を変更したら`bun run build:feedback-loop`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
+`src/`または改善手順の正本（`improve-tests.md`）を変更したら`bun run build:feedback-loop`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
 
 テストファイルを個別に実行するときは、`bun run test:file ./tests/<ファイル名>`を使います。`bun test`を直接呼ぶと Bun の既定の 5 秒で動き、ほかの処理と並行して走るとテストが時間切れになります。
 

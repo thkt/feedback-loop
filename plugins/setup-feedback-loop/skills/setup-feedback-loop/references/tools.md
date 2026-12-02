@@ -1,5 +1,3 @@
-<!-- 生成元: thkt/feedback-loop references/tools.md。直接編集せず、正本を変更して再生成してください -->
-
 # ツールの選定と静的検査
 
 | 既存構成 | 選び方 |

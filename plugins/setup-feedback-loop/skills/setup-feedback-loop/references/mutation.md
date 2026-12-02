@@ -1,5 +1,3 @@
-<!-- 生成元: thkt/feedback-loop references/mutation.md。直接編集せず、正本を変更して再生成してください -->
-
 # テスト改善を定期実行する
 
 CIやスケジュールから、導入先の `scripts/feedback-loop/improve-tests.md` をエージェントに渡す。

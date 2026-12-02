@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   generatedVersion,
@@ -20,7 +20,6 @@ const banner =
 const pluginDirectory = 'plugins/setup-feedback-loop';
 const skill = `${pluginDirectory}/skills/setup-feedback-loop`;
 const commitHookPath = 'hooks/commit-hook.mjs';
-const references = ['improve-tests.md', 'mutation.md', 'runners.md', 'tools.md'];
 
 async function bundle(entry: string, target: 'bun' | 'node', define: Record<string, string> = {}) {
   const { outputs } = await Bun.build({
@@ -73,14 +72,6 @@ export async function generate() {
   for (const name of ['record-modules.ts', 'mutation-preload.ts']) {
     files.set(`scripts/${name}`, header + readFileSync(join(repoRoot, 'src', name), 'utf8'));
   }
-  for (const name of references) {
-    const source = `references/${name}`;
-    files.set(
-      source,
-      `<!-- 生成元: thkt/feedback-loop ${source}。直接編集せず、正本を変更して再生成してください -->\n\n` +
-        readFileSync(join(repoRoot, source), 'utf8'),
-    );
-  }
   return files;
 }
 
@@ -103,32 +94,20 @@ function syncFiles(root: string, check: boolean, files: Iterable<readonly [strin
 /** 生成物を書き出す。checkでは書かずに、正本との食い違いを返す。 */
 function sync(root: string, check: boolean, files: Map<string, string>) {
   const stale = syncFiles(root, check, files);
-  // scripts/の余分なファイルは報告し、正本から外れたreferences/は再生成時に削除します。
-  const extra = ['scripts', 'references'].flatMap((dir) =>
-    scanPaths(
-      dir + '/',
-      (prefix) => {
-        const directory = resolve(root, prefix);
-        return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
-      },
-      () => true,
-    ).filter((path) => {
-      if (files.has(path)) {
-        return false;
-      }
-      if (check || dir === 'scripts') {
-        return true;
-      }
-      rmSync(join(root, path));
-      return false;
-    }),
-  );
+  const extra = scanPaths(
+    'scripts/',
+    (prefix) => {
+      const directory = resolve(root, prefix);
+      return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
+    },
+    () => true,
+  ).filter((path) => !files.has(path));
   return { stale, extra };
 }
 
 function syncInstalled(root: string, check: boolean, files: Map<string, string>) {
   const expected = installedFiles(
-    (path) => files.get(path) ?? assert.fail(`生成物がありません: ${path}`),
+    (path) => files.get(path) ?? readFileSync(join(root, skill, path), 'utf8'),
     'bun',
     'bun',
     readConfig(root).mutation,
@@ -143,7 +122,8 @@ if (import.meta.main) {
     console.error(`未対応の引数: ${JSON.stringify(args)}`);
     process.exit(1);
   }
-  const { stale, extra } = sync(join(repoRoot, skill), check, await generate());
+  const files = await generate();
+  const { stale, extra } = sync(join(repoRoot, skill), check, files);
   const hook = `${pluginDirectory}/${commitHookPath}`;
   stale.push(...syncFiles(repoRoot, check, [[hook, await generateCommitHook()]]));
   for (const path of stale) {
@@ -160,7 +140,7 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   }
-  const installed = syncInstalled(repoRoot, check, await generate());
+  const installed = syncInstalled(repoRoot, check, files);
   for (const path of installed) {
     console.error(`${check ? '生成物と食い違う導入版' : '生成'}: ${path}`);
   }

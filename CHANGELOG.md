@@ -371,7 +371,7 @@ setup-feedback-loop プラグインのバージョンごとに、導入済みの
 
 - lockfile を workspace のルートに置く構成で、サブパッケージへ導入できます。`--repo`のディレクトリに lockfile も`packageManager`もなければ、Git のルートまでの祖先のうち、lockfile があるいちばん近いディレクトリで package manager を判定します。0.4.1 までは`packageManager`が`null`になり、`install`と`apply`が止まっていました（[#148]）
 - `check:affected`が、引数`--base <参照>`を受け取ります。その実行だけ、指定した参照を比較元にします。導入したブランチでは、導入の変更を commit してから`--base HEAD`を付けると、取り込む前に、変更に関わる quality だけが選ばれることを確かめられます。npm では`npm run check:affected -- --base HEAD`、pnpm と Bun では`--`を付けない形で渡します（[#149]）
-- 実行部に、変更したファイルをコマンドへ渡す操作`changed`を足しました。`node scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- eslint --max-warnings 0`のように、lint や formatter を変更したファイルだけへ実行します。対象が 0 件ならコマンドを実行しません。`apply`は script を接続しないため、`check:affected`の値と同じ実行系で package script へ書きます。書き方は[変更ファイルに整形検査をかける](references/tools.md#変更ファイルに整形検査をかける)にあります（[#152]）
+- 実行部に、変更したファイルをコマンドへ渡す操作`changed`を足しました。`node scripts/feedback-loop/runtime.mjs changed --ext .ts,.tsx -- eslint --max-warnings 0`のように、lint や formatter を変更したファイルだけへ実行します。対象が 0 件ならコマンドを実行しません。`apply`は script を接続しないため、`check:affected`の値と同じ実行系で package script へ書きます。書き方は[変更ファイルに整形検査をかける](plugins/setup-feedback-loop/skills/setup-feedback-loop/references/tools.md#変更ファイルに整形検査をかける)にあります（[#152]）
 
 ### 挙動の変更
 
@@ -465,7 +465,7 @@ assurance のテストは、helper と一緒に直すことが多くあります
 
 assurance のテストだけが import するファイルを、quality のテストが import 文以外の方法で使っている repo では、そのファイルの変更で quality が選ばれなくなります。ファイル読込み、子プロセス、`require`、実行時に組み立てたパスの import がこれに当たります。変更前は全 quality を実行していました。
 
-該当する場合は、`.feedback-loop.json`の`dependencies`で、そのファイルと quality のテストの対応を指定してください。書き方は[`references/runners.md`の「関連選択を補う」](references/runners.md#関連選択を補う)にあります。
+該当する場合は、`.feedback-loop.json`の`dependencies`で、そのファイルと quality のテストの対応を指定してください。書き方は[`references/runners.md`の「関連選択を補う」](plugins/setup-feedback-loop/skills/setup-feedback-loop/references/runners.md#関連選択を補う)にあります。
 
 ### 文書
 

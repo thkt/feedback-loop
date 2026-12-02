@@ -16,7 +16,6 @@
   "dependencies": [
     {
       "inputs": [
-        "references/*.md",
         "plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md",
         "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/*.md"
       ],

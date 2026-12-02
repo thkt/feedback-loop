@@ -110,12 +110,9 @@ test('improve-testsスキルが従わせる手順のパスは、applyが導入�
   }
 });
 
-test('手順書・SKILL.md・READMEのリンクは、正本でも同梱先でも、実在するファイルとその見出しを指す', async () => {
+test('手順書・SKILL.md・READMEのリンクは、実在するファイルとその見出しを指す', async () => {
   const skill = join(pluginSkills, 'setup-feedback-loop');
   const sources = [
-    ...(await readdir(join(repoRoot, 'references'))).map((name) =>
-      join(repoRoot, 'references', name),
-    ),
     ...(await readdir(join(skill, 'references'))).map((name) => join(skill, 'references', name)),
     ...(await skillDirectories()).map((name) => join(pluginSkills, name, 'SKILL.md')),
     join(repoRoot, 'README.md'),
@@ -669,9 +666,10 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
-    await writeFile(join(root, skillPath, 'references/tools.md'), '手で編集した\n');
+    const procedure = join(root, skillPath, 'references/improve-tests.md');
+    await writeFile(procedure, '更新した改善手順\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
-    await writeFile(join(root, skillPath, 'references/collect.md'), '<!-- 生成元 -->\n');
+    await writeFile(join(root, skillPath, 'references/collect.md'), '新しい手順\n');
     await writeFile(
       join(root, 'plugins/setup-feedback-loop/hooks/commit-hook.mjs'),
       '// 手で編集した\n',
@@ -680,12 +678,13 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
     expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
-    expect(checkedLines).toContain('正本と食い違う生成物: references/tools.md');
+    expect(checkedLines).toContain(
+      '生成物と食い違う導入版: scripts/feedback-loop/improve-tests.md',
+    );
     expect(checkedLines).toContain(
       '正本と食い違う生成物: plugins/setup-feedback-loop/hooks/commit-hook.mjs',
     );
     expect(checkedLines).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(checkedLines).toContain('生成対象外のファイル: references/collect.md');
     expect(checkedLines).toContain(
       '生成物が正本と一致しません。bun run build:feedback-loopで再生成してください',
     );
@@ -693,11 +692,14 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
       '// 手で編集した\n',
     );
 
-    // 再生成は、正本から外れたreferences/を消し、scripts/の余分なファイルは報告だけする。
     const regenerated = build(root);
     expect(regenerated.code).toBe(1);
     expect(regenerated.stderr.split('\n')).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(existsSync(join(root, skillPath, 'references/collect.md'))).toBe(false);
+    expect(await readFile(join(root, skillPath, 'references/collect.md'), 'utf8')).toBe(
+      '新しい手順\n',
+    );
+    expect(await readFile(procedure, 'utf8')).toBe('更新した改善手順\n');
+    expect(await readFile(join(root, improveTestsPath), 'utf8')).toBe('更新した改善手順\n');
   });
 });
 
