@@ -3,64 +3,46 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { FeedbackConfig } from './config.ts';
 import { excludePattern } from './vitest.ts';
+import { optionValues } from './values.ts';
 
-const projectsMessage = 'test.projects を持つ Vitest の設定では、mutation を使えません';
-const includeSourceMessage = 'test.includeSource を持つ Vitest の設定では、mutation を使えません';
-
-const configFlags = ['--config', '-c'];
 const configNames = ['vitest.config', 'vite.config'];
 const configExtensions = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
 
-function configFromTestArgs(testArgs: string[]) {
-  let value: string | undefined;
-  for (const [index, arg] of testArgs.entries()) {
-    const flag = configFlags.find((name) => arg === name || arg.startsWith(`${name}=`));
-    if (flag === undefined) {
-      continue;
-    }
-    value = arg === flag ? testArgs[index + 1] : arg.slice(flag.length + 1);
+export function vitestRunnerArgs(root: string, config: FeedbackConfig) {
+  let given: string | undefined;
+  for (const { name, value } of optionValues(config.testArgs, '--config', '-c')) {
     assert(
-      value !== undefined && value !== '' && !value.startsWith('-'),
-      `testArgs の ${flag} に、Vitest の設定ファイルのパスがありません`,
+      value && !value.startsWith('-'),
+      `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`,
     );
+    given = value;
   }
-  return value;
-}
-
-function foundVitestConfig(root: string) {
-  return configNames
-    .flatMap((name) => configExtensions.map((extension) => join(root, `${name}.${extension}`)))
-    .find((path) => existsSync(path));
-}
-
-function generatedConfig(repoConfig: string | undefined, include: string[]) {
-  const load =
-    repoConfig === undefined
-      ? 'const loaded = {};\n'
-      : `import loaded from ${JSON.stringify(repoConfig)};\n`;
-  return `${load}export default async (env) => {
+  return (tests: string[], directory: string) => {
+    const repoConfig =
+      given === undefined
+        ? configNames
+            .flatMap((name) => configExtensions.map((ext) => join(root, name + '.' + ext)))
+            .find((path) => existsSync(path))
+        : resolve(root, given);
+    const file = join(directory, 'vitest.config.mjs');
+    const include = tests.map((path) => excludePattern(root, path));
+    const load =
+      repoConfig === undefined
+        ? 'const loaded = {};\n'
+        : `import loaded from ${JSON.stringify(repoConfig)};\n`;
+    writeFileSync(
+      file,
+      `${load}export default async (env) => {
   const resolved = (await (typeof loaded === 'function' ? loaded(env) : loaded)) ?? {};
   if (resolved.test?.projects !== undefined) {
-    throw new Error(${JSON.stringify(projectsMessage)});
+    throw new Error("test.projects を持つ Vitest の設定では、mutation を使えません");
   }
   if ((resolved.test?.includeSource ?? []).length > 0) {
-    throw new Error(${JSON.stringify(includeSourceMessage)});
+    throw new Error("test.includeSource を持つ Vitest の設定では、mutation を使えません");
   }
   return { ...resolved, test: { ...resolved.test, include: ${JSON.stringify(include)} } };
 };
-`;
-}
-
-export function vitestRunnerArgs(root: string, config: FeedbackConfig) {
-  const given = configFromTestArgs(config.testArgs);
-  return (tests: string[], directory: string) => {
-    const file = join(directory, 'vitest.config.mjs');
-    writeFileSync(
-      file,
-      generatedConfig(
-        given === undefined ? foundVitestConfig(root) : resolve(root, given),
-        tests.map((path) => excludePattern(root, path)),
-      ),
+`,
     );
     return ['--runner', 'vitest', '--config', file];
   };

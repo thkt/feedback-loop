@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { defaultBase, gitOutput } from './git.ts';
 import { packageManagers } from './installed.ts';
-import { ancestorLockfiles, fromRoot, lockfilesIn } from './lockfiles.ts';
+import { nearestLockfiles } from './lockfiles.ts';
 import type { PackageManager } from './installed.ts';
-import { assertObject, errorMessage, stringRecord } from './values.ts';
+import { optionalObject, isRecord, readObject, errorMessage, stringRecord } from './values.ts';
 
 /** rootを含むGit checkoutのルート。gitはリンクを解決したパスを返すため、比べる側も解決したパスを使う。 */
 export function gitRoot(root: string) {
@@ -19,107 +19,70 @@ type DetectedManager =
   | { packageManager: PackageManager; inherited?: Inherited }
   | { packageManager: null; reason: string };
 
-type Hints = { names: string[] } | { reason: string };
+const rejectedManager = (reason: string) => ({ packageManager: null, reason });
 
-// packageManagerの値とlockfileが指すpackage managerの名前。sourceは、診断に書くpackage.jsonのパスである。
-function hintsOf(
-  declared: unknown,
-  lockfiles: ReturnType<typeof lockfilesIn>,
-  source: string,
-): Hints {
-  const names: string[] = lockfiles.map(({ manager }) => manager);
-  if (typeof declared === 'string') {
-    const name = declared.split('@')[0];
-    if (!name) {
-      return {
-        reason: `${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`,
-      };
-    }
-    names.unshift(name);
-  }
-  return { names: [...new Set(names)] };
-}
-
-// directoryのpackage.jsonが指定するpackageManager。package.jsonがなければundefinedを返す。
-function declaredIn(directory: string, source: string): unknown {
-  const path = join(directory, 'package.json');
-  if (!existsSync(path)) {
-    return undefined;
-  }
-  try {
-    const pkg: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    assertObject(pkg);
-    return pkg.packageManager;
-  } catch (error) {
-    return assert.fail(`${source}を読めません: ${errorMessage(error)}`);
-  }
-}
-
-/**
- * 判定に使う名前と、その出どころ。rootにpackageManagerもlockfileもなければ、祖先のいちばん近いlockfileと、
- * 同じディレクトリのpackageManagerを使う。inheritedは、その祖先のlockfileのパスとpackageManagerである。
- */
-function hintSource(
-  root: string,
-  top: string,
-  declared: unknown,
-): { hints: Hints; where: string; inherited?: Inherited } {
-  const local = hintsOf(declared, lockfilesIn(root), 'package.json');
-  const ancestor =
-    'names' in local && local.names.length === 0 ? ancestorLockfiles(root, top) : undefined;
-  if (ancestor === undefined) {
-    return { hints: local, where: '' };
-  }
-  const source = fromRoot(root, join(ancestor.directory, 'package.json'));
-  const declaredAbove = declaredIn(ancestor.directory, source);
-  return {
-    hints: hintsOf(declaredAbove, ancestor.lockfiles, source),
-    // 診断にそのディレクトリを書き、rootでの判定の診断と区別する。
-    where: `（${fromRoot(root, ancestor.directory)}で判定）`,
-    inherited: {
-      lockfiles: ancestor.lockfiles.map(({ name }) =>
-        fromRoot(root, join(ancestor.directory, name)),
-      ),
-      declared: declaredAbove,
-    },
-  };
-}
-
-/** 判定に使う名前が、対応するpackage managerを1つだけ指す場合に選ぶ。 */
+/** rootの宣言とlockfileを優先する。どちらもなければいちばん近い祖先のlockfileと宣言を使う。 */
 export function detectPackageManager(
   root: string,
   top: string,
-  declared: unknown,
+  localDeclaration: unknown,
 ): DetectedManager {
-  const { hints, where, inherited } = hintSource(root, top, declared);
-  if ('reason' in hints) {
-    return { packageManager: null, reason: hints.reason };
+  let declared = localDeclaration;
+  const { directory, files } = nearestLockfiles(root, typeof declared === 'string' ? root : top);
+  let source = 'package.json';
+  let where = '';
+  let inherited: Inherited | undefined;
+  if (directory !== root && files.length) {
+    const local = relative(root, directory).split(sep).join('/');
+    source = local + '/package.json';
+    const manifest = join(directory, 'package.json');
+    declared = undefined;
+    if (existsSync(manifest)) {
+      try {
+        declared = readObject(manifest).packageManager;
+      } catch (error) {
+        assert.fail(`${source}を読めません: ${errorMessage(error)}`);
+      }
+    }
+    where = `（${local}で判定）`;
+    inherited = { lockfiles: files.map((file) => file.path), declared };
   }
-  const [hint, ...others] = hints.names;
+  const names = files.map((file) => file.manager);
+  if (typeof declared === 'string') {
+    const name = declared.split('@')[0];
+    if (!name) {
+      return rejectedManager(
+        `${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`,
+      );
+    }
+    names.unshift(name);
+  }
+  const [hint, ...others] = new Set(names);
   if (hint === undefined) {
-    return {
-      packageManager: null,
-      reason: 'package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です',
-    };
+    return rejectedManager(
+      'package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です',
+    );
   }
   if (others.length > 0) {
-    return {
-      packageManager: null,
-      reason: `package managerの指定が競合しています: ${hints.names.join(', ')}${where}`,
-    };
+    return rejectedManager(
+      `package managerの指定が競合しています: ${[hint, ...others].join(', ')}${where}`,
+    );
   }
   const packageManager = packageManagers.find((manager) => manager === hint);
   return packageManager === undefined
-    ? {
-        packageManager: null,
-        reason: `${hint}には対応していません。対応するのは${packageManagers.join('・')}です${where}`,
-      }
+    ? rejectedManager(
+        `${hint}には対応していません。対応するのは${packageManagers.join('・')}です${where}`,
+      )
     : { packageManager, inherited };
 }
 
+export function packageScripts(root: string): Record<string, unknown> {
+  const pkg = optionalObject(join(root, 'package.json'));
+  return isRecord(pkg?.scripts) ? pkg.scripts : {};
+}
+
 export function inspect(root: string) {
-  const pkg: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  assertObject(pkg);
+  const pkg = readObject(join(root, 'package.json'));
   const scripts = stringRecord(pkg.scripts ?? {});
   const devDependencies = stringRecord(pkg.devDependencies ?? {});
   const dependencies = stringRecord(pkg.dependencies ?? {});
@@ -166,10 +129,9 @@ export function inspect(root: string) {
   };
 }
 
-export type Inspection = ReturnType<typeof inspect>;
-export type ManagedInspection = Inspection & { packageManager: PackageManager };
+export type ManagedInspection = ReturnType<typeof inspectManaged>;
 
-export function inspectManaged(root: string): ManagedInspection {
+export function inspectManaged(root: string) {
   const inspected = inspect(root);
   const { manager } = inspected;
   if (manager.packageManager === null) {

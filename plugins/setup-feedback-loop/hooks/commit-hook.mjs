@@ -1,187 +1,144 @@
 // 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// src/commit-hook.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync3, readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
+import { existsSync as existsSync4, realpathSync as realpathSync2 } from "node:fs";
 import { dirname as dirname2, join as join3 } from "node:path";
-
-// src/git.ts
 import { execFile, spawnSync } from "node:child_process";
-
-// src/values.ts
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function assertObject(value) {
   assert(isRecord(value), "オブジェクトが必要です");
 }
+function readJson(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+function tryRead(read) {
+  try {
+    return read();
+  } catch {
+    return;
+  }
+}
+function readObject(path) {
+  const value = readJson(path);
+  assertObject(value);
+  return value;
+}
+function optionalObject(path) {
+  return tryRead(() => readObject(path));
+}
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
-
-// src/git.ts
+var bufferLimit = 64 * 1024 * 1024;
+function gitSync(cwd, args, options) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+}
 function gitOutput(root, args, env) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env });
+  const result = gitSync(root, args, { env });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
-
-// src/inspect.ts
 import assert2 from "node:assert/strict";
-import { existsSync as existsSync2, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { join as join2, relative as relative2 } from "node:path";
-
-// src/installed.ts
+import { existsSync as existsSync3, readdirSync, realpathSync } from "node:fs";
+import { join as join2, relative as relative2, sep as sep2 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
 var installedDirectory = "scripts/feedback-loop";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
-
-// src/lockfiles.ts
-import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-var lockfileManagers = [
-  ["bun.lock", "bun"],
-  ["package-lock.json", "npm"],
-  ["yarn.lock", "yarn"],
-  ["pnpm-lock.yaml", "pnpm"]
-];
-var supportedManagers = packageManagers;
-var lockfileNames = lockfileManagers.filter(([, manager]) => supportedManagers.includes(manager)).map(([name]) => name);
-function lockfilesIn(directory) {
-  return lockfileManagers.filter(([name]) => existsSync(join(directory, name))).map(([name, manager]) => ({ name, manager }));
-}
-function ancestors(root, top) {
-  const found = [];
-  let directory = root;
-  while (directory !== top && directory.startsWith(top + sep)) {
-    directory = dirname(directory);
-    found.push(directory);
-  }
-  return found;
-}
-function ancestorLockfiles(root, top) {
-  for (const directory of ancestors(root, top)) {
-    const lockfiles = lockfilesIn(directory);
-    if (lockfiles.length > 0) {
-      return { directory, lockfiles };
+import { existsSync as existsSync2 } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+var names = {
+  bun: "bun.lock",
+  npm: "package-lock.json",
+  yarn: "yarn.lock",
+  pnpm: "pnpm-lock.yaml"
+};
+var lockfileNames = packageManagers.map((manager) => names[manager]);
+function nearestLockfiles(root, top, ancestor) {
+  for (let directory = root;; directory = dirname(directory)) {
+    const files = Object.entries(names).flatMap(([manager, name]) => {
+      const absolute = join(directory, name);
+      const path = relative(root, absolute).split(sep).join("/");
+      const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync2(absolute);
+      return found ? [{ manager, path }] : [];
+    });
+    if (files.length || directory === top || !directory.startsWith(top + sep)) {
+      return { directory, files };
     }
   }
-  return;
 }
-function fromRoot(root, path) {
-  return relative(root, resolve(root, path)).split(sep).join("/");
-}
-
-// src/inspect.ts
-function hintsOf(declared, lockfiles, source) {
-  const names = lockfiles.map(({ manager }) => manager);
+var rejectedManager = (reason) => ({ packageManager: null, reason });
+function detectPackageManager(root, top, localDeclaration) {
+  let declared = localDeclaration;
+  const { directory, files } = nearestLockfiles(root, typeof declared === "string" ? root : top);
+  let source = "package.json";
+  let where = "";
+  let inherited;
+  if (directory !== root && files.length) {
+    const local = relative2(root, directory).split(sep2).join("/");
+    source = local + "/package.json";
+    const manifest = join2(directory, "package.json");
+    declared = undefined;
+    if (existsSync3(manifest)) {
+      try {
+        declared = readObject(manifest).packageManager;
+      } catch (error) {
+        assert2.fail(`${source}を読めません: ${errorMessage(error)}`);
+      }
+    }
+    where = `（${local}で判定）`;
+    inherited = { lockfiles: files.map((file) => file.path), declared };
+  }
+  const names = files.map((file) => file.manager);
   if (typeof declared === "string") {
     const name = declared.split("@")[0];
     if (!name) {
-      return {
-        reason: `${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`
-      };
+      return rejectedManager(`${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`);
     }
     names.unshift(name);
   }
-  return { names: [...new Set(names)] };
-}
-function declaredIn(directory, source) {
-  const path = join2(directory, "package.json");
-  if (!existsSync2(path)) {
-    return;
-  }
-  try {
-    const pkg = JSON.parse(readFileSync(path, "utf8"));
-    assertObject(pkg);
-    return pkg.packageManager;
-  } catch (error) {
-    return assert2.fail(`${source}を読めません: ${errorMessage(error)}`);
-  }
-}
-function hintSource(root, top, declared) {
-  const local = hintsOf(declared, lockfilesIn(root), "package.json");
-  const ancestor = "names" in local && local.names.length === 0 ? ancestorLockfiles(root, top) : undefined;
-  if (ancestor === undefined) {
-    return { hints: local, where: "" };
-  }
-  const source = fromRoot(root, join2(ancestor.directory, "package.json"));
-  const declaredAbove = declaredIn(ancestor.directory, source);
-  return {
-    hints: hintsOf(declaredAbove, ancestor.lockfiles, source),
-    where: `（${fromRoot(root, ancestor.directory)}で判定）`,
-    inherited: {
-      lockfiles: ancestor.lockfiles.map(({ name }) => fromRoot(root, join2(ancestor.directory, name))),
-      declared: declaredAbove
-    }
-  };
-}
-function detectPackageManager(root, top, declared) {
-  const { hints, where, inherited } = hintSource(root, top, declared);
-  if ("reason" in hints) {
-    return { packageManager: null, reason: hints.reason };
-  }
-  const [hint, ...others] = hints.names;
+  const [hint, ...others] = new Set(names);
   if (hint === undefined) {
-    return {
-      packageManager: null,
-      reason: "package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です"
-    };
+    return rejectedManager("package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です");
   }
   if (others.length > 0) {
-    return {
-      packageManager: null,
-      reason: `package managerの指定が競合しています: ${hints.names.join(", ")}${where}`
-    };
+    return rejectedManager(`package managerの指定が競合しています: ${[hint, ...others].join(", ")}${where}`);
   }
   const packageManager = packageManagers.find((manager) => manager === hint);
-  return packageManager === undefined ? {
-    packageManager: null,
-    reason: `${hint}には対応していません。対応するのは${packageManagers.join("・")}です${where}`
-  } : { packageManager, inherited };
+  return packageManager === undefined ? rejectedManager(`${hint}には対応していません。対応するのは${packageManagers.join("・")}です${where}`) : { packageManager, inherited };
 }
-
-// src/commit-hook.ts
+function packageScripts(root) {
+  const pkg = optionalObject(join2(root, "package.json"));
+  return isRecord(pkg?.scripts) ? pkg.scripts : {};
+}
 var configName = ".feedback-loop.json";
 var outputLimit = 64 * 1024 * 1024;
 var keptHeadLength = 2000;
 var keptTailLength = 8000;
 var reasonOutputLimit = keptHeadLength + keptTailLength;
-function withoutHeredocBodies(command) {
-  const kept = [];
+function invokesGitCommit(command) {
   const pending = [];
   for (const line of command.split(`
 `)) {
-    const delimiter = pending[0];
-    if (delimiter !== undefined) {
-      if (line.replace(/^\t+/, "") === delimiter) {
+    if (pending.length > 0) {
+      if (line.replace(/^\t+/, "") === pending[0]) {
         pending.shift();
       }
       continue;
     }
-    kept.push(line);
+    const commits = line.split(/&&|\|\||[;|]/).some((segment) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+commit(?:\s|$)/.test(segment.trim()));
+    if (commits) {
+      return true;
+    }
     for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
       pending.push(String(match[2]));
     }
   }
-  return kept.join(`
-`);
-}
-function startsWithGitCommit(segment) {
-  const command = segment.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
-  return /^git\s+commit(?:\s|$)/.test(command);
-}
-function invokesGitCommit(command) {
-  return withoutHeredocBodies(command).split(/&&|\|\||[;|\n]/).some(startsWithGitCommit);
-}
-function readJson(path) {
-  try {
-    return JSON.parse(readFileSync2(path, "utf8"));
-  } catch {
-    return;
-  }
+  return false;
 }
 function targetDirectories(top) {
   const listed = gitOutput(top, [
@@ -194,31 +151,19 @@ function targetDirectories(top) {
     configName,
     `*/${configName}`
   ]);
-  const configs = [...new Set((listed ?? "").split("\x00"))].filter((path) => path.endsWith(configName) && existsSync3(join3(top, path)));
-  return configs.map((path) => dirname2(path)).filter((directory) => {
-    const pkg = readJson(join3(top, directory, "package.json"));
-    return isRecord(pkg) && isRecord(pkg.scripts) && typeof pkg.scripts["check:feedback"] === "string";
-  }).toSorted();
+  const configs = [...new Set((listed ?? "").split("\x00"))].filter((path) => path.endsWith(configName) && existsSync4(join3(top, path)));
+  return configs.map((path) => dirname2(path)).filter((directory) => typeof packageScripts(join3(top, directory))["check:feedback"] === "string").toSorted();
 }
-function hasChanges(top, directory) {
-  return gitOutput(top, ["status", "--porcelain", "--", directory], {
+function shouldCheck(top, directory) {
+  const status = gitOutput(top, ["status", "--porcelain", "--", directory], {
     ...process.env,
     GIT_LITERAL_PATHSPECS: "1"
-  }) !== "";
-}
-function hookDisabled(top, directory) {
-  const config = readJson(join3(top, directory, configName));
-  return isRecord(config) && config.commitHook === false;
-}
-function packageManagerOf(top, directory) {
-  const root = join3(top, directory);
-  const pkg = readJson(join3(root, "package.json"));
-  try {
-    const detected = detectPackageManager(root, top, isRecord(pkg) ? pkg.packageManager : undefined);
-    return "reason" in detected ? { reason: detected.reason } : detected.packageManager;
-  } catch (error) {
-    return { reason: errorMessage(error) };
+  });
+  if (status === "") {
+    return false;
   }
+  const config = optionalObject(join3(top, directory, configName));
+  return config?.commitHook !== false;
 }
 function shortenedOutput(output, root, manager) {
   if (output.length <= reasonOutputLimit) {
@@ -229,17 +174,22 @@ function shortenedOutput(output, root, manager) {
   return [output.slice(0, keptHeadLength), omission, output.slice(-keptTailLength)].join(`
 `);
 }
-function skipped(directory, reason) {
-  return {
-    skipped: `feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`
+function checkDirectory(top, directory, failures, notices) {
+  const skip = (reason) => {
+    notices.push(`feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`);
   };
-}
-function checkDirectory(top, directory) {
-  const manager = packageManagerOf(top, directory);
-  if (typeof manager !== "string") {
-    return skipped(directory, manager.reason);
-  }
   const root = join3(top, directory);
+  const pkg = optionalObject(join3(root, "package.json"));
+  let detected;
+  try {
+    detected = detectPackageManager(root, top, pkg?.packageManager);
+  } catch (error) {
+    return skip(errorMessage(error));
+  }
+  if (detected.packageManager === null) {
+    return skip(detected.reason);
+  }
+  const manager = detected.packageManager;
   const result = spawnSync2(manager, ["run", "check:feedback"], {
     cwd: root,
     encoding: "utf8",
@@ -247,44 +197,19 @@ function checkDirectory(top, directory) {
     maxBuffer: outputLimit
   });
   if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
-    return skipped(directory, `${manager}を起動できません: ${result.error.message}`);
+    return skip(`${manager}を起動できません: ${result.error.message}`);
   }
   if (result.status === 0) {
     return;
   }
   const output = [result.stdout, result.stderr, result.error?.message].filter((part) => typeof part === "string" && part.length > 0).join(`
 `);
-  return {
-    failure: `${directory}: check:feedbackが失敗しました
-${shortenedOutput(output, root, manager)}`
-  };
-}
-function hookOutput(failures, notices) {
-  const notice = notices.join(`
-`);
-  if (failures.length === 0) {
-    return {
-      systemMessage: notice,
-      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: notice }
-    };
-  }
-  const reason = [failures.join(`
-
-`), ...notices.length > 0 ? [notice] : []].join(`
-
-`);
-  return {
-    ...notices.length > 0 ? { systemMessage: notice } : {},
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: reason
-    }
-  };
+  failures.push(`${directory}: check:feedbackが失敗しました
+${shortenedOutput(output, root, manager)}`);
 }
 function main() {
-  const input = readJson(0);
-  if (!isRecord(input) || !isRecord(input.tool_input)) {
+  const input = optionalObject(0);
+  if (!isRecord(input?.tool_input)) {
     return;
   }
   const command = input.tool_input.command;
@@ -297,13 +222,26 @@ function main() {
     return;
   }
   const top = realpathSync2(found);
-  const outcomes = targetDirectories(top).filter((directory) => hasChanges(top, directory) && !hookDisabled(top, directory)).map((directory) => checkDirectory(top, directory));
-  const failures = outcomes.flatMap((outcome) => outcome !== undefined && ("failure" in outcome) ? [outcome.failure] : []);
-  const notices = outcomes.flatMap((outcome) => outcome !== undefined && ("skipped" in outcome) ? [outcome.skipped] : []);
+  const directories = targetDirectories(top).filter((directory) => shouldCheck(top, directory));
+  const failures = [];
+  const notices = [];
+  for (const directory of directories) {
+    checkDirectory(top, directory, failures, notices);
+  }
   if (failures.length === 0 && notices.length === 0) {
     return;
   }
-  process.stdout.write(`${JSON.stringify(hookOutput(failures, notices))}
+  const notice = notices.join(`
+`);
+  const messages = notices.length ? { systemMessage: notice } : {};
+  const decision = failures.length ? {
+    permissionDecision: "deny",
+    permissionDecisionReason: [...failures, ...notices.length ? [notice] : []].join(`
+
+`)
+  } : { additionalContext: notice };
+  const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
+  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
 `);
 }
 main();

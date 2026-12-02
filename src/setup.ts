@@ -1,29 +1,26 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { classification } from './classification.ts';
 import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { planAgentInstructions } from './agents.ts';
 import { gitOutput } from './git.ts';
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
-import type { Inspection, ManagedInspection } from './inspect.ts';
-import { generatedVersion, installedFiles, runtimePath } from './installed.ts';
+import type { ManagedInspection } from './inspect.ts';
+import {
+  generatedVersion,
+  installedFiles,
+  changedPlacements,
+  runtimePath,
+  writePlaced,
+} from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, ReportedFailure } from './command.ts';
 import { testTargets } from './test-targets.ts';
-import type { TestTargetOptions } from './test-targets.ts';
 import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
 // build.tsが生成時にdefineで埋め込みます。このファイルは生成したsetup.mjsから実行します。
@@ -32,7 +29,7 @@ declare const mutatorVersion: string;
 
 function install(root: string, inspected: ManagedInspection, packages: string[]) {
   assert(packages.length > 0, '--package NAME@固定バージョンを指定してください');
-  const missing: string[] = [];
+  const installed = { ...inspected.dependencies, ...inspected.devDependencies };
   const requested = new Map<string, string>();
   for (const spec of packages) {
     const match = /^(oxlint|oxfmt|fallow)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(spec);
@@ -43,16 +40,14 @@ function install(root: string, inspected: ManagedInspection, packages: string[])
       !requested.has(name) || requested.get(name) === version,
       `複数のバージョンが指定されています: ${name}`,
     );
-    requested.set(name, version);
-    const current = inspected.devDependencies[name] ?? inspected.dependencies[name];
+    const current = installed[name];
     assert(
       current === undefined || current === version,
       `既存のバージョンを置換しません: ${name}=${current}`,
     );
-    if (current === undefined && !missing.includes(spec)) {
-      missing.push(spec);
-    }
+    requested.set(name, version);
   }
+  const missing = [...requested].filter(([name]) => installed[name] === undefined);
   if (missing.length === 0) {
     console.log('指定した固定バージョンは導入済みです。変更しません');
     return;
@@ -60,7 +55,12 @@ function install(root: string, inspected: ManagedInspection, packages: string[])
   addDevDependencies(root, inspected.packageManager, missing);
 }
 
-function addDevDependencies(root: string, packageManager: PackageManager, specs: string[]) {
+function addDevDependencies(
+  root: string,
+  packageManager: PackageManager,
+  packages: [string, string][],
+) {
+  const specs = packages.map(([name, version]) => `${name}@${version}`);
   const pnpmWorkspaceRoot =
     packageManager === 'pnpm' && existsSync(join(root, 'pnpm-workspace.yaml'))
       ? ['--workspace-root']
@@ -83,10 +83,7 @@ function addDevDependencies(root: string, packageManager: PackageManager, specs:
   );
   const after = inspect(root);
   assert(
-    specs.every((spec) => {
-      const at = spec.lastIndexOf('@');
-      return after.devDependencies[spec.slice(0, at)] === spec.slice(at + 1);
-    }),
+    packages.every(([name, version]) => after.devDependencies[name] === version),
     '導入後のdevDependenciesが指定した固定バージョンと一致しません',
   );
   return after;
@@ -94,125 +91,125 @@ function addDevDependencies(root: string, packageManager: PackageManager, specs:
 
 const mutator = '@mizchi/mutator';
 
-function mutatorToAdd(config: FeedbackConfig, inspected: ManagedInspection) {
+function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   if (!config.mutation) {
-    return undefined;
+    return false;
   }
-  const declared = [inspected.devDependencies, inspected.dependencies].flatMap((field) => {
-    const version = field[mutator];
-    return version === undefined ? [] : [version];
-  });
-  const different = declared.find((version) => version !== mutatorVersion);
+  const declared = [inspected.devDependencies[mutator], inspected.dependencies[mutator]];
+  const different = declared.find((version) => version !== undefined && version !== mutatorVersion);
   assert(
     different === undefined,
     `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
   );
-  return declared.length === 0 ? `${mutator}@${mutatorVersion}` : undefined;
-}
-
-function generatedFiles(config: FeedbackConfig, packageManager: PackageManager) {
-  return installedFiles(
-    (path) => readFileSync(join(import.meta.dir, '..', path), 'utf8'),
-    packageManager,
-    config.runner,
-    config.mutation,
-  );
+  return declared.every((version) => version === undefined);
 }
 
 // 0.2.1までの導入がcheck:affectedを接続していた名前。test:*の一括実行に混ざるため改名した。
 const legacyAffected = 'test:affected';
 const affectedScript = `${runtimePath} affected`;
 
-function runtimeCommands(config: FeedbackConfig) {
-  let runtime = { bun: 'bun', vitest: 'node' }[config.runner];
-  if (config.bunArgs.includes('--no-env-file')) {
-    runtime += ' --no-env-file';
+function reconcileCommands(
+  config: FeedbackConfig,
+  scripts: Record<string, string>,
+  feedback?: string,
+) {
+  const runtime = config.runner === 'bun' ? 'bun' : 'node';
+  const prefix = config.bunArgs.includes('--no-env-file') ? runtime + ' --no-env-file' : runtime;
+  const commands: Record<string, string> = {};
+  function propose(name: string, command: string) {
+    commands[name] = command;
+    const current = scripts[name];
+    if (current === command) {
+      return;
+    }
+    if (feedback === undefined) {
+      console.log(
+        `package.jsonは変更しません。差分: ${name}: ${current ?? '(未定義)'} → ${command}`,
+      );
+    } else {
+      const optOut =
+        name === 'mutation'
+          ? '。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません'
+          : '';
+      assert(current === undefined, `既存コマンドと衝突しています: ${name}${optOut}`);
+    }
   }
-  return {
-    'check:affected': `${runtime} ${affectedScript}`,
-    'check:classification': `${runtime} ${runtimePath} classification`,
-    ...(config.mutation ? { mutation: `${runtime} ${runtimePath} mutation` } : {}),
-  };
-}
-
-/**
- * package.jsonへ接続するcheck:affectedとcheck:classification。
- * 導入担当が環境変数の読み込みなどで包んだ既存scriptは、生成するコマンドを含んでいれば保持する。
- * 改名前の名前で包んだscriptも、check:affectedの値として引き継ぐ。
- */
-function connectedCommands(config: FeedbackConfig, scripts: Record<string, string>) {
-  return Object.fromEntries(
-    Object.entries(runtimeCommands(config)).map(([name, command]) => {
-      const candidates = [
-        scripts[name],
-        ...(name === 'check:affected' ? [scripts[legacyAffected]] : []),
-      ];
-      return [name, candidates.find((value) => value?.includes(command)) ?? command];
-    }),
-  );
+  function connect(name: string, operation: string, legacy?: string) {
+    const command = `${prefix} ${runtimePath} ${operation}`;
+    propose(name, [scripts[name], legacy].find((value) => value?.includes(command)) ?? command);
+  }
+  connect('check:affected', 'affected', scripts[legacyAffected]);
+  connect('check:classification', 'classification');
+  if (config.mutation) {
+    connect('mutation', 'mutation');
+  }
+  if (feedback !== undefined) {
+    propose('check:feedback', feedback);
+  } else if (scripts['check:feedback'] === undefined) {
+    console.log('package.jsonは変更しません。差分: check:feedback: (未定義)');
+  }
+  return commands;
 }
 
 function writeFiles(root: string, updates: Map<string, string>) {
   for (const [path, body] of updates) {
     console.log(`配置: ${path}`);
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), body);
+    writePlaced(join(root, path), body);
   }
 }
 
 function planGeneratedFiles(
   root: string,
-  generated: Map<string, string>,
+  config: FeedbackConfig,
+  manager: PackageManager,
   mode: 'apply' | 'update',
 ) {
+  const generated = installedFiles(
+    (path) => readFileSync(join(import.meta.dir, '..', path), 'utf8'),
+    manager,
+    config.runner,
+    config.mutation,
+  );
+  const version =
+    mode === 'update' ? generatedVersion(generated.get(runtimePath) ?? '') : undefined;
+  const newer = Array.from(
+    mode === 'update' ? changedPlacements(root, generated) : [],
+    ({ path, previous, body }) => {
+      const placed = generatedVersion(previous ?? '');
+      const bundled = generatedVersion(body);
+      return placed && bundled && !versionAtLeast(bundled, placed)
+        ? `${path}（${placed}）`
+        : undefined;
+    },
+  ).filter((path) => path !== undefined);
   const updates = new Map<string, string>();
   const conflicts: string[] = [];
-  for (const [path, body] of generated) {
-    const target = join(root, path);
-    if (existsSync(target)) {
-      if (readFileSync(target, 'utf8') === body) {
-        continue;
-      }
-      // applyは内容の違う既存ファイルを置き換えない。--updateはgitが変更なしと見るファイルだけを置き換える。
-      if (
-        mode === 'apply' ||
-        gitOutput(root, ['status', '--porcelain', '--untracked-files=all', '--', path]) !== ''
-      ) {
-        conflicts.push(path);
-        continue;
-      }
-    }
-    updates.set(path, body);
-  }
-  return { updates, conflicts };
-}
-
-function reportConnectionDiffs(inspected: Inspection, commands: Record<string, string>) {
-  for (const [name, command] of Object.entries(commands)) {
-    if (inspected.scripts[name] !== command) {
-      console.log(
-        `package.jsonは変更しません。差分: ${name}: ${inspected.scripts[name] ?? '(未定義)'} → ${command}`,
-      );
+  for (const { path, previous, body } of changedPlacements(root, generated)) {
+    if (
+      previous !== undefined &&
+      (mode === 'apply' ||
+        gitOutput(root, ['status', '--porcelain', '--untracked-files=all', '--', path]) !== '')
+    ) {
+      conflicts.push(path);
+    } else {
+      updates.set(path, body);
     }
   }
-  if (inspected.scripts['check:feedback'] === undefined) {
-    console.log('package.jsonは変更しません。差分: check:feedback: (未定義)');
-  }
+  assert(
+    newer.length === 0,
+    `配置済みの生成物が、このプラグインのバージョン（${version}）より新しいため、どのファイルも更新しません。プラグインを更新してから再実行してください: ${newer.join(', ')}`,
+  );
+  assert(
+    conflicts.length === 0,
+    mode === 'apply'
+      ? `配置済みファイルと衝突しています: ${conflicts.join(', ')}`
+      : `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。コミットするか変更を戻してから再実行してください: ${conflicts.join(', ')}`,
+  );
+  return { updates, version };
 }
 
 const renameDiff = (name: string, from: string, to: string) =>
   console.log(`改名前のscriptは変更しません。差分: ${name}: ${from} → ${to}`);
-
-/** 改名前のtest:affectedと、npmとBunがその前後に実行するhookの改名を示す。 */
-function reportLegacyScripts(scripts: Record<string, string>, legacy: string) {
-  renameDiff(legacyAffected, legacy, '(削除。check:affectedへ改名)');
-  for (const hook of ['pre', 'post']) {
-    const value = scripts[`${hook}${legacyAffected}`];
-    if (value !== undefined) {
-      renameDiff(`${hook}${legacyAffected}`, value, `(${hook}check:affectedへ改名)`);
-    }
-  }
-}
 
 /**
  * 改名前の名前が残る導入先へ、消す名前と、その名前を呼ぶscriptの書き換えを示す。
@@ -225,7 +222,13 @@ function reportRenameDiffs(scripts: Record<string, string>) {
     if (!legacy.includes(affectedScript)) {
       return;
     }
-    reportLegacyScripts(scripts, legacy);
+    renameDiff(legacyAffected, legacy, '(削除。check:affectedへ改名)');
+    for (const hook of ['pre', 'post']) {
+      const value = scripts[`${hook}${legacyAffected}`];
+      if (value !== undefined) {
+        renameDiff(`${hook}${legacyAffected}`, value, `(${hook}check:affectedへ改名)`);
+      }
+    }
   }
   // test:affected:unitのような別の名前は置き換えない。
   const call = /(?<![\w:-])test:affected(?![\w:-])/g;
@@ -238,35 +241,10 @@ function reportRenameDiffs(scripts: Record<string, string>) {
   }
 }
 
-// 配置済みのバージョンが、配置する生成物のバージョンより新しいパスを、配置済みのバージョンを添えて返す。
-// どちらかにバージョンの行がなければ、比べない。リリース済みの0.4.2までの生成物がこれに当たる。
-function newerInstalled(root: string, generated: Map<string, string>) {
-  return [...generated].flatMap(([path, body]) => {
-    const target = join(root, path);
-    const placed = existsSync(target) ? generatedVersion(readFileSync(target, 'utf8')) : undefined;
-    const bundled = generatedVersion(body);
-    return placed !== undefined && bundled !== undefined && !versionAtLeast(bundled, placed)
-      ? [`${path}（${placed}）`]
-      : [];
-  });
-}
-
 function update(root: string, inspected: ManagedInspection) {
   const config = readConfig(root);
-  const generated = generatedFiles(config, inspected.packageManager);
-  const version = generatedVersion(generated.get(runtimePath) ?? '');
-  // 古いバージョンのプラグインで、新しいバージョンの生成物を置き換えない。
-  const newer = newerInstalled(root, generated);
-  const { updates, conflicts } = planGeneratedFiles(root, generated, 'update');
-  assert(
-    newer.length === 0,
-    `配置済みの生成物が、このプラグインのバージョン（${version}）より新しいため、どのファイルも更新しません。プラグインを更新してから再実行してください: ${newer.join(', ')}`,
-  );
-  assert(
-    conflicts.length === 0,
-    `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。コミットするか変更を戻してから再実行してください: ${conflicts.join(', ')}`,
-  );
-  reportConnectionDiffs(inspected, connectedCommands(config, inspected.scripts));
+  const { updates, version } = planGeneratedFiles(root, config, inspected.packageManager, 'update');
+  reconcileCommands(config, inspected.scripts);
   reportRenameDiffs(inspected.scripts);
   writeFiles(root, updates);
   console.log(
@@ -301,34 +279,15 @@ async function apply(
   ]
     .map(shellQuote)
     .join(' ');
-  const run = commandRunner(join(import.meta.dir, 'runtime.mjs'), retryCommand);
+  const run = setupRunner(retryCommand);
   await classification(root, config, run);
-  const commands = {
-    ...connectedCommands(config, inspected.scripts),
-    'check:feedback': feedback,
-  };
-  for (const [name, command] of Object.entries(commands)) {
-    const optOut =
-      name === 'mutation'
-        ? '。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません'
-        : '';
-    assert(
-      inspected.scripts[name] === undefined || inspected.scripts[name] === command,
-      `既存コマンドと衝突しています: ${name}${optOut}`,
-    );
-  }
-  const { updates, conflicts } = planGeneratedFiles(
-    root,
-    generatedFiles(config, inspected.packageManager),
-    'apply',
-  );
-  assert(conflicts.length === 0, `配置済みファイルと衝突しています: ${conflicts.join(', ')}`);
-  const dependency = mutatorToAdd(config, inspected);
+  const commands = reconcileCommands(config, inspected.scripts, feedback);
+  const { updates } = planGeneratedFiles(root, config, inspected.packageManager, 'apply');
+  const installMutator = needsMutator(config, inspected);
   const instructions = planAgentInstructions(root, inspected.packageManager, checkCommand);
-  const current =
-    dependency === undefined
-      ? inspected
-      : addDevDependencies(root, inspected.packageManager, [dependency]);
+  const current = installMutator
+    ? addDevDependencies(root, inspected.packageManager, [[mutator, mutatorVersion]])
+    : inspected;
   const nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg)) {
     updates.set('package.json', `${JSON.stringify(nextPackage, null, 2)}\n`);
@@ -360,10 +319,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(argv[0] === 'bun' && argv.includes('test'), '--の後にbun testのargvが必要です');
   const config = readConfig(root);
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
-  const run = commandRunner(
-    join(import.meta.dir, 'runtime.mjs'),
-    'setup.mjs compare-testsを同じ引数で再実行',
-  );
+  const run = setupRunner('setup.mjs compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
   const temp = mkdtempSync(join(tmpdir(), 'feedback-loop-compare-'));
   try {
@@ -374,10 +330,9 @@ async function compareTests(root: string, argv: string[]) {
       allowFailure: true,
     });
     const { suites } = readBunSuites(readJunit(report), root);
-    const executed = new Set(suites.keys());
     const listed = new Set(all);
-    const missing = all.filter((path) => !executed.has(path));
-    const extra = [...executed].filter((path) => !listed.has(path)).sort();
+    const missing = all.filter((path) => !suites.has(path));
+    const extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
     console.log(JSON.stringify({ missing, extra }));
     process.exitCode = missing.length + extra.length === 0 ? 0 : 1;
   } finally {
@@ -385,12 +340,8 @@ async function compareTests(root: string, argv: string[]) {
   }
 }
 
-function inspectTestTargets(root: string, options: TestTargetOptions) {
-  const run = commandRunner(
-    join(import.meta.dir, 'runtime.mjs'),
-    'setup.mjs test-targetsを同じ引数で再実行',
-  );
-  return testTargets(root, options, run);
+function setupRunner(retry: string) {
+  return commandRunner(join(import.meta.dir, 'runtime.mjs'), retry);
 }
 
 const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
@@ -417,18 +368,6 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   --repo <パス>   Git checkoutの中で、対象のpackage.jsonがあるディレクトリの絶対パス
   -h, --help      この一覧を表示します`;
 
-function setupOperation(run: (repo: string) => void | Promise<void>, ...options: string[]) {
-  return { run, options };
-}
-
-/** `--`より前を操作と引数、後をテストのargvとして分ける。 */
-function splitArgv(argv: string[]) {
-  const separator = argv.indexOf('--');
-  return separator < 0
-    ? { options: argv, testArgv: [], separated: false }
-    : { options: argv.slice(0, separator), testArgv: argv.slice(separator + 1), separated: true };
-}
-
 const repeatable = new Set(['--package', '--tsconfig', '--lint-path']);
 
 function parseOptions(args: string[]) {
@@ -449,11 +388,18 @@ function parseOptions(args: string[]) {
   return values;
 }
 
-async function setup({
-  options: [name = '', ...args],
-  testArgv,
-  separated,
-}: ReturnType<typeof splitArgv>) {
+function setupOperation(run: (repo: string) => void | Promise<void>, ...options: string[]) {
+  return { run, options };
+}
+
+async function setup(argv: string[]) {
+  const separator = argv.indexOf('--');
+  const options = separator < 0 ? argv : argv.slice(0, separator);
+  if (options.some((arg) => arg === '--help' || arg === '-h')) {
+    console.log(usage);
+    process.exit(0);
+  }
+  const [name = '', ...args] = options;
   const values = parseOptions(args);
   const {
     '--repo': [root = ''] = [],
@@ -476,9 +422,17 @@ async function setup({
       '--check-command',
     ),
     'apply --update': setupOperation((repo) => update(repo, inspectManaged(repo))),
-    'compare-tests': setupOperation((repo) => compareTests(repo, testArgv), '--'),
+    'compare-tests': setupOperation(
+      (repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)),
+      '--',
+    ),
     'test-targets': setupOperation(
-      (repo) => inspectTestTargets(repo, { tsconfigs, linter, lintPaths }),
+      (repo) =>
+        testTargets(
+          repo,
+          { tsconfigs, linter, lintPaths },
+          setupRunner('setup.mjs test-targetsを同じ引数で再実行'),
+        ),
       '--tsconfig',
       '--linter',
       '--lint-path',
@@ -498,7 +452,7 @@ async function setup({
     );
   }
   assert(isAbsolute(root), '--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
-  assert(!separated || definition.options.includes('--'), `${operation}では--を指定できません`);
+  assert(separator < 0 || definition.options.includes('--'), `${operation}では--を指定できません`);
   gitRoot(root);
   // macOSの/tmpなどのリンクを含むパスも、gitが返すパスと同じ解決済みの形で扱う。
   const repo = realpathSync(root);
@@ -514,12 +468,7 @@ try {
     versionAtLeast(process.versions.bun, minimumBun),
     `Bun ${minimumBun}以上で起動してください（現在: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}）`,
   );
-  const input = splitArgv(process.argv.slice(2));
-  if (input.options.some((arg) => arg === '--help' || arg === '-h')) {
-    console.log(usage);
-    process.exit(0);
-  }
-  await setup(input);
+  await setup(process.argv.slice(2));
 } catch (error) {
   // 収集や比較のコマンドの失敗は、実行部の監視プロセスが診断を表示している。
   if (!(error instanceof ReportedFailure)) {

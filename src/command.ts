@@ -14,25 +14,10 @@ type CommandOptions = {
   display: string[];
 };
 
-type Command = {
-  command: string;
-  args: string[];
-  options: SpawnOptions;
-  message?: {
-    argv: string[];
-    env: NodeJS.ProcessEnv;
-    allowFailure: boolean;
-    relayStdout: boolean;
-  };
-  killAfterMs?: number;
-  monitorParent: boolean;
-  // 起動する子が監視プロセスで、失敗の診断を自分で表示する。
-  childReports: boolean;
-  relayStdout?: boolean;
-  allowFailure?: boolean;
-  beforeDisconnect?: (status: ExitStatus) => Promise<void>;
-};
-
+type MonitorFlags = { allowFailure: boolean; relayStdout: boolean };
+type Supervision =
+  | MonitorFlags
+  | { message: MonitorFlags & { argv: string[]; env: NodeJS.ProcessEnv } };
 type Child = ReturnType<typeof spawn>;
 
 type ExitStatus = { code: number | null; signal: NodeJS.Signals | null };
@@ -109,25 +94,23 @@ export function commandRunner(runtime: string, retryCommand: string) {
     // 対象コマンドのpreloadは監視プロセスでは実行せず、IPC経由で元の環境を渡します。
     delete startupEnv.BUN_OPTIONS;
     delete startupEnv.NODE_OPTIONS;
-    return superviseCommand({
-      command: process.execPath,
-      args: [...(process.versions.bun ? ['--no-env-file'] : []), runtime, 'execute-child'],
-      options: {
+    return superviseCommand(
+      process.execPath,
+      [...(process.versions.bun ? ['--no-env-file'] : []), runtime, 'execute-child'],
+      {
         stdio: ['inherit', stdout === 'capture' ? 'pipe' : stdout, 'pipe', 'ipc'],
         cwd,
         env: startupEnv,
-        detached: true,
-        serialization: 'json',
       },
-      message: {
-        argv,
-        env,
-        allowFailure,
-        relayStdout: stdout === 'inherit' && !process.stdout.isTTY,
+      {
+        message: {
+          argv,
+          env,
+          allowFailure,
+          relayStdout: stdout === 'inherit' && !process.stdout.isTTY,
+        },
       },
-      monitorParent: false,
-      childReports: true,
-    });
+    );
   };
 }
 
@@ -163,27 +146,16 @@ export async function runMonitor() {
   });
   const [command, ...args] = argv;
   assert(command, '実行コマンドがありません');
-  await superviseCommand({
+  await superviseCommand(
     command,
     args,
-    options: {
+    {
       stdio: ['inherit', relayStdout ? 'pipe' : 'inherit', 'pipe'],
       cwd: process.cwd(),
       env: environment,
-      detached: true,
-      serialization: 'json',
     },
-    killAfterMs,
-    monitorParent: true,
-    childReports: false,
-    relayStdout,
-    allowFailure,
-    beforeDisconnect: async (status) => {
-      if (process.connected) {
-        await sendToParent(status);
-      }
-    },
-  });
+    { relayStdout, allowFailure },
+  );
 }
 
 function commandResult(
@@ -307,8 +279,14 @@ function drainRelay(output: Readable) {
   output.resume();
 }
 
-async function superviseCommand(command: Command) {
-  assert(!command.monitorParent || process.connected, '検査の開始前に親との接続が切れました');
+async function superviseCommand(
+  executable: string,
+  args: string[],
+  options: SpawnOptions,
+  command: Supervision,
+) {
+  const monitorsParent = !('message' in command);
+  assert(!monitorsParent || process.connected, '検査の開始前に親との接続が切れました');
   // 失敗は状態を変えないため、取消の状態とは別に最初の原因だけを保持します。
   let failure: Failure;
   const stop = (child: Child, signal: NodeJS.Signals) => {
@@ -316,7 +294,7 @@ async function superviseCommand(command: Command) {
       return;
     }
     // 取消をコマンドへ渡し、Bunの別グループのworkerはBun自身が終了するまで待ちます。
-    const sent = signal === 'SIGHUP' && command.monitorParent ? 'SIGTERM' : signal;
+    const sent = signal === 'SIGHUP' && monitorsParent ? 'SIGTERM' : signal;
     const signalFailure = signalProcessGroup(child.pid, sent);
     failure ??= signalFailure;
   };
@@ -337,8 +315,8 @@ async function superviseCommand(command: Command) {
     const first = cancelledBy === undefined;
     cancelledBy ??= signal;
     stop(child, signal);
-    if (first && command.killAfterMs !== undefined) {
-      killTimer = setTimeout(() => stop(child, 'SIGKILL'), command.killAfterMs);
+    if (first && monitorsParent) {
+      killTimer = setTimeout(() => stop(child, 'SIGKILL'), killAfterMs);
       killTimer.unref();
     }
   };
@@ -362,19 +340,17 @@ async function superviseCommand(command: Command) {
   for (const signal of cancellationSignals) {
     process.on(signal, cancel);
   }
-  if (command.monitorParent) {
+  if (monitorsParent) {
     process.on('disconnect', terminate);
   }
   try {
     const result = await new Promise<Result>((done) => {
-      const child = spawn(command.command, command.args, command.options);
-      const relayed = command.relayStdout === true ? child.stdout : null;
+      const child = spawn(executable, args, { ...options, detached: true, serialization: 'json' });
+      const relayed = monitorsParent && command.relayStdout ? child.stdout : null;
       child.once('error', (error) => done({ error }));
       child.once('close', (code, signal) => {
         active = undefined;
-        if (cancelledBy !== undefined) {
-          clearTimeout(killTimer);
-        }
+        clearTimeout(killTimer);
         done({ code, signal });
       });
       child.once('exit', () => {
@@ -412,7 +388,7 @@ async function superviseCommand(command: Command) {
         child.stdout?.setEncoding('utf8');
         child.stdout?.on('data', collect);
       }
-      if (command.childReports) {
+      if (!monitorsParent) {
         child.on('message', (message: unknown) => {
           try {
             reported = exitStatus(message);
@@ -422,7 +398,7 @@ async function superviseCommand(command: Command) {
         });
       }
       active = child;
-      if (command.message !== undefined) {
+      if (!monitorsParent) {
         child.send(command.message, sent);
       }
     });
@@ -431,11 +407,13 @@ async function superviseCommand(command: Command) {
       failure ?? reportFailure,
       cancelledBy,
       { stdout, stderr },
-      command.allowFailure ?? false,
-      command.childReports,
+      monitorsParent && command.allowFailure,
+      !monitorsParent,
       reported,
     );
-    await command.beforeDisconnect?.({ code: output.code, signal: output.signal });
+    if (monitorsParent && process.connected) {
+      await sendToParent({ code: output.code, signal: output.signal });
+    }
     return output;
   } finally {
     for (const signal of cancellationSignals) {
@@ -444,7 +422,7 @@ async function superviseCommand(command: Command) {
     process.off('disconnect', terminate);
     clearTimeout(pipeWait);
     clearTimeout(killTimer);
-    if (command.monitorParent && process.connected) {
+    if (monitorsParent && process.connected) {
       process.disconnect?.();
     }
   }

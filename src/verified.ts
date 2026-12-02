@@ -1,79 +1,38 @@
-import { readFileSync } from 'node:fs';
 import type { AffectedChanges } from './changes.ts';
-import { recordsDirectory, treeState, verifiedPath, writeAtomically } from './records.ts';
-import { isRecord, stringRecord } from './values.ts';
+import { saveRecordFile, treeState, verifiedPath } from './records.ts';
+import { readObject, errorMessage, stringRecord, tryRead } from './values.ts';
 
 const verifiedVersion = 1;
 
-type VerifiedRecord = { comparison: string; basis: string; files: Record<string, string> };
-
-function readVerified(root: string): VerifiedRecord | undefined {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(verifiedPath(root), 'utf8'));
-    if (
-      !isRecord(parsed) ||
-      parsed.version !== verifiedVersion ||
-      typeof parsed.comparison !== 'string' ||
-      typeof parsed.basis !== 'string'
-    ) {
-      return undefined;
-    }
-    return {
-      comparison: parsed.comparison,
-      basis: parsed.basis,
-      files: stringRecord(parsed.files),
-    };
-  } catch {
-    return undefined;
+export function openVerified(root: string, changes: AffectedChanges) {
+  const state = tryRead(() => treeState(root, changes.changed, changes.ancestorLockfiles));
+  if (!state) {
+    return { unchanged: new Set<string>(), save: () => {} };
   }
-}
-
-function currentState(root: string, changes: AffectedChanges) {
-  try {
-    return treeState(root, changes.changed, changes.ancestorLockfiles);
-  } catch {
-    return undefined;
-  }
-}
-
-export type VerifiedChanges = {
-  unchanged: Set<string>;
-  save: (paths: string[]) => void;
-};
-
-export function openVerified(root: string, changes: AffectedChanges): VerifiedChanges {
-  const state = currentState(root, changes);
-  if (state === undefined) {
-    return { unchanged: new Set(), save: () => {} };
-  }
-  const recorded = readVerified(root);
-  const recordedHashes =
-    recorded?.comparison === changes.comparison && recorded.basis === state.basis
-      ? recorded.files
-      : {};
-  const unchanged = new Set(
-    changes.changed.filter((path) => {
-      const hash = state.hashes.get(path);
-      return hash !== 'unreadable' && hash === recordedHashes[path];
-    }),
-  );
+  const { hashes, basis } = state;
+  const recorded = tryRead(() => {
+    const data = readObject(verifiedPath(root));
+    return data.version === verifiedVersion &&
+      data.comparison === changes.comparison &&
+      data.basis === basis
+      ? stringRecord(data.files)
+      : undefined;
+  });
+  const readable = [...hashes].filter(([, hash]) => hash !== 'unreadable');
   return {
-    unchanged,
-    save: (paths) => {
-      const files = Object.fromEntries(
-        paths.flatMap((path) => {
-          const hash = state.hashes.get(path);
-          return hash === undefined || hash === 'unreadable' ? [] : [[path, hash]];
-        }),
-      );
-      const content = {
-        version: verifiedVersion,
-        comparison: changes.comparison,
-        basis: state.basis,
-        files,
-      };
-      recordsDirectory(root);
-      writeAtomically(verifiedPath(root), `${JSON.stringify(content, null, 2)}\n`);
+    unchanged: new Set(
+      readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path),
+    ),
+    save() {
+      try {
+        const files = Object.fromEntries(readable);
+        const content = { version: verifiedVersion, comparison: changes.comparison, basis, files };
+        saveRecordFile(root, 'verified.json', content);
+      } catch (error) {
+        console.log(
+          `全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`,
+        );
+      }
     },
   };
 }

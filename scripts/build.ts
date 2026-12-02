@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   generatedVersion,
   installedFiles,
+  changedPlacements,
+  writePlaced,
   packageManagerToken,
   versionLine,
 } from '../src/installed.ts';
+import { scanPaths } from '../src/classification.ts';
 import { readConfig } from '../src/config.ts';
-import { isRecord } from '../src/values.ts';
+import { readJson, isRecord } from '../src/values.ts';
 
 // 生成物は実行時にこのrepoのcheckout・git・node_modulesを参照しません。
 const repoRoot = resolve(import.meta.dir, '..');
-const generator = 'thkt/feedback-loop scripts/build.ts';
+const banner =
+  '// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください\n';
 const pluginDirectory = 'plugins/setup-feedback-loop';
 const skill = `${pluginDirectory}/skills/setup-feedback-loop`;
 const commitHookPath = 'hooks/commit-hook.mjs';
@@ -25,74 +29,47 @@ const references = [
   'tools.md',
 ];
 
-function rootPackage() {
-  const pkg: unknown = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
-  assert(isRecord(pkg));
-  return pkg;
-}
-
-function minimumBun(pkg: Record<string, unknown>) {
-  const match = /^bun@(\d+\.\d+\.\d+)$/.exec(String(pkg.packageManager));
-  assert(match?.[1], 'package.jsonのpackageManagerからBunのバージョンを読めません');
-  return match[1];
-}
-
-function mutatorVersion(pkg: Record<string, unknown>) {
-  assert(isRecord(pkg.devDependencies));
-  const version = String(pkg.devDependencies['@mizchi/mutator']);
-  assert(
-    /^\d+\.\d+\.\d+$/.test(version),
-    `package.jsonのdevDependenciesから@mizchi/mutatorの固定バージョンを読めません: ${version}`,
+async function bundle(entry: string, target: 'bun' | 'node', define: Record<string, string> = {}) {
+  const { outputs } = await Bun.build({
+    entrypoints: [join(repoRoot, entry)],
+    root: repoRoot,
+    tsconfig: join(repoRoot, 'tsconfig.json'),
+    format: 'esm',
+    target,
+    define,
+  });
+  const [output] = outputs;
+  assert(outputs.length === 1 && output);
+  // 再出力でBunが挿入した呼び出し元相対のコメントを除く。文字列リテラルの中身は保持する。
+  return new Bun.Transpiler({ loader: 'js', target, tsconfig: { compilerOptions: {} } }).transform(
+    await output.text(),
   );
-  return version;
-}
-
-// 生成物に書くバージョン。プラグインのバージョンと同じにする。
-function pluginVersion() {
-  const plugin: unknown = JSON.parse(
-    readFileSync(join(repoRoot, 'plugins/setup-feedback-loop/.claude-plugin/plugin.json'), 'utf8'),
-  );
-  assert(isRecord(plugin));
-  const version = String(plugin.version);
-  assert(/^\d+\.\d+\.\d+$/.test(version), `plugin.jsonのversionを読めません: ${version}`);
-  return version;
-}
-
-async function bundle(entry: string, target: 'bun' | 'node', define: Record<string, string>) {
-  const cwd = process.cwd();
-  let build;
-  try {
-    // 対象repoや呼出し元のtsconfig・bunfigではなく、このrepoの設定で解決します。
-    process.chdir(repoRoot);
-    build = await Bun.build({
-      entrypoints: [join(repoRoot, entry)],
-      target,
-      format: 'esm',
-      minify: false,
-      define,
-    });
-  } finally {
-    process.chdir(cwd);
-  }
-  assert(build.success, `生成に失敗しました: ${build.logs.map((log) => log.message).join('\n')}`);
-  assert(build.outputs.length === 1 && build.outputs[0]);
-  return build.outputs[0].text();
 }
 
 export async function generate() {
-  const pkg = rootPackage();
-  const header =
-    `// 生成元: ${generator}。直接編集せず、正本を変更して再生成してください\n` +
-    versionLine(pluginVersion());
-  // apply --updateは、この先頭行からバージョンを読めなければ、配置済みのバージョンと比べない。
+  const pkg: unknown = readJson(join(repoRoot, 'package.json'));
+  assert(isRecord(pkg));
+  const plugin: unknown = readJson(join(repoRoot, pluginDirectory, '.claude-plugin/plugin.json'));
+  assert(isRecord(plugin));
+  const version = String(plugin.version);
+  assert(/^\d+\.\d+\.\d+$/.test(version), `plugin.jsonのversionを読めません: ${version}`);
+  const header = banner + versionLine(version);
   assert(generatedVersion(header) !== undefined, '生成物の先頭行からバージョンを読めません');
+  const match = /^bun@(\d+\.\d+\.\d+)$/.exec(String(pkg.packageManager));
+  assert(match?.[1], 'package.jsonのpackageManagerからBunのバージョンを読めません');
+  assert(isRecord(pkg.devDependencies));
+  const mutator = String(pkg.devDependencies['@mizchi/mutator']);
+  assert(
+    /^\d+\.\d+\.\d+$/.test(mutator),
+    `package.jsonのdevDependenciesから@mizchi/mutatorの固定バージョンを読めません: ${mutator}`,
+  );
   const files = new Map<string, string>();
   files.set(
     'scripts/setup.mjs',
     header +
       (await bundle('src/setup.ts', 'bun', {
-        minimumBun: JSON.stringify(minimumBun(pkg)),
-        mutatorVersion: JSON.stringify(mutatorVersion(pkg)),
+        minimumBun: JSON.stringify(match[1]),
+        mutatorVersion: JSON.stringify(mutator),
       })),
   );
   const runtime = await bundle('src/runtime.ts', 'node', {
@@ -100,11 +77,8 @@ export async function generate() {
   });
   assert(runtime.includes(packageManagerToken), 'runtimeにpackage managerの置換箇所がありません');
   files.set('scripts/runtime.mjs', header + runtime);
-  for (const [generated, source] of [
-    ['scripts/record-modules.ts', 'src/record-modules.ts'],
-    ['scripts/mutation-preload.ts', 'src/mutation-preload.ts'],
-  ] as const) {
-    files.set(generated, header + readFileSync(join(repoRoot, source), 'utf8'));
+  for (const name of ['record-modules.ts', 'mutation-preload.ts']) {
+    files.set(`scripts/${name}`, header + readFileSync(join(repoRoot, 'src', name), 'utf8'));
   }
   for (const name of references) {
     const source = `references/${name}`;
@@ -118,87 +92,67 @@ export async function generate() {
 }
 
 export async function generateCommitHook() {
-  return (
-    `// 生成元: ${generator}。直接編集せず、正本を変更して再生成してください\n` +
-    (await bundle('src/commit-hook.ts', 'node', {}))
-  );
+  return banner + (await bundle('src/commit-hook.ts', 'node'));
 }
 
-function listGenerated(dir: string, prefix = ''): string[] {
-  if (!existsSync(dir)) {
-    return [];
+// 検査時は差分を返し、生成時は差分のあるファイルだけ書く。
+function syncFiles(root: string, check: boolean, files: Iterable<readonly [string, string]>) {
+  const stale: string[] = [];
+  for (const { path, target, body } of changedPlacements(root, files)) {
+    stale.push(path);
+    if (!check) {
+      writePlaced(target, body);
+    }
   }
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory()
-      ? listGenerated(join(dir, entry.name), `${prefix}${entry.name}/`)
-      : [`${prefix}${entry.name}`],
-  );
-}
-
-// 内容が違うときだけtrueを返す。検査中は書き込まない。
-function syncFile(target: string, body: string, check: boolean) {
-  if (existsSync(target) && readFileSync(target, 'utf8') === body) {
-    return false;
-  }
-  if (!check) {
-    mkdirSync(join(target, '..'), { recursive: true });
-    writeFileSync(target, body);
-  }
-  return true;
+  return stale;
 }
 
 /** 生成物を書き出す。checkでは書かずに、正本との食い違いを返す。 */
-async function sync(root: string, check: boolean) {
-  const files = await generate();
-  const stale: string[] = [];
-  for (const [path, body] of files) {
-    if (syncFile(join(root, path), body, check)) {
-      stale.push(path);
-    }
-  }
+function sync(root: string, check: boolean, files: Map<string, string>) {
+  const stale = syncFiles(root, check, files);
   // scripts/の余分なファイルは報告し、正本から外れたreferences/は再生成時に削除します。
-  const extra = listGenerated(join(root, 'scripts'), 'scripts/').filter((path) => !files.has(path));
-  for (const path of listGenerated(join(root, 'references'), 'references/')) {
-    if (!files.has(path)) {
-      if (check) {
-        extra.push(path);
-      } else {
-        rmSync(join(root, path));
+  const extra = ['scripts', 'references'].flatMap((dir) =>
+    scanPaths(
+      dir + '/',
+      (prefix) => {
+        const directory = resolve(root, prefix);
+        return existsSync(directory) ? readdirSync(directory, { withFileTypes: true }) : [];
+      },
+      () => true,
+    ).filter((path) => {
+      if (files.has(path)) {
+        return false;
       }
-    }
-  }
+      if (check || dir === 'scripts') {
+        return true;
+      }
+      rmSync(join(root, path));
+      return false;
+    }),
+  );
   return { stale, extra };
 }
 
-async function syncInstalled(root: string, check: boolean) {
-  const files = await generate();
+function syncInstalled(root: string, check: boolean, files: Map<string, string>) {
   const expected = installedFiles(
-    (path) => {
-      const body = files.get(path);
-      assert(body !== undefined, `生成物がありません: ${path}`);
-      return body;
-    },
+    (path) => files.get(path) ?? assert.fail(`生成物がありません: ${path}`),
     'bun',
     'bun',
     readConfig(root).mutation,
   );
-  return [...expected]
-    .filter(([path, body]) => syncFile(join(root, path), body, check))
-    .map(([path]) => path);
+  return syncFiles(root, check, expected);
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const check = args.includes('--check');
-  assert(
-    args.every((arg) => arg === '--check'),
-    `未対応の引数: ${args.join(' ')}`,
-  );
-  const { stale, extra } = await sync(join(repoRoot, skill), check);
-  const hook = `${pluginDirectory}/${commitHookPath}`;
-  if (syncFile(join(repoRoot, hook), await generateCommitHook(), check)) {
-    stale.push(hook);
+  if (args.some((arg) => arg !== '--check')) {
+    console.error(`未対応の引数: ${JSON.stringify(args)}`);
+    process.exit(1);
   }
+  const { stale, extra } = sync(join(repoRoot, skill), check, await generate());
+  const hook = `${pluginDirectory}/${commitHookPath}`;
+  stale.push(...syncFiles(repoRoot, check, [[hook, await generateCommitHook()]]));
   for (const path of stale) {
     console.error(`${check ? '正本と食い違う生成物' : '生成'}: ${path}`);
   }
@@ -213,7 +167,7 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   }
-  const installed = await syncInstalled(repoRoot, check);
+  const installed = syncInstalled(repoRoot, check, await generate());
   for (const path of installed) {
     console.error(`${check ? '生成物と食い違う導入版' : '生成'}: ${path}`);
   }

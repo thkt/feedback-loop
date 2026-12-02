@@ -3,22 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { errorMessage, isRecord } from '../../src/values.ts';
 
-// 閾値と規則の有効・無効は.fallowrc.jsonに置く。
-const analyses = new Map<string, readonly string[]>([
-  [
-    'dead-code',
-    [
-      '--unused-files',
-      '--unused-exports',
-      '--unused-types',
-      '--unused-deps',
-      '--circular-deps',
-      '--fail-on-issues',
-    ],
-  ],
-  ['health', ['--complexity']],
-]);
-
 // 失敗時に見つかった問題だけを出す。healthの関数一覧などは反復の診断に要らない。
 function problems(analysis: string, report: Record<string, unknown>) {
   if (analysis === 'health') {
@@ -33,8 +17,19 @@ function problems(analysis: string, report: Record<string, unknown>) {
 
 try {
   const analysis = process.argv[2] ?? '';
-  const options = analyses.get(analysis);
-  assert(options, `Unknown fallow analysis: ${analysis}`);
+  assert(analysis === 'health' || analysis === 'dead-code', `Unknown fallow analysis: ${analysis}`);
+  // 閾値と規則の有効・無効は.fallowrc.jsonに置く。
+  const options =
+    analysis === 'health'
+      ? ['--complexity']
+      : [
+          '--unused-files',
+          '--unused-exports',
+          '--unused-types',
+          '--unused-deps',
+          '--circular-deps',
+          '--fail-on-issues',
+        ];
   const result = spawnSync(
     process.execPath,
     [

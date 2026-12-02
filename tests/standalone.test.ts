@@ -627,6 +627,81 @@ function buildGenerated(root: string) {
 
 const skillPath = 'plugins/setup-feedback-loop/skills/setup-feedback-loop';
 
+test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
+  await buildCheckout(async (root) => {
+    // chdirと構文エラーの注入は一時checkoutの子プロセス内だけで行う。
+    const probe = `
+      import assert from 'node:assert/strict';
+      import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { generate, generateCommitHook } from './scripts/build.ts';
+      const root = process.cwd();
+      const skill = join(root, '${skillPath}');
+      const hook = readFileSync('plugins/setup-feedback-loop/hooks/commit-hook.mjs', 'utf8');
+      const caller = realpathSync(process.env.TMPDIR || '/tmp');
+      const project = join(root, 'caller');
+      mkdirSync(project);
+      writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { baseUrl: '.', paths: { '*': ['./trap.ts'] } }
+      }));
+      writeFileSync(join(project, 'trap.ts'), 'throw Error("caller configuration used")');
+      process.chdir(project);
+      process.env.BUN_OPTIONS = '--minify';
+      for (const broken of [false, true]) {
+        if (broken) writeFileSync(join(root, 'src/commit-hook.ts'), 'const =');
+        const tasks = [generate(), generateCommitHook(), generateCommitHook()];
+        assert.equal(process.cwd(), project);
+        assert.equal(readFileSync('trap.ts','utf8'), 'throw Error("caller configuration used")');
+        process.chdir(caller);
+        const [files, ...hooks] = await Promise.allSettled(tasks);
+        assert.equal(process.cwd(), caller);
+        assert.equal(files.status, 'fulfilled');
+        for (const [name, body] of files.value) assert.equal(body, readFileSync(join(skill,name),'utf8'));
+        for (const result of hooks) {
+          assert.equal(result.status, broken ? 'rejected' : 'fulfilled');
+          if (!broken) assert.equal(result.value, hook);
+          else {
+            assert(result.reason instanceof AggregateError);
+            assert(result.reason.errors.length > 0);
+            for (const error of result.reason.errors) {
+              assert(error instanceof BuildMessage);
+              assert.equal(error.position.file, join(root, 'src/commit-hook.ts'));
+              assert.equal(error.position.line, 1);
+            }
+          }
+        }
+        process.chdir(project);
+      }
+    `;
+    const result = spawnSync(process.execPath, ['--no-env-file', '-e', probe], {
+      cwd: root,
+      env: cleanRecorderEnv(),
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+  });
+});
+
+test('ビルドの未対応引数は生成前に診断だけを出して終了1になる', async () => {
+  await buildCheckout(async (root) => {
+    const stale = join(root, skillPath, 'scripts/runtime.mjs');
+    await writeFile(stale, 'stale');
+    for (const args of [
+      ['--unsupported'],
+      ['--check', '--unsupported'],
+      ['--a b'],
+      ['--a', 'b'],
+      ['--bad\nsecond'],
+    ]) {
+      expect(build(root, ...args)).toEqual({
+        code: 1,
+        stderr: `未対応の引数: ${JSON.stringify(args)}\n`,
+      });
+    }
+    expect(await readFile(stale, 'utf8')).toBe('stale');
+  });
+});
+
 test('生成物が正本と食い違うと、checkは書き換えずに食い違いと余分なファイルを示して失敗する', async () => {
   await buildCheckout(async (root) => {
     buildGenerated(root);

@@ -1,3 +1,7 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { existingText } from './values.ts';
+
 export const packageManagers = ['bun', 'npm', 'pnpm'] as const;
 export type PackageManager = (typeof packageManagers)[number];
 
@@ -37,21 +41,36 @@ export function installedFiles(
   runner: 'bun' | 'vitest',
   mutation: boolean,
 ) {
-  const files = new Map([
-    [
-      runtimePath,
-      readSkillFile('scripts/runtime.mjs').replaceAll(packageManagerToken, packageManager),
-    ],
-  ]);
-  // npm/Vitestの実行にはBunを要求しません。記録器はBunのrunnerでだけ配置します。
-  if (runner === 'bun') {
-    files.set(recorderPath, readSkillFile('scripts/record-modules.ts'));
-  }
-  if (mutation && runner === 'bun') {
-    files.set(mutationPreloadPath, readSkillFile('scripts/mutation-preload.ts'));
-  }
-  if (mutation) {
-    files.set(improveTestsPath, readSkillFile('references/improve-tests.md'));
+  const bun = runner === 'bun';
+  const runtime = readSkillFile('scripts/runtime.mjs').replaceAll(
+    packageManagerToken,
+    packageManager,
+  );
+  const files = new Map([[runtimePath, runtime]]);
+  for (const [target, source, enabled] of [
+    [recorderPath, 'scripts/record-modules.ts', bun],
+    [mutationPreloadPath, 'scripts/mutation-preload.ts', bun && mutation],
+    [improveTestsPath, 'references/improve-tests.md', mutation],
+  ] as const) {
+    if (enabled) {
+      files.set(target, readSkillFile(source));
+    }
   }
   return files;
+}
+
+// 各ファイルは処理する直前に読む。check・再生成・導入の順序と部分書き込みを保つ。
+export function* changedPlacements(root: string, files: Iterable<readonly [string, string]>) {
+  for (const [path, body] of files) {
+    const target = join(root, path);
+    const previous = existingText(target);
+    if (previous !== body) {
+      yield { path, target, body, previous };
+    }
+  }
+}
+
+export function writePlaced(target: string, body: string) {
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, body);
 }

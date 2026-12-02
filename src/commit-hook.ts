@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gitOutput } from './git.ts';
-import { detectPackageManager } from './inspect.ts';
-import { errorMessage, isRecord } from './values.ts';
+import { detectPackageManager, packageScripts } from './inspect.ts';
+import { optionalObject, errorMessage, isRecord } from './values.ts';
 
 const configName = '.feedback-loop.json';
 const outputLimit = 64 * 1024 * 1024;
@@ -11,42 +11,28 @@ const keptHeadLength = 2000;
 const keptTailLength = 8000;
 const reasonOutputLimit = keptHeadLength + keptTailLength;
 
-function withoutHeredocBodies(command: string) {
-  const kept: string[] = [];
+function invokesGitCommit(command: string) {
   const pending: string[] = [];
   for (const line of command.split('\n')) {
-    const delimiter = pending[0];
-    if (delimiter !== undefined) {
-      if (line.replace(/^\t+/, '') === delimiter) {
+    if (pending.length > 0) {
+      if (line.replace(/^\t+/, '') === pending[0]) {
         pending.shift();
       }
       continue;
     }
-    kept.push(line);
+    const commits = line
+      .split(/&&|\|\||[;|]/)
+      .some((segment) =>
+        /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+commit(?:\s|$)/.test(segment.trim()),
+      );
+    if (commits) {
+      return true;
+    }
     for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
       pending.push(String(match[2]));
     }
   }
-  return kept.join('\n');
-}
-
-function startsWithGitCommit(segment: string) {
-  const command = segment.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, '');
-  return /^git\s+commit(?:\s|$)/.test(command);
-}
-
-function invokesGitCommit(command: string) {
-  return withoutHeredocBodies(command)
-    .split(/&&|\|\||[;|\n]/)
-    .some(startsWithGitCommit);
-}
-
-function readJson(path: string | number): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return undefined;
-  }
+  return false;
 }
 
 function targetDirectories(top: string) {
@@ -65,42 +51,22 @@ function targetDirectories(top: string) {
   );
   return configs
     .map((path) => dirname(path))
-    .filter((directory) => {
-      const pkg = readJson(join(top, directory, 'package.json'));
-      return (
-        isRecord(pkg) && isRecord(pkg.scripts) && typeof pkg.scripts['check:feedback'] === 'string'
-      );
-    })
+    .filter(
+      (directory) => typeof packageScripts(join(top, directory))['check:feedback'] === 'string',
+    )
     .toSorted();
 }
 
-function hasChanges(top: string, directory: string) {
-  return (
-    gitOutput(top, ['status', '--porcelain', '--', directory], {
-      ...process.env,
-      GIT_LITERAL_PATHSPECS: '1',
-    }) !== ''
-  );
-}
-
-function hookDisabled(top: string, directory: string) {
-  const config = readJson(join(top, directory, configName));
-  return isRecord(config) && config.commitHook === false;
-}
-
-function packageManagerOf(top: string, directory: string) {
-  const root = join(top, directory);
-  const pkg = readJson(join(root, 'package.json'));
-  try {
-    const detected = detectPackageManager(
-      root,
-      top,
-      isRecord(pkg) ? pkg.packageManager : undefined,
-    );
-    return 'reason' in detected ? { reason: detected.reason } : detected.packageManager;
-  } catch (error) {
-    return { reason: errorMessage(error) };
+function shouldCheck(top: string, directory: string) {
+  const status = gitOutput(top, ['status', '--porcelain', '--', directory], {
+    ...process.env,
+    GIT_LITERAL_PATHSPECS: '1',
+  });
+  if (status === '') {
+    return false;
   }
+  const config = optionalObject(join(top, directory, configName));
+  return config?.commitHook !== false;
 }
 
 function shortenedOutput(output: string, root: string, manager: string) {
@@ -112,20 +78,24 @@ function shortenedOutput(output: string, root: string, manager: string) {
   return [output.slice(0, keptHeadLength), omission, output.slice(-keptTailLength)].join('\n');
 }
 
-type Outcome = { failure: string } | { skipped: string } | undefined;
-
-function skipped(directory: string, reason: string): Outcome {
-  return {
-    skipped: `feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`,
+function checkDirectory(top: string, directory: string, failures: string[], notices: string[]) {
+  const skip = (reason: string) => {
+    notices.push(
+      `feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`,
+    );
   };
-}
-
-function checkDirectory(top: string, directory: string): Outcome {
-  const manager = packageManagerOf(top, directory);
-  if (typeof manager !== 'string') {
-    return skipped(directory, manager.reason);
-  }
   const root = join(top, directory);
+  const pkg = optionalObject(join(root, 'package.json'));
+  let detected;
+  try {
+    detected = detectPackageManager(root, top, pkg?.packageManager);
+  } catch (error) {
+    return skip(errorMessage(error));
+  }
+  if (detected.packageManager === null) {
+    return skip(detected.reason);
+  }
+  const manager = detected.packageManager;
   const result = spawnSync(manager, ['run', 'check:feedback'], {
     cwd: root,
     encoding: 'utf8',
@@ -133,7 +103,7 @@ function checkDirectory(top: string, directory: string): Outcome {
     maxBuffer: outputLimit,
   });
   if (result.error !== undefined && 'code' in result.error && result.error.code === 'ENOENT') {
-    return skipped(directory, `${manager}を起動できません: ${result.error.message}`);
+    return skip(`${manager}を起動できません: ${result.error.message}`);
   }
   if (result.status === 0) {
     return undefined;
@@ -141,33 +111,14 @@ function checkDirectory(top: string, directory: string): Outcome {
   const output = [result.stdout, result.stderr, result.error?.message]
     .filter((part) => typeof part === 'string' && part.length > 0)
     .join('\n');
-  return {
-    failure: `${directory}: check:feedbackが失敗しました\n${shortenedOutput(output, root, manager)}`,
-  };
-}
-
-function hookOutput(failures: string[], notices: string[]) {
-  const notice = notices.join('\n');
-  if (failures.length === 0) {
-    return {
-      systemMessage: notice,
-      hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notice },
-    };
-  }
-  const reason = [failures.join('\n\n'), ...(notices.length > 0 ? [notice] : [])].join('\n\n');
-  return {
-    ...(notices.length > 0 ? { systemMessage: notice } : {}),
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: reason,
-    },
-  };
+  failures.push(
+    `${directory}: check:feedbackが失敗しました\n${shortenedOutput(output, root, manager)}`,
+  );
 }
 
 function main() {
-  const input = readJson(0);
-  if (!isRecord(input) || !isRecord(input.tool_input)) {
+  const input = optionalObject(0);
+  if (!isRecord(input?.tool_input)) {
     return;
   }
   const command = input.tool_input.command;
@@ -180,19 +131,25 @@ function main() {
     return;
   }
   const top = realpathSync(found);
-  const outcomes = targetDirectories(top)
-    .filter((directory) => hasChanges(top, directory) && !hookDisabled(top, directory))
-    .map((directory) => checkDirectory(top, directory));
-  const failures = outcomes.flatMap((outcome) =>
-    outcome !== undefined && 'failure' in outcome ? [outcome.failure] : [],
-  );
-  const notices = outcomes.flatMap((outcome) =>
-    outcome !== undefined && 'skipped' in outcome ? [outcome.skipped] : [],
-  );
+  const directories = targetDirectories(top).filter((directory) => shouldCheck(top, directory));
+  const failures: string[] = [];
+  const notices: string[] = [];
+  for (const directory of directories) {
+    checkDirectory(top, directory, failures, notices);
+  }
   if (failures.length === 0 && notices.length === 0) {
     return;
   }
-  process.stdout.write(`${JSON.stringify(hookOutput(failures, notices))}\n`);
+  const notice = notices.join('\n');
+  const messages = notices.length ? { systemMessage: notice } : {};
+  const decision = failures.length
+    ? {
+        permissionDecision: 'deny',
+        permissionDecisionReason: [...failures, ...(notices.length ? [notice] : [])].join('\n\n'),
+      }
+    : { additionalContext: notice };
+  const hookSpecificOutput = { hookEventName: 'PreToolUse', ...decision };
+  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}\n`);
 }
 
 main();

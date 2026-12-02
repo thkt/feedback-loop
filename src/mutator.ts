@@ -1,58 +1,39 @@
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  readdirSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import type { MteReport } from '@mizchi/mutator';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { classification } from './classification.ts';
+import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
 import { isFile, mutantsRecordFile, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
-import { mutationPreloadPath } from './installed.ts';
+import { mutationPreloadPath, writePlaced } from './installed.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory } from './records.ts';
-import { assertObject, assertRepoRelativePath, isRecord } from './values.ts';
+import {
+  existingText,
+  nearestFile,
+  optionValues,
+  readObject,
+  readJson,
+  assertObject,
+  assertRepoRelativePath,
+  isRecord,
+} from './values.ts';
 
 export type MutationRequest = { module: string; key: string | undefined; withAssurance: boolean };
 
-export type Item = {
-  key: string;
-  path: string;
-  line: number;
-  rule: string;
-  original: string;
-  replacement: string;
-};
+type Judged = ReturnType<typeof readJudged>[number];
+export type Item = Judged['item'];
 
-export type MutationReport = {
-  survived: Item[];
-  uncovered: Item[];
-  timedOut: Item[];
+export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
   errors: (Item & { reason: string })[];
 };
-
-type Verdict =
-  | { verdict: 'killed' | 'survived' | 'uncovered' | 'timedOut' }
-  | { verdict: 'error'; reason: string };
-
-export type KeyReport = Item & Verdict;
-
-type Judged = {
-  item: Item;
-  range: { start: number; end: number };
-  outcome: Verdict | 'ignored' | 'uncompilable';
-};
+export type KeyReport = ReturnType<typeof singleVerdict>;
 
 const bunDefaultTimeoutMs = 5000;
 const timeoutFactor = 3;
-const testFilePattern = /(?:\.test|_test|\.spec|_spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const preloadOriginalVariable = 'FEEDBACK_LOOP_MUTATION_BUN_OPTIONS';
 const mutatorTestVariables = new Set([
   'MUTATOR_ACTIVE',
@@ -64,30 +45,13 @@ const mutatorTestVariables = new Set([
 const wrappingGuide =
   'references/contract.mdの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
 
-function moduleFile(root: string, path: string) {
-  const local = repoPath(root, path);
-  assertRepoRelativePath(local);
-  assert(isFile(join(root, local)), `対象のモジュールがrepoの中のファイルではありません: ${path}`);
-  return local;
-}
-
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
 }
 
 function testTimeoutMs(testArgs: string[]) {
-  let value: string | undefined;
-  for (const [index, arg] of testArgs.entries()) {
-    if (arg === '--timeout') {
-      value = testArgs[index + 1];
-    } else if (arg.startsWith('--timeout=')) {
-      value = arg.slice('--timeout='.length);
-    }
-  }
-  if (value === undefined) {
-    return bunDefaultTimeoutMs;
-  }
-  const parsed = Number(value);
+  const value = [...optionValues(testArgs, '--timeout')].at(-1)?.value;
+  const parsed = Number(value ?? bunDefaultTimeoutMs);
   assert(
     Number.isSafeInteger(parsed) && parsed > 0,
     `testArgsの--timeoutを正の整数として読めません: ${value}`,
@@ -95,31 +59,17 @@ function testTimeoutMs(testArgs: string[]) {
   return parsed;
 }
 
-function testBunArgs(bunArgs: string[]) {
-  const offending = bunArgs.find((arg) => !arg.startsWith('-') || /\s/.test(arg));
-  assert(
-    offending === undefined,
-    `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`,
-  );
-  return bunArgs;
-}
-
 function assertInstallOnlyBunfig(root: string) {
-  const path = join(root, 'bunfig.toml');
-  if (!existsSync(path)) {
-    return;
-  }
-  let table = '';
-  for (const raw of readFileSync(path, 'utf8').split(/\r?\n/)) {
+  // No header yet: only dotted install keys. After a header, only its table matters.
+  let installTable: boolean | undefined;
+  for (const raw of existingText(join(root, 'bunfig.toml'))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
-      table = header[1] ?? '';
+      installTable = /^install(?:\.|$)/.test(header[1] ?? '');
     } else if (line !== '' && !line.startsWith('#')) {
       assert(
-        table === 'install' ||
-          table.startsWith('install.') ||
-          (table === '' && line.startsWith('install.')),
+        installTable ?? line.startsWith('install.'),
         'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
       );
     }
@@ -127,48 +77,27 @@ function assertInstallOnlyBunfig(root: string) {
 }
 
 function resolveMutator(root: string) {
-  for (let directory = root; ; directory = dirname(directory)) {
-    const manifest = join(directory, 'node_modules', '@mizchi', 'mutator', 'package.json');
-    if (existsSync(manifest)) {
-      return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
-    }
-    if (dirname(directory) === directory) {
-      return assert.fail(
-        `@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`,
-      );
-    }
-  }
-}
-
-function bunTestFiles(root: string, directory = ''): string[] {
-  return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-    const path = directory === '' ? entry.name : `${directory}/${entry.name}`;
-    if (entry.isDirectory()) {
-      return entry.name === 'node_modules' || entry.name.startsWith('.')
-        ? []
-        : bunTestFiles(root, path);
-    }
-    return testFilePattern.test(entry.name) ? [path] : [];
-  });
+  const manifest =
+    nearestFile(root, 'node_modules/@mizchi/mutator/package.json') ??
+    assert.fail(
+      `@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`,
+    );
+  return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
 }
 
 function mutatorFiles(root: string) {
   const directory = join(recordsDirectory(root), 'mutator');
-  mkdirSync(directory, { recursive: true });
   const config = join(directory, 'mutator.config.json');
-  writeFileSync(config, '{}\n');
+  writePlaced(config, '{}\n');
   const report = join(directory, 'report');
   rmSync(report, { recursive: true, force: true });
-  mkdirSync(join(root, '.mutator'), { recursive: true });
-  writeFileSync(join(root, '.mutator', '.gitignore'), '*\n');
+  writePlaced(join(root, '.mutator', '.gitignore'), '*\n');
   return { directory, config, report };
 }
 
 function bunRunnerArgs(root: string, config: FeedbackConfig, tests: string[], directory: string) {
   const testSet = new Set(tests);
-  const ignored = bunTestFiles(root)
-    .filter((file) => !testSet.has(file))
-    .toSorted();
+  const ignored = mutationTestFiles(root).filter((file) => !testSet.has(file));
   const bunfig = join(directory, 'bunfig.toml');
   writeFileSync(
     bunfig,
@@ -194,29 +123,33 @@ function inheritedEnvironment() {
   );
 }
 
-function bunTestEnvironment(config: FeedbackConfig) {
+function bunTestEnvironment(root: string, config: FeedbackConfig) {
   const user = process.env.BUN_OPTIONS;
+  const timeout = testTimeoutMs(config.testArgs) * timeoutFactor;
+  const offending = config.bunArgs.find((arg) => !arg.startsWith('-') || /\s/.test(arg));
+  assert(
+    offending === undefined,
+    `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`,
+  );
   const options = [
     ...(user === undefined || user.trim() === '' ? [] : [user]),
     `--preload=./${mutationPreloadPath}`,
-    `--timeout=${testTimeoutMs(config.testArgs) * timeoutFactor}`,
-    ...testBunArgs(config.bunArgs),
+    `--timeout=${timeout}`,
+    ...config.bunArgs,
   ];
-  return {
+  const env = {
     ...inheritedEnvironment(),
     BUN_OPTIONS: options.join(' '),
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
   };
+  assertInstallOnlyBunfig(root);
+  return env;
 }
 
-type MteMutant = {
-  id: string;
-  mutatorName: string;
-  replacement: string;
-  location: { start: { line: number; column: number }; end: { line: number; column: number } };
-  status: string;
-  statusReason?: unknown;
-};
+type MteMutant = Pick<
+  MteReport['files'][string]['mutants'][number],
+  'id' | 'mutatorName' | 'replacement' | 'location' | 'status'
+> & { statusReason?: unknown };
 
 function offset(lineStarts: number[], { line, column }: { line: number; column: number }) {
   const start = lineStarts[line - 1];
@@ -224,22 +157,13 @@ function offset(lineStarts: number[], { line, column }: { line: number; column: 
   return start + column - 1;
 }
 
-function lineStartsOf(source: string) {
-  const starts = [0];
-  for (let index = source.indexOf('\n'); index !== -1; index = source.indexOf('\n', index + 1)) {
-    starts.push(index + 1);
-  }
-  return starts;
-}
-
-function readJudged({ report: directory, path }: Prepared): Judged[] {
+function readJudged(directory: string, path: string) {
   const file = join(directory, 'mutation.json');
   assert(
     existsSync(file),
     'mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）',
   );
-  const report: unknown = JSON.parse(readFileSync(file, 'utf8'));
-  assertObject(report);
+  const report = readObject(file);
   assertObject(report.files);
   const entry = report.files[path];
   if (entry === undefined) {
@@ -250,8 +174,27 @@ function readJudged({ report: directory, path }: Prepared): Judged[] {
   const { source } = entry;
   const mutants: unknown[] = entry.mutants;
   assertMteMutants(mutants);
-  const starts = lineStartsOf(source);
-  return mutants.map((mutant) => judge(path, source, starts, mutant));
+  const starts = [0, ...Array.from(source.matchAll(/\n/g), (match) => match.index + 1)];
+  return mutants.map((mutant) => {
+    const range = {
+      start: offset(starts, mutant.location.start),
+      end: offset(starts, mutant.location.end),
+    };
+    return {
+      item: {
+        key: mutant.id,
+        path,
+        line: mutant.location.start.line,
+        rule: mutant.mutatorName,
+        original: source.slice(range.start, range.end),
+        replacement: mutant.replacement,
+      },
+      range,
+      outcome: verdicts.get(mutant.status) ?? {
+        reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === 'string' ? `: ${mutant.statusReason}` : ''}）`,
+      },
+    };
+  });
 }
 
 function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
@@ -276,64 +219,22 @@ function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
   }
 }
 
-function outcomeOf({ status, statusReason }: MteMutant): Judged['outcome'] {
-  switch (status) {
-    case 'Killed':
-    case 'RuntimeError':
-      return { verdict: 'killed' };
-    case 'Survived':
-      return { verdict: 'survived' };
-    case 'NoCoverage':
-      return { verdict: 'uncovered' };
-    case 'Timeout':
-      return { verdict: 'timedOut' };
-    case 'Ignored':
-      return 'ignored';
-    case 'CompileError':
-      return 'uncompilable';
-    default:
-      return {
-        verdict: 'error',
-        reason: `mutatorが判定を返しませんでした（${status}${typeof statusReason === 'string' ? `: ${statusReason}` : ''}）`,
-      };
-  }
-}
-
-function judge(path: string, source: string, starts: number[], mutant: MteMutant): Judged {
-  const range = {
-    start: offset(starts, mutant.location.start),
-    end: offset(starts, mutant.location.end),
-  };
-  return {
-    item: {
-      key: mutant.id,
-      path,
-      line: mutant.location.start.line,
-      rule: mutant.mutatorName,
-      original: source.slice(range.start, range.end),
-      replacement: mutant.replacement,
-    },
-    range,
-    outcome: outcomeOf(mutant),
-  };
-}
+const verdicts = new Map(
+  Object.entries({
+    Killed: 'killed',
+    RuntimeError: 'killed',
+    Survived: 'survived',
+    NoCoverage: 'uncovered',
+    Timeout: 'timedOut',
+    Ignored: 'ignored',
+    CompileError: 'uncompilable',
+  } as const),
+);
 
 type Callable = (...args: unknown[]) => unknown;
 
 function isCallable(value: unknown): value is Callable {
   return typeof value === 'function';
-}
-
-async function loadBunChecker(mutatorEntry: string) {
-  const typecheckEntry = realpathSync(
-    createRequire(mutatorEntry).resolve('@mizchi/mutator-typecheck'),
-  );
-  const module: unknown = await import(pathToFileURL(join(dirname(typecheckEntry), 'bun.js')).href);
-  assert(
-    isRecord(module) && isCallable(module.createBunChecker),
-    '@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください',
-  );
-  return module.createBunChecker;
 }
 
 function method(target: Record<string, unknown>, name: string) {
@@ -342,75 +243,67 @@ function method(target: Record<string, unknown>, name: string) {
   return (...args: unknown[]) => value.apply(target, args);
 }
 
-function stringMap(value: unknown) {
-  assert(
-    value instanceof Map &&
-      [...value].every(([key, error]) => typeof key === 'string' && typeof error === 'string'),
-    'createBunCheckerの検査の結果の形が想定と違います',
-  );
-  return new Map<string, string>(value);
-}
-
 async function typeErrors(root: string, mutatorEntry: string, candidates: Judged[]) {
   const tsconfig = join(root, 'tsconfig.json');
   if (candidates.length === 0 || !existsSync(tsconfig)) {
     return new Map<string, string>();
   }
   console.error(`型検査: ${candidates.length}件`);
-  const createBunChecker = await loadBunChecker(mutatorEntry);
+  const typecheckEntry = realpathSync(
+    createRequire(mutatorEntry).resolve('@mizchi/mutator-typecheck'),
+  );
+  const module: unknown = await import(pathToFileURL(join(dirname(typecheckEntry), 'bun.js')).href);
+  assert(
+    isRecord(module) && isCallable(module.createBunChecker),
+    '@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください',
+  );
+  const createBunChecker = module.createBunChecker;
   const checker = createBunChecker({ root, tsconfig }, 'bun check');
   assertObject(checker);
   const close = method(checker, 'close');
   try {
-    return stringMap(
-      method(
-        checker,
-        'check',
-      )(
-        candidates.map(({ item, range }) => ({
-          key: item.key,
-          file: join(root, item.path),
-          range,
-          replacement: item.replacement,
-        })),
-      ),
+    const check = method(checker, 'check');
+    const changes = candidates.map(({ item, range }) => ({
+      key: item.key,
+      file: join(root, item.path),
+      range,
+      replacement: item.replacement,
+    }));
+    const value = check(changes);
+    assert(
+      value instanceof Map &&
+        [...value].every(([key, error]) => typeof key === 'string' && typeof error === 'string'),
+      'createBunCheckerの検査の結果の形が想定と違います',
     );
+    return new Map<string, string>(value);
   } finally {
     close();
   }
 }
 
-type Prepared = Awaited<ReturnType<typeof prepare>>;
-
-function bunSetup(root: string, config: FeedbackConfig) {
-  const env = bunTestEnvironment(config);
-  assertInstallOnlyBunfig(root);
-  const mutatorEntry = resolveMutator(root);
+export async function mutation(
+  root: string,
+  config: FeedbackConfig,
+  run: Run,
+  request: MutationRequest,
+) {
+  const path = repoPath(root, request.module);
+  assertRepoRelativePath(path);
   assert(
-    isFile(join(root, mutationPreloadPath)),
-    `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`,
+    isFile(join(root, path)),
+    `対象のモジュールがrepoの中のファイルではありません: ${request.module}`,
   );
-  return {
-    command: join(dirname(mutatorEntry), 'cli.js'),
-    env,
-    args: (tests: string[], directory: string) => bunRunnerArgs(root, config, tests, directory),
-    typeErrors: async (candidates: Judged[]) => typeErrors(root, mutatorEntry, candidates),
-  };
-}
-
-function vitestSetup(root: string, config: FeedbackConfig) {
-  const mutatorEntry = resolveMutator(root);
-  return {
-    command: join(dirname(mutatorEntry), 'cli.js'),
-    env: inheritedEnvironment(),
-    args: vitestRunnerArgs(root, config),
-    typeErrors: async () => new Map<string, string>(),
-  };
-}
-
-async function prepare(root: string, config: FeedbackConfig, run: Run, request: MutationRequest) {
-  const path = moduleFile(root, request.module);
-  const setup = config.runner === 'bun' ? bunSetup(root, config) : vitestSetup(root, config);
+  const bun = config.runner === 'bun';
+  const env = bun ? bunTestEnvironment(root, config) : undefined;
+  const entry = resolveMutator(root);
+  if (bun) {
+    assert(
+      isFile(join(root, mutationPreloadPath)),
+      `${mutationPreloadPath}がありません。setup-feedback-loopのapply --updateで置いてください`,
+    );
+  }
+  const environment = env ?? inheritedEnvironment();
+  const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
   assert(classes.quality.length > 0, '候補0件: qualityがありません');
   if (config.prepare.length > 0) {
@@ -418,13 +311,16 @@ async function prepare(root: string, config: FeedbackConfig, run: Run, request: 
   }
   const files = mutatorFiles(root);
   const runtime = config.runner === 'bun' && !process.versions.bun ? 'bun' : process.execPath;
+  const tests = request.withAssurance
+    ? [...classes.quality, ...classes.assurance]
+    : classes.quality;
+  const args = vitestArgs
+    ? vitestArgs(tests, files.directory)
+    : bunRunnerArgs(root, config, tests, files.directory);
   const argv = [
     runtime,
-    setup.command,
-    ...setup.args(
-      request.withAssurance ? [...classes.quality, ...classes.assurance] : classes.quality,
-      files.directory,
-    ),
+    join(dirname(entry), 'cli.js'),
+    ...args,
     '--include',
     escapeGlob(path),
     '--config-file',
@@ -436,106 +332,88 @@ async function prepare(root: string, config: FeedbackConfig, run: Run, request: 
     files.report,
     ...(request.key === undefined ? [] : ['--only', request.key]),
   ];
-  return { path, argv, env: setup.env, report: files.report, typeErrors: setup.typeErrors };
-}
-
-async function runMutator(root: string, run: Run, prepared: Prepared) {
-  await run(prepared.argv, {
-    cwd: root,
-    env: prepared.env,
-    stdout: 'ignore',
-    allowFailure: true,
-  });
-  return readJudged(prepared);
+  if (request.key !== undefined) {
+    assertUnrecorded(root, request.key);
+  }
+  await run(argv, { cwd: root, env: environment, stdout: 'ignore', allowFailure: true });
+  return mutationReport(
+    path,
+    request.key,
+    readJudged(files.report, path),
+    bun ? (candidates) => typeErrors(root, entry, candidates) : undefined,
+  );
 }
 
 function unreadableRecords(detail: string) {
   return `${mutantsRecordFile}を読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください（${detail}）`;
 }
 
-function recordedReasons(root: string) {
+function assertUnrecorded(root: string, key: string) {
   const file = join(root, mutantsRecordFile);
-  const reasons = new Map<string, string>();
   if (!existsSync(file)) {
-    return reasons;
+    return;
   }
   let records: unknown;
   try {
-    records = JSON.parse(readFileSync(file, 'utf8'));
+    records = readJson(file);
   } catch {
-    return assert.fail(unreadableRecords('JSONとして読めません'));
+    assert.fail(unreadableRecords('JSONとして読めません'));
   }
   assert(isRecord(records), unreadableRecords('全体が鍵を名前に持つオブジェクトではありません'));
-  for (const [key, entry] of Object.entries(records)) {
-    assert(isRecord(entry) && typeof entry.reason === 'string', unreadableRecords(key));
-    reasons.set(key, entry.reason);
+  let reason: string | undefined;
+  for (const [name, entry] of Object.entries(records)) {
+    assert(isRecord(entry) && typeof entry.reason === 'string', unreadableRecords(name));
+    if (name === key) {
+      reason = entry.reason;
+    }
   }
-  return reasons;
-}
-
-function isUndetected(outcome: Judged['outcome']) {
-  return (
-    typeof outcome !== 'string' &&
-    (outcome.verdict === 'survived' || outcome.verdict === 'uncovered')
+  assert(
+    reason === undefined,
+    `この鍵は${mutantsRecordFile}に記録されています${reason ? `（${reason}）` : ''}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`,
   );
 }
 
-export async function mutation(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  request: { module: string; withAssurance: boolean },
-): Promise<MutationReport> {
-  const prepared = await prepare(root, config, run, { ...request, key: undefined });
-  const judged = await runMutator(root, run, prepared);
+async function mutationReport(
+  path: string,
+  key: string | undefined,
+  judged: Judged[],
+  checkTypes?: (candidates: Judged[]) => Promise<Map<string, string>>,
+): Promise<KeyReport | MutationReport> {
+  const found = key === undefined ? undefined : judged.find(({ item }) => item.key === key);
+  assert(key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${key}`);
   if (judged.length === 0) {
     console.error(
-      `mutatorは${prepared.path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
+      `mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
     );
   }
-  const errors = await prepared.typeErrors(judged.filter(({ outcome }) => isUndetected(outcome)));
+  const candidates = (found ? [found] : judged).filter(
+    ({ outcome }) => outcome === 'survived' || outcome === 'uncovered',
+  );
+  const errors = candidates.length ? await checkTypes?.(candidates) : undefined;
+  if (found) {
+    return singleVerdict(found, errors?.get(found.item.key));
+  }
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
   for (const { item, outcome } of judged) {
-    if (outcome === 'ignored' || outcome === 'uncompilable' || errors.has(item.key)) {
+    if (errors?.has(item.key)) {
       continue;
     }
-    if (outcome.verdict === 'error') {
-      report.errors.push({ ...item, reason: outcome.reason });
-    } else if (outcome.verdict !== 'killed') {
-      report[outcome.verdict].push(item);
+    if (typeof outcome !== 'string') {
+      report.errors.push({ ...item, ...outcome });
+    } else if (outcome === 'survived' || outcome === 'uncovered' || outcome === 'timedOut') {
+      report[outcome].push(item);
     }
   }
   return report;
 }
 
-export async function mutationByKey(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  request: { module: string; key: string; withAssurance: boolean },
-): Promise<KeyReport> {
-  const prepared = await prepare(root, config, run, request);
-  const reason = recordedReasons(root).get(request.key);
-  assert(
-    reason === undefined,
-    `この鍵は${mutantsRecordFile}に記録されています${reason ? `（${reason}）` : ''}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${request.key}`,
-  );
-  const judged = await runMutator(root, run, prepared);
-  const found = judged.find(({ item }) => item.key === request.key);
-  assert(
-    found !== undefined,
-    `鍵に当たる壊し方が今の${prepared.path}から作られません: ${request.key}`,
-  );
-  const { item, outcome } = found;
+function singleVerdict({ item, outcome }: Judged, typeError: string | undefined) {
   assert(outcome !== 'ignored', `この鍵の壊し方は、mutatorが実行の対象から外しました: ${item.key}`);
-  if (outcome === 'uncompilable') {
-    return { ...item, verdict: 'error', reason: '型検査に通りません' };
+  if (typeof outcome !== 'string') {
+    return { ...item, verdict: 'error' as const, ...outcome };
   }
-  if (!isUndetected(outcome)) {
-    return { ...item, ...outcome };
+  if (outcome === 'uncompilable' || typeError !== undefined) {
+    return { ...item, verdict: 'error' as const, reason: typeError ?? '型検査に通りません' };
   }
-  const typeError = (await prepared.typeErrors([found])).get(item.key);
-  return typeError === undefined
-    ? { ...item, ...outcome }
-    : { ...item, verdict: 'error', reason: typeError };
+  return { ...item, verdict: outcome };
 }

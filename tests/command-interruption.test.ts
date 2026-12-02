@@ -109,7 +109,7 @@ test('a', async () => {
         expect(repaired.output).toContain('quality選択: 2');
       },
     );
-  }, 20000);
+  });
 }
 
 test('監視プロセスだけが強制終了されたら、実行部が理由を示す行を1回だけ表示する', async () => {

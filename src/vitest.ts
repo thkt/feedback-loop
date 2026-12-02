@@ -1,33 +1,18 @@
 import assert from 'node:assert/strict';
+import type { parseCLI, Vitest } from 'vitest/node';
 import { dirname, join } from 'node:path';
-import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { assertObject } from './values.ts';
+import { readObject, assertObject } from './values.ts';
 import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
-import {
-  fullRunReport,
-  ignoredButUsedReport,
-  isFullRunInput,
-  selectQuality,
-  verifiedReport,
-  type TestContext,
-  type TestOutcome,
-} from './selection.ts';
+import { runSelection, isFullRunInput, selectQuality, type TestContext } from './selection.ts';
 
 type VitestAPI = {
-  parseCLI: (args: string[]) => { options: Record<string, unknown> };
-  createVitest: (
-    mode: 'test',
-    options: Record<string, unknown>,
-  ) => Promise<{
-    config: { related?: string[]; experimental?: { recordDependencies?: unknown } };
-    getRelevantTestSpecifications: () => Promise<{ moduleId: string }[]>;
-    close: () => Promise<void>;
-  }>;
+  parseCLI: typeof parseCLI;
+  createVitest: (mode: 'test', options: Record<string, unknown>) => Promise<Vitest>;
 };
 
 function vitestAPI(value: unknown): asserts value is VitestAPI {
@@ -38,17 +23,14 @@ function vitestAPI(value: unknown): asserts value is VitestAPI {
   );
 }
 
-type VitestContext = Awaited<ReturnType<VitestAPI['createVitest']>>;
-
 // 変更ごとの届くテストを、importのつながりと依存記録で照会します。
 async function reachByVitest(
-  context: VitestContext,
+  context: Vitest,
   { root, config, quality, changes: { outside } }: TestContext,
   inside: string[],
 ) {
   const reached = new Map<string, string[]>();
-  const always: string[] = [];
-  const reachesAssurance = new Set<string>();
+  const assuranceOnly = new Map<string, true | string[]>();
   // experimental.recordDependenciesが有効だと、Vitestは手元の依存記録だけで到達先を決めます（vitest 5.1.0のRecordedModulesResolver）。
   // 記録はテストを実行した時点のimportで、取り込んだ変更でimportが増えても古いままです。
   // importのつながりは、実行時に組み立てたパスのimportを追えません。両方で照会し、どちらかで届くテストを届く先にします。
@@ -77,51 +59,41 @@ async function reachByVitest(
   // 記録のないqualityは、変更に届いた先とせず、変更によらず選びます。届く先のない変更を全件へ広げる判定を残すためです。
   const unrecorded = new Set(records ? await query([runtimePath], true) : []);
   const unrecordedQuality = quality.filter((file) => unrecorded.has(file));
-  always.push(...unrecordedQuality);
-  const reachOf = async (...paths: string[]) => {
+  const targetsFor = async (paths: string[], insidePath?: string) => {
     const graph = await query(paths, false);
-    const recorded = records
-      ? (await query(paths, true)).filter((file) => !unrecorded.has(file))
-      : [];
-    return {
-      targets: quality.filter((file) => graph.includes(file) || recorded.includes(file)),
-      assurance: {
-        graph: graph.filter((file) => isAssurance(file, config)),
-        recorded: recorded.filter((file) => isAssurance(file, config)),
-      },
-    };
-  };
-  // qualityに届かない変更ごとの、届いたassurance。
-  const assuranceOnly = new Map<string, { graph: string[]; recorded: string[] }>();
-  for (const path of inside) {
-    // queryは照会のたびに、共有するcontext.configのrelatedとrecordDependenciesを書き換えます。並行に照会すると、別の変更の指定で照会します。
-    // oxlint-disable-next-line no-await-in-loop
-    const reach = await reachOf(path);
-    reached.set(path, reach.targets);
-    // assuranceのテストファイル自身は、selection.tsが届く先によらず扱うため、照会を増やしません。
+    const saved = records ? (await query(paths, true)).filter((file) => !unrecorded.has(file)) : [];
+    const evidence = new Set([...graph, ...saved]);
+    const targets = quality.filter((file) => evidence.has(file));
     if (
-      reach.targets.length === 0 &&
-      reach.assurance.graph.length + reach.assurance.recorded.length > 0 &&
-      !isAssurance(path, config)
+      insidePath !== undefined &&
+      !targets.length &&
+      evidence.size &&
+      !isAssurance(insidePath, config)
     ) {
-      assuranceOnly.set(path, reach.assurance);
+      // 記録で届けば十分。graphだけで届く場合は、どの入力でも現れるテストを除く。
+      assuranceOnly.set(insidePath, saved.length ? true : graph);
     }
+    return targets;
+  };
+  for (const path of inside) {
+    // relatedとrecordDependenciesは照会ごとに変わるため、同じcontextで並行に照会しない。
+    // oxlint-disable-next-line no-await-in-loop
+    reached.set(path, await targetsFor([path], path));
   }
-  if (assuranceOnly.size > 0) {
-    // Vitest 5.1.0は、importのつながりの照会で、読み込みに失敗するテストをどの変更にも届くテストとして返します。4.1.11は返しません。
-    const unloadable = new Set(await query([runtimePath], false));
-    for (const [path, tests] of assuranceOnly) {
-      if (tests.recorded.length > 0 || tests.graph.some((test) => !unloadable.has(test))) {
-        reachesAssurance.add(path);
-      }
-    }
-  }
-  // 外の変更は届くテストだけを選び、どこにも届かなくても全件へ広げません。他のpackageの変更が大半のためです。
-  // 変更ごとの届く先は使わないので、まとめて照会します。
-  if (outside.length > 0) {
-    always.push(...(await reachOf(...outside)).targets);
-  }
-  return { reached, always, unrecorded: unrecordedQuality, reachesAssurance };
+  const unloadable = new Set(assuranceOnly.size ? await query([runtimePath], false) : []);
+  const reachesAssurance = new Set(
+    [...assuranceOnly]
+      .filter(([, evidence]) => evidence === true || evidence.some((file) => !unloadable.has(file)))
+      .map(([path]) => path),
+  );
+  // 外の変更はまとめて照会し、どこにも届かなくても全件へ広げない。
+  const outsideTargets = outside.length ? await targetsFor(outside) : [];
+  return {
+    reached,
+    always: [...unrecordedQuality, ...outsideTargets],
+    unrecorded: unrecordedQuality,
+    reachesAssurance,
+  };
 }
 
 async function selectVitest(ctx: TestContext, apiPath: string) {
@@ -136,12 +108,7 @@ async function selectVitest(ctx: TestContext, apiPath: string) {
         .filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
       const pending = [...inside, ...ctx.changes.outside];
       if (pending.length === 0) {
-        return {
-          reached: new Map<string, string[]>(),
-          always: [],
-          unrecorded: [],
-          reachesAssurance: new Set(),
-        };
+        return {};
       }
       const api: unknown = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);
@@ -174,19 +141,14 @@ export function excludePattern(root: string, path: string): string {
   return `${escapedRoot}/${path.replace(/[\\()[\]{}!*+?@|]/g, '\\$&')}`;
 }
 
-function vitestCli(root: string) {
-  const packagePath = createRequire(join(root, 'package.json')).resolve('vitest/package.json');
-  const installed: unknown = JSON.parse(readFileSync(packagePath, 'utf8'));
-  assertObject(installed);
-  assertObject(installed.bin);
-  assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');
-  return join(dirname(packagePath), installed.bin.vitest);
-}
-
-export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
+export async function runVitestTests(ctx: TestContext) {
   const { root, config, quality, run } = ctx;
   const require = createRequire(join(root, 'package.json'));
-  const cli = vitestCli(root);
+  const packagePath = require.resolve('vitest/package.json');
+  const installed = readObject(packagePath);
+  assertObject(installed.bin);
+  assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');
+  const cli = join(dirname(packagePath), installed.bin.vitest);
   const exclude = config.assurance.flatMap((entry) => [
     '--exclude',
     excludePattern(root, entry.path),
@@ -195,77 +157,62 @@ export async function runVitestTests(ctx: TestContext): Promise<TestOutcome> {
   const env = { ...process.env };
   const selected = await selectVitest(ctx, require.resolve('vitest/node'));
   // テストが失敗しても表示が残るよう、実行の前に出します。
-  if (selected.kind !== 'none' && selected.assuranceReach.length > 0) {
-    console.log(
-      `assuranceのテストにしか届かない変更は、このコマンドでは確かめません。全体checkとCIで実行します: ${selected.assuranceReach.join(', ')}`,
-    );
-  }
-  if (selected.kind !== 'none' && selected.verified.length > 0) {
-    console.log(verifiedReport(selected.verified));
-  }
-  if (selected.kind === 'exempt' || selected.kind === 'none') {
-    return selected;
-  }
-  if (selected.ignoredButUsed.length > 0) {
-    console.log(ignoredButUsedReport(selected.ignoredButUsed));
-  }
-  const selection =
-    selected.kind === 'all' ? ['run', ...quality] : ['related', ...selected.files, '--run'];
-  if (selected.kind === 'all') {
-    fullRunReport(selected.reasons).forEach((line) => console.log(line));
-  }
-  const dir = await mkdtemp(join(tmpdir(), 'feedback-vitest-'));
-  try {
-    const report = join(dir, 'results.json');
-    await run(
-      [
-        process.execPath,
-        cli,
-        ...selection,
-        ...config.testArgs,
-        ...exclude,
-        '--reporter=default',
-        '--reporter=json',
-        `--outputFile=${report}`,
-      ],
-      { env },
-    );
-    const result: unknown = JSON.parse(await readFile(report, 'utf8'));
-    assertObject(result);
-    assert(
-      result.success === true &&
-        typeof result.numTotalTests === 'number' &&
-        result.numTotalTests > 0,
-      'Vitestが完了していません。候補0件または結果欠落',
-    );
-    assert(Array.isArray(result.testResults), 'Vitestのファイル結果がありません');
-    assert(
-      typeof result.numPassedTests === 'number' && result.numPassedTests > 0,
-      '未実行: Vitestで成功したテストがありません',
-    );
-    if (!config.allowSkipped) {
-      assert(
-        result.numPassedTests === result.numTotalTests,
-        '未実行: Vitestにskipまたはtodoがあります',
+  return runSelection(selected, async (ready) => {
+    const selection =
+      ready.kind === 'all' ? ['run', ...quality] : ['related', ...ready.files, '--run'];
+    const dir = await mkdtemp(join(tmpdir(), 'feedback-vitest-'));
+    try {
+      const report = join(dir, 'results.json');
+      await run(
+        [
+          process.execPath,
+          cli,
+          ...selection,
+          ...config.testArgs,
+          ...exclude,
+          '--reporter=default',
+          '--reporter=json',
+          `--outputFile=${report}`,
+        ],
+        { env },
       );
+      const result: unknown = JSON.parse(await readFile(report, 'utf8'));
+      assertObject(result);
+      assert(
+        result.success === true &&
+          typeof result.numTotalTests === 'number' &&
+          result.numTotalTests > 0,
+        'Vitestが完了していません。候補0件または結果欠落',
+      );
+      assert(Array.isArray(result.testResults), 'Vitestのファイル結果がありません');
+      assert(
+        typeof result.numPassedTests === 'number' && result.numPassedTests > 0,
+        '未実行: Vitestで成功したテストがありません',
+      );
+      if (!config.allowSkipped) {
+        assert(
+          result.numPassedTests === result.numTotalTests,
+          '未実行: Vitestにskipまたはtodoがあります',
+        );
+      }
+      const completed = new Set(
+        result.testResults.map((item: unknown) => {
+          assertObject(item);
+          assert(typeof item.name === 'string', 'Vitest結果のファイル名が不正です');
+          return repoPath(root, item.name);
+        }),
+      );
+      assert(
+        completed.size > 0 && [...completed].every((file) => quality.includes(file)),
+        'Vitestの実行結果がquality集合と一致しません',
+      );
+      assert(
+        ready.files.every((file) => completed.has(file)),
+        'Vitestの選択したテストの結果が欠落しています',
+      );
+      console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
-    const executed = result.testResults.map((item: unknown) => {
-      assertObject(item);
-      assert(typeof item.name === 'string', 'Vitest結果のファイル名が不正です');
-      return repoPath(root, item.name);
-    });
-    assert(
-      executed.length > 0 && executed.every((file) => quality.includes(file)),
-      'Vitestの実行結果がquality集合と一致しません',
-    );
-    const completed = new Set(executed);
-    assert(
-      selected.files.every((file) => completed.has(file)),
-      'Vitestの選択したテストの結果が欠落しています',
-    );
-    console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-  return { kind: 'ran', full: selected.kind === 'all' };
+  });
 }

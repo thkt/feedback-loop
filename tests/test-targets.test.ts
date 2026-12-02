@@ -248,6 +248,20 @@ test('lintのコマンドが検査するパスの外にあるテストのファ�
   });
 });
 
+test('oxlintが終了2でも、無視の案内を標準出力に出したファイルは対象外になる', async () => {
+  await fixture(files, async (f) => {
+    const options = ['--linter', 'oxlint', '--lint-path', 'tests'];
+    await fakeTool(f, 'oxlint', "console.log('No files found to lint'); process.exit(2);");
+    expect(report(f, options)).toMatchObject({
+      lint: { outside: ['tests/e2e/b.test.ts', 'tests/unit/a.test.ts'] },
+    });
+    await fakeTool(f, 'oxlint', "console.error('No files found to lint'); process.exit(2);");
+    const result = testTargets(f, options);
+    expect(result.code, result.output).toBe(1);
+    expect(result.stderr).toContain('が終了2で終わりました');
+  });
+});
+
 for (const { linter, body } of [
   { linter: 'eslint', body: fakeEslint },
   { linter: 'biome', body: fakeBiome },

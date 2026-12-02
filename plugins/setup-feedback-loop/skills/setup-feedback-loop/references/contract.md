@@ -171,7 +171,7 @@ lintは、テストのファイルごとに次のように調べます。lintの
 - 引数の誤り。`--linter`を渡して`--lint-path`を渡さない場合と、`--lint-path`を`--linter`なしで渡す場合を含む
 - `.feedback-loop.json`を読めないとき、分類の失敗
 - `tsc`と`bun check`の0以外の終了。`--showConfig`の出力をJSONとして読めないときを含む
-- lintの0と1以外の終了。診断にlintの出力を含める
+- lintが上の表の無視メッセージを出さず、0と1以外で終了したとき。診断にlintの出力を含める
 - ESLintの`--print-config`の0以外の終了と、その出力をJSONとして読めないとき
 
 ## ファイルの配置と接続
@@ -290,11 +290,13 @@ npmプロジェクトでは同じscript名を`npm run`で、pnpmプロジェク�
 
 `--json`以外の引数があれば、`classificationの指定は--jsonだけです: `に続けて引数を表示して非ゼロ終了します。
 
-診断の`再実行: `に続くコマンドのscript名は、次の順で決めます。
+`affected`と`classification`の診断では`再実行: `に続くコマンドのscript名を次の順で決めます。
 
-1. `package.json`に、`apply`が接続する名前（`check:affected`・`check:classification`）があれば、その名前を使う。どのscriptから実行しても同じである。
-2. なければ、`package.json`から、`scripts/feedback-loop/runtime.mjs`の同じ操作を呼ぶscriptを探す。実行部のパスを引用して書いたscriptも、これに当たる。package managerが実行したscript、`test:affected`、ほかのscriptの順に調べ、最初に見つかった名前を使う。`test:affected`のままの導入先がこれに当たる。
-3. 見つからなければ、`apply`が接続する名前を使う。
+1. `package.json`に`check:<操作名>`があれば、その名前を使う。たとえば`affected`の実行中は`check:affected`を使う。
+2. なければ、scriptの本文から`scripts/feedback-loop/runtime.mjs`と操作名を探す。実行部のパスは引用符で囲んでいてもよい。まずpackage managerが起動したscriptを調べる。次に、操作が`affected`なら`test:affected`、`classification`なら`test:classification`を調べる。最後にほかのscriptを調べ、最初に一致した名前を使う。
+3. 見つからなければ、1の名前を使う。
+
+診断にはscript名が引用符なしで表示されます。たとえば`quality check`というscriptで分類一覧をもう一度表示するには、空白を含む名前を引用符で囲んで`bun run 'quality check' --json`と実行します。
 
 `check:affected`は、`check:classification`と同じ収集と分類の構造を検査してから、Gitの変更と設定された関連選択からqualityを実行します。候補数・選択数・全件へ広げた理由を表示します。比較元が取得できない等の選択不能を、実行成功へ読み替えません。部分実行の成功は全体checkの成功ではありません。
 
@@ -361,11 +363,11 @@ quality全件の理由: 全件の入力: package.json; 依存先不明: src/entr
 
 依存記録の理由が`依存記録がありません`、`依存記録が古いため採用しません`、`依存記録の形が古いため採用しません`のどれかなら、実行したテストの記録が書き直されます。branchを切り替えずに、作業ツリーの同じ変更のまま再実行します。記録ファイルを読めないか形が不正な場合は、そのパスを含む理由を表示します。一部のqualityの記録だけが古いときは、そのqualityを記録のないqualityとして選び、ほかの記録で関連選択を続けます。選択が一部のqualityに決まったときは、`依存記録が古いため、<N>件のqualityを記録なしとして選びます`を表示します。全qualityを実行するときと、テストを実行せずに終えるときは、この行を表示しません。
 
-全qualityを実行して成功したら、`check:affected`はそのときの変更の中身を覚えます。次の実行では、覚えた中身のままの`全件の入力`、`依存先不明`、`未追跡`、`削除`の変更を、全qualityへ広げる理由にしません。ブランチの最初のコミットで、どのテストにも届かないファイル（エントリーポイントなど）を変えても、その後の反復では届くqualityだけを選びます。依存を足したブランチや、導入したブランチでも、`package.json`とlockfileが同じ中身のままなら、その後の反復では届くqualityだけを選びます。
+全件を選んだ理由があり、qualityの実行に成功したとき、`check:affected`はそのときの変更の中身を覚えます。次の実行では、覚えた中身のままの`全件の入力`、`依存先不明`、`未追跡`、`削除`の変更を、全qualityへ広げる理由にしません。ブランチの最初のコミットで、どのテストにも届かないファイル（エントリーポイントなど）を変えても、その後の反復では届くqualityだけを選びます。依存を足したブランチや、導入したブランチでも、`package.json`とlockfileが同じ中身のままなら、その後の反復では届くqualityだけを選びます。
 
 | 項目 | 扱い |
 | --- | --- |
-| 覚える時点 | 全qualityを実行して成功した後。テストが失敗した実行、中断した実行、一部のqualityだけを選んだ実行では覚えない |
+| 覚える時点 | 全件を選んだ理由があり、実行に成功した後。関連テストを選んだ結果が全qualityと一致しても覚えない。失敗や中断でも覚えない |
 | 覚える変更 | 比較元からの`--repo`の中の変更すべて。`全件の入力`と祖先のlockfileの変更も含む。テストに届いたかは問わない。前回覚えたパスのうち、今の変更に無いパスは消す。`node_modules`の状態は覚えない。`package.json`とlockfileが同じなら、同じ導入状態とみなす。そのため、lockfileを変えずに`node_modules`だけを変えた場合は、全qualityへ広げない。`node_modules`を手で編集した場合と、`npm link`で差し替えた場合がこれに当たる。その変更を確かめるときは、全体checkを実行する |
 | 覚える中身 | パスごとの、テストを実行する前の中身のsha256。削除したパスは`missing`である。実行中に中身を変えたファイルは、次の実行でhashが合わず、全qualityへ広げる理由に戻る |
 | 置き場 | `.feedback-loop-records/verified.json`。worktreeごとに持ち、ほかのworktreeとは分け合わない。一時ファイルに書いてから置き換える |

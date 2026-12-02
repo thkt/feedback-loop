@@ -1,45 +1,28 @@
+import { changesSince } from './git.ts';
+import { packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import {
-  affectedChanges,
-  baseVariable,
-  comparisonBase,
-  existingChanges,
-  runtimeBase,
-} from './changes.ts';
+import { affectedChanges, baseVariable, comparisonBase, runtimeBase } from './changes.ts';
 import type { ComparisonBase, RuntimeBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
-import type { FeedbackConfig } from './config.ts';
 import { runtimePath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { runBunTests } from './bun.ts';
 import { runVitestTests } from './vitest.ts';
 import { commandRunner, ReportedFailure, reportedExitCode, runMonitor } from './command.ts';
-import type { Run } from './command.ts';
 import { changesOutsideImprovement } from './mutation.ts';
 import { openVerified } from './verified.ts';
-import type { VerifiedChanges } from './verified.ts';
-import { mutation, mutationByKey } from './mutator.ts';
+import { mutation } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
-import { errorMessage, isRecord, shellQuote } from './values.ts';
+import { errorMessage, optionValues, shellQuote } from './values.ts';
 
 // 導入時に判定したpackage managerを、生成時のdefineで埋め込みます。
 // 生成の時点では置き換え前の文字列なので、=== 'npm'のような比較は定数として畳まれ、導入後も偽のままになります。
 // 値で分ける処理は、argumentSeparatorのように表を引きます。
 declare const targetPackageManager: PackageManager;
-function packageScripts(root: string): Record<string, unknown> {
-  try {
-    const pkg: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    return isRecord(pkg) && isRecord(pkg.scripts) ? pkg.scripts : {};
-  } catch {
-    // package.jsonを読めない場合は、applyが接続する名前を案内します。案内のために実行を止めません。
-    return {};
-  }
-}
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
 
@@ -54,8 +37,17 @@ function callsOperation(script: unknown, operation: Operation) {
   );
 }
 
+const lifecycleScript = () => process.env.npm_lifecycle_event ?? '';
+
 /** 再実行の案内に出すscript名。 */
-function retryScript(root: string, operation: 'affected' | 'classification'): string {
+function retryScript(root: string, operation: Operation) {
+  if (operation === 'mutation') {
+    return undefined;
+  }
+  if (operation === 'changed') {
+    const name = lifecycleScript();
+    return callsOperation(packageScripts(root)[name], operation) ? name : undefined;
+  }
   const connected = `check:${operation}`;
   const scripts = packageScripts(root);
   // applyが接続する名前があれば、その名前を案内します。その名前のscriptが別のscriptを包んでいても、内側の名前を案内しません。
@@ -65,11 +57,7 @@ function retryScript(root: string, operation: 'affected' | 'classification'): st
   // 接続する名前がない導入先では、同じ操作を呼ぶscriptを探します。改名前のtest:affectedだけの導入先がこれに当たります。
   // npm 11.20.0・pnpm 12.18.0・Bun 1.4.5は、実行中のscript名をnpm_lifecycle_eventで渡します。
   // npxは「npx」を設定し、外側のscriptの名前を引き継ぐ場合もあるため、同じ操作を呼ぶscriptの名前だけを使います。
-  const candidates = [
-    process.env.npm_lifecycle_event ?? '',
-    `test:${operation}`,
-    ...Object.keys(scripts),
-  ];
+  const candidates = [lifecycleScript(), `test:${operation}`, ...Object.keys(scripts)];
   return candidates.find((name) => callsOperation(scripts[name], operation)) ?? connected;
 }
 
@@ -78,19 +66,13 @@ const argumentSeparator: Record<PackageManager, string> = { bun: '', npm: ' --',
 
 // 診断が案内する再実行のコマンド。optionsは実行時の指定で、同じ指定で再実行できる形で足す。
 function retryCommand(root: string, operation: Operation, options: string[]) {
-  if (operation === 'affected' || operation === 'classification') {
+  const name = retryScript(root, operation);
+  if (name !== undefined) {
     const suffix =
-      options.length === 0
+      operation === 'changed' || options.length === 0
         ? ''
         : `${argumentSeparator[targetPackageManager]} ${options.map(shellQuote).join(' ')}`;
-    return `${targetPackageManager} run ${retryScript(root, operation)}${suffix}`;
-  }
-  // changedを呼ぶscriptは導入先が書く。同じ操作を呼ぶscriptから起動されたときだけ、その名前を案内する。
-  if (operation === 'changed') {
-    const name = process.env.npm_lifecycle_event ?? '';
-    if (callsOperation(packageScripts(root)[name], operation)) {
-      return `${targetPackageManager} run ${name}`;
-    }
+    return `${targetPackageManager} run ${name}${suffix}`;
   }
   // mutationのscriptにはモジュールが書かれていることがある。引数を二重にしないよう、起動したコマンドをそのまま案内する。
   return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
@@ -107,8 +89,8 @@ function showBase(base: ComparisonBase, always = false) {
 // --base以外の引数は読まない。hookが足すファイルのパスなどを、引数として受け取る導入先があるためである。
 function baseOverride(args: string[]) {
   // scriptに書いた--baseより、実行時に足した--baseを優先する。
-  const index = args.findLastIndex((arg) => arg === '--base' || arg.startsWith('--base='));
-  if (index === -1) {
+  const last = [...optionValues(args, '--base')].at(-1);
+  if (!last) {
     // npmは、--の前に書いた--baseを自分の設定として読み、参照だけをscriptへ渡す。
     // 設定や外側のscriptから引き継いだだけのnpm_config_baseでは止めないよう、渡った引数がある場合に限る。
     assert(
@@ -121,36 +103,29 @@ function baseOverride(args: string[]) {
     );
     return undefined;
   }
-  const option = args[index] ?? '';
-  const base = option === '--base' ? args[index + 1] : option.slice('--base='.length);
+  const base = last.value;
   assert(base, `--baseには参照を指定してください: ${args.join(' ')}`);
   return base;
-}
-
-function saveVerified(verified: VerifiedChanges, paths: string[]) {
-  try {
-    verified.save(paths);
-  } catch (error) {
-    console.log(
-      `全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`,
-    );
-  }
 }
 
 // classificationの引数から、件数の代わりにパスの一覧をJSONで出す指定を読む。
 // pnpmは、script名の後に書いた--をそのまま渡す。
 function jsonRequested(args: string[]) {
-  const options = args.filter((arg) => arg !== '--');
   assert(
-    options.every((option) => option === '--json'),
+    args.every((arg) => arg === '--' || arg === '--json'),
     `classificationの指定は--jsonだけです: ${args.join(' ')}`,
   );
-  return options.length > 0;
+  return args.includes('--json');
 }
 
-// changedの引数のうち、--の前に書いた補助への指定を読む。
-// extensionsは対象の拡張子、baseはこの実行だけの比較元で、どちらも指定がなければundefinedである。
-function changedOptions(options: string[]) {
+// --の前だけを補助の指定として検証し、後ろはコマンドの引数としてそのまま渡す。
+function changedRequest(args: string[]) {
+  const separator = args.indexOf('--');
+  assert(
+    separator !== -1 && separator < args.length - 1,
+    'changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます',
+  );
+  const options = args.slice(0, separator);
   let values: { ext?: string[]; base?: string };
   try {
     values = parseArgs({
@@ -166,23 +141,16 @@ function changedOptions(options: string[]) {
     assert.fail(`changedの指定は--ext <拡張子>と--base <参照>だけです: ${options.join(' ')}`);
   }
   assert(values.base !== '', `--baseには参照を指定してください: ${options.join(' ')}`);
-  return { extensions: extensionsFrom(values.ext), base: values.base };
-}
-
-function extensionsFrom(values: string[] | undefined) {
-  if (values === undefined) {
-    return undefined;
-  }
   // 複数の--extは、すべての拡張子を対象にする。
-  const extensions = values
-    .flatMap((value) => value.split(','))
+  const extensions = values.ext
+    ?.flatMap((value) => value.split(','))
     .map((extension) => (extension.startsWith('.') ? extension : `.${extension}`));
   // どのパスにも当たらない指定は、lintを実行しないまま成功にする。globや空白を含む指定を受け取らない。
   assert(
-    extensions.every((extension) => /^\.[\w.-]+$/.test(extension)),
-    `--extには拡張子をカンマ区切りで指定してください: ${values.join(' ')}`,
+    extensions === undefined || extensions.every((extension) => /^\.[\w.-]+$/.test(extension)),
+    `--extには拡張子をカンマ区切りで指定してください: ${values.ext?.join(' ')}`,
   );
-  return extensions;
+  return { extensions, base: values.base, command: args.slice(separator + 1) };
 }
 
 // 実行の表示に並べるファイルの数。
@@ -192,44 +160,40 @@ const shownFiles = 20;
 // パスの長さの合計が上限に届かないよう、分けて実行する。
 const batchBytes = 100_000;
 
-function batches(files: string[]) {
-  const result: string[][] = [];
+function* batches(files: string[]) {
+  let batch: string[] = [];
   let size = 0;
   for (const file of files) {
     const length = Buffer.byteLength(file) + 1;
-    const current = result.at(-1);
-    if (current === undefined || size + length > batchBytes) {
-      result.push([file]);
-      size = length;
-    } else {
-      current.push(file);
-      size += length;
+    if (batch.length && size + length > batchBytes) {
+      yield batch;
+      batch = [];
+      size = 0;
     }
+    batch.push(file);
+    size += length;
   }
-  return result;
+  if (batch.length) {
+    yield batch;
+  }
 }
 
-// changedの引数を、--の前の補助への指定と、--の後の実行するコマンドに分ける。
-function changedRequest(args: string[]) {
-  const separator = args.indexOf('--');
-  assert(
-    separator !== -1 && separator < args.length - 1,
-    'changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます',
-  );
-  return { ...changedOptions(args.slice(0, separator)), command: args.slice(separator + 1) };
+// 引数を検証してから環境の比較元を消費する。再実行の案内とGitには同じ指定を使う。
+function comparisonRun(root: string, operation: 'changed' | 'affected', option?: string) {
+  const specified = runtimeBase(option);
+  const options = operation === 'affected' && option !== undefined ? ['--base', option] : [];
+  const run = runnerFor(root, operation, options, specified);
+  const config = readConfig(root);
+  return { run, config, base: comparisonBase(root, config, specified) };
 }
 
 // 分岐点以降に変更した実在するファイルを、コマンドの引数に足して実行する。
 // 対象が0件ならコマンドを実行しない。引数のないlintやformatterは、全ファイルを対象にするためである。
-async function runOnChanged(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  { extensions, command }: ReturnType<typeof changedRequest>,
-  specified: RuntimeBase | undefined,
-) {
-  const comparison = comparisonBase(root, config, specified);
-  const files = (await existingChanges(root, comparison))
+async function runOnChanged(root: string, args: string[]) {
+  const { extensions, command, base } = changedRequest(args);
+  const { run, base: comparison } = comparisonRun(root, 'changed', base);
+  const { changed } = await changesSince(root, comparison, true);
+  const files = changed
     .filter(
       (path) =>
         (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) &&
@@ -258,35 +222,32 @@ async function runOnChanged(
   }
 }
 
-async function affected(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  specified: RuntimeBase | undefined,
-) {
-  // 比較元を決められないか読めなければ、収集を始める前に止めます。
-  const base = comparisonBase(root, config, specified);
+// 並行した処理の完了を待ち、呼び出し順に失敗を報告する。
+function settledValue<T>(result: PromiseSettledResult<T>) {
+  if (result.status === 'rejected') {
+    throw result.reason;
+  }
+  return result.value;
+}
+
+async function affected(root: string, args: string[]) {
+  const { run, config, base } = comparisonRun(root, 'affected', baseOverride(args));
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, targetPackageManager),
   ]);
   // 両方失敗したときに診断が完了順で入れ替わらないよう、収集の診断を先に返します。
-  if (collected.status === 'rejected') {
-    throw collected.reason;
-  }
-  if (compared.status === 'rejected') {
-    throw compared.reason;
-  }
-  const classes = collected.value;
-  const { changed, outside } = compared.value;
+  const { quality } = settledValue(collected);
+  const changes = settledValue(compared);
+  const { changed, outside } = changes;
   showBase(base);
-  console.log(`quality候補: ${classes.quality.length}件（全体checkではありません）`);
+  console.log(`quality候補: ${quality.length}件（全体checkではありません）`);
   // Vitestは外の変更からもテストへ届くため、届くかどうかを選択の後に判定します。
   assert(
     changed.length > 0 || (config.runner === 'vitest' && outside.length > 0),
     '変更なし: テストを実行しません',
   );
-  assert(classes.quality.length > 0, '候補0件: qualityがありません');
+  assert(quality.length > 0, '候補0件: qualityがありません');
   if (config.prepare.length > 0) {
     await run(config.prepare);
   }
@@ -296,32 +257,33 @@ async function affected(
       `assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(', ')}`,
     );
   }
-  const verified = openVerified(root, compared.value);
-  const ctx = {
+  const verified = openVerified(root, changes);
+  const execute = config.runner === 'bun' ? runBunTests : runVitestTests;
+  const outcome = await execute({
     root,
     config,
-    quality: classes.quality,
-    changes: compared.value,
+    quality,
+    changes,
     run,
     verified: verified.unchanged,
-  };
-  const outcome = await (config.runner === 'bun' ? runBunTests : runVitestTests)(ctx);
+  });
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
     if (outcome.full) {
-      saveVerified(verified, changed);
+      verified.save();
     }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
   }
   // 影響しないと宣言した変更と、壊し方の記録ファイルと、このコマンドで実行しないassuranceの変更だけなら、実行するテストがないことは失敗ではありません。
-  const subjects = [
-    ...(outcome.ignored.length > 0 ? ['ignoredChangesに当たる変更'] : []),
-    ...(outcome.mutantsRecord.length > 0 ? ['壊し方の記録ファイルの変更'] : []),
-    ...(outcome.assurance.length > 0 ? ['assuranceのテストファイルの変更'] : []),
-    ...(outcome.assuranceReach.length > 0 ? ['assuranceのテストにしか届かない変更'] : []),
-    ...(outcome.verified.length > 0 ? ['全件で確かめた中身のままの変更'] : []),
+  const reasons: [string[], string][] = [
+    [outcome.ignored, 'ignoredChangesに当たる変更'],
+    [outcome.mutantsRecord, '壊し方の記録ファイルの変更'],
+    [outcome.assurance, 'assuranceのテストファイルの変更'],
+    [outcome.assuranceReach, 'assuranceのテストにしか届かない変更'],
+    [outcome.verified, '全件で確かめた中身のままの変更'],
   ];
+  const subjects = reasons.filter(([paths]) => paths.length > 0).map(([, label]) => label);
   console.log(`変更なし: ${subjects.join('と')}だけのため、テストを実行していません`);
 }
 
@@ -341,15 +303,22 @@ function mutationRequest(args: string[]): MutationRequest | 'check-changes' {
     usage,
   );
   const [flag, key, ...extra] = rest;
-  if (flag === undefined) {
-    return { module, key: undefined, withAssurance };
-  }
-  assert(flag === '--key' && key !== undefined && key !== '' && extra.length === 0, usage);
+  assert(flag === undefined || (flag === '--key' && key && extra.length === 0), usage);
   return { module, key, withAssurance };
 }
 
-function reportList(report: MutationReport) {
+function reportMutation(report: MutationReport | KeyReport) {
   console.log(JSON.stringify(report, null, 2));
+  if ('verdict' in report) {
+    assert(
+      report.verdict !== 'survived' && report.verdict !== 'uncovered',
+      `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`,
+    );
+    if (report.verdict === 'error') {
+      assert.fail(`壊し方を判定できませんでした: ${report.reason}`);
+    }
+    return;
+  }
   assert(
     report.errors.length === 0,
     `mutatorが判定を返さなかった壊し方が${report.errors.length}件あります。errorsのreasonを確かめてください`,
@@ -357,25 +326,6 @@ function reportList(report: MutationReport) {
   if (report.survived.length + report.uncovered.length === 0) {
     console.error(`テストをすり抜けた壊し方は0件です（時間切れ${report.timedOut.length}件）`);
   }
-}
-
-function reportKey(report: KeyReport) {
-  console.log(JSON.stringify(report, null, 2));
-  assert(
-    report.verdict !== 'survived' && report.verdict !== 'uncovered',
-    `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`,
-  );
-  if (report.verdict === 'error') {
-    assert.fail(`壊し方を判定できませんでした: ${report.reason}`);
-  }
-}
-
-function reportOutside(outside: string[]) {
-  assert(
-    outside.length === 0,
-    `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(', ')}`,
-  );
-  console.error('改善の処理が変えてよいファイルの外の変更はありません');
 }
 
 // 再実行の案内を添えて、コマンドの実行部を作る。optionsとspecifiedは実行時の指定で、同じ指定で再実行できる形で足す。
@@ -403,32 +353,22 @@ const operations: Record<Operation, (root: string, args: string[]) => Promise<vo
         : `分類: all ${classes.all.length}件、quality ${classes.quality.length}件、assurance ${classes.assurance.length}件（パスの一覧: ${retryCommand(root, 'classification', ['--json'])}）`,
     );
   },
-  async affected(root, args) {
-    const specified = runtimeBase(baseOverride(args));
-    const options = specified?.from === 'option' ? ['--base', specified.ref] : [];
-    const run = runnerFor(root, 'affected', options, specified);
-    await affected(root, readConfig(root), run, specified);
-  },
-  async changed(root, args) {
-    const request = changedRequest(args);
-    const specified = runtimeBase(request.base);
-    const run = runnerFor(root, 'changed', [], specified);
-    await runOnChanged(root, readConfig(root), run, request, specified);
-  },
+  affected,
+  changed: runOnChanged,
   // 標準出力には一覧のJSONだけを書く。実行の表示と進み具合は、標準エラーへ書く。
   async mutation(root, args) {
     const request = mutationRequest(args);
     if (request === 'check-changes') {
-      reportOutside(await changesOutsideImprovement(root, readConfig(root)));
+      const outside = await changesOutsideImprovement(root, readConfig(root));
+      assert(
+        outside.length === 0,
+        `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(', ')}`,
+      );
+      console.error('改善の処理が変えてよいファイルの外の変更はありません');
       return;
     }
     const run = runnerFor(root, 'mutation', []);
-    const { module, key, withAssurance } = request;
-    if (key === undefined) {
-      reportList(await mutation(root, readConfig(root), run, { module, withAssurance }));
-    } else {
-      reportKey(await mutationByKey(root, readConfig(root), run, { module, key, withAssurance }));
-    }
+    reportMutation(await mutation(root, readConfig(root), run, request));
   },
 };
 
@@ -436,20 +376,16 @@ function isOperation(name: string | undefined): name is Operation {
   return name !== undefined && Object.hasOwn(operations, name);
 }
 
-function failWhenOutputCloses() {
-  for (const output of [process.stdout, process.stderr]) {
-    output.on('error', () => {
-      process.exitCode = 1;
-    });
-  }
-}
-
 try {
   const [operation, ...args] = process.argv.slice(2);
   if (operation === 'execute-child') {
     await runMonitor();
   } else {
-    failWhenOutputCloses();
+    for (const output of [process.stdout, process.stderr]) {
+      output.on('error', () => {
+        process.exitCode = 1;
+      });
+    }
     assert(
       isOperation(operation),
       '操作はclassification・affected・changed・mutationのいずれかです',
