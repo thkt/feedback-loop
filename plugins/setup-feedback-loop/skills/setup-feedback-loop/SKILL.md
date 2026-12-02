@@ -43,7 +43,7 @@ CLIはスキルに同梱した`${CLAUDE_SKILL_DIR}/scripts/setup.mjs`である�
    - 次へ進む前に、`apply`が終了0で終わり、生成物とpackage scriptsの差分を確認したことを確かめる。@mizchi/mutatorを入れた場合は、devDependenciesとlockfileの差分も確認したことを確かめる。終了0でなければ進まない。衝突で止まった場合は、報告した未完了箇所を利用者が判断するまで待つ。
 5. 収集集合の全テストファイルを読み、[全テストの分類](references/runners.md#全テストの分類)でquality／assuranceを判断する。
    - ファイル名・件数・キーワードの一致だけで確認済みとしない。
-   - assuranceは`.feedback-loop.json`へ理由付きで指定する。
+   - assuranceに分類したテストのパスを`.feedback-loop.json`の`assurance`に列挙する。
    - [分類の独立評価](references/runners.md#分類の独立評価)でassuranceの指定を照合する。
    - 次へ進む前に、全テストファイルを分類し、独立評価で同意を得たか、同意しないものを直すか人の判断へ戻したことを確かめる。
 6. 採用した必須検査を既存の全体checkとCIへ追加する。

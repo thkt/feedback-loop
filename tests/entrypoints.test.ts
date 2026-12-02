@@ -403,10 +403,7 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
     // 設定Bでは、bもassuranceである。
     const alternate = {
       ...config,
-      assurance: [
-        ...config.assurance,
-        { path: 'test/b.test.ts', reason: '資源解放だけを検証する対照' },
-      ],
+      assurance: [...config.assurance, 'test/b.test.ts'],
     };
     await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(alternate));
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');

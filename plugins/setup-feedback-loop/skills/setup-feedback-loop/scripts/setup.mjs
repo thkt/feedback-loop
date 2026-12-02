@@ -91,13 +91,6 @@ function versionAtLeast(version, minimum) {
   }
   return !0;
 }
-function configEntries(value, key, read) {
-  assert2(Array.isArray(value), `${key}\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059`);
-  return value.map((row) => {
-    assertObject(row);
-    return read(row);
-  });
-}
 function readConfig(root) {
   const value = readObject(join2(root, ".feedback-loop.json")), {
     runner,
@@ -113,7 +106,7 @@ function readConfig(root) {
     allowSkipped = !0,
     mutation = !0,
     commitHook = !0,
-    assurance: assuranceValue = [],
+    assurance = [],
     dependencies: dependenciesValue = [],
     ...unknown
   } = value, unknownKeys = Object.keys(unknown);
@@ -139,11 +132,12 @@ function readConfig(root) {
   assert2(runner === "bun" || value.bunWorkers === void 0, "Vitest\u306B\u306FbunWorkers\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
   const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
   assert2(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u3054\u3068\u306E\u5206\u96E2\u306F\u56FA\u5B9A\u3067\u3059\u3002\u4E26\u5217\u6570\u306FbunWorkers\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  const assurance = configEntries(assuranceValue, "assurance", ({ path, reason }) => {
-    assert2(typeof path === "string" && nonblank(reason), "assurance\u306B\u306Fpath\u3068\u6307\u5B9A\u7406\u7531\u304C\u5FC5\u8981\u3067\u3059");
-    assertRepoRelativePath(path);
-    return { path, reason };
-  }), dependencies = configEntries(dependenciesValue, "dependencies", ({ inputs, tests }) => {
+  assertStringArray(assurance, "assurance");
+  assurance.forEach(assertRepoRelativePath);
+  assert2(Array.isArray(dependenciesValue), "dependencies\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059");
+  const dependencies = dependenciesValue.map((entry) => {
+    assertObject(entry);
+    const { inputs, tests } = entry;
     assertStringArray(inputs, "dependencies\u306Einputs");
     assertStringArray(tests, "dependencies\u306Etests");
     assert2(inputs.length > 0 && tests.length > 0, "\u4F9D\u5B58\u5BFE\u5FDC\u306F\u7A7A\u306B\u3067\u304D\u307E\u305B\u3093");
@@ -272,7 +266,7 @@ async function classification(root, config, run) {
   }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
   if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path)))
     assert3.fail(mismatchDiagnostic(root, config, actual, expected));
-  const assurance = new Set(config.assurance.map((item) => item.path));
+  const assurance = new Set(config.assurance);
   assert3(assurance.size === config.assurance.length, "assurance\u6307\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
   assert3([...assurance].every((path) => inExpected.has(path)), "assurance\u306B\u5B58\u5728\u3057\u306A\u3044\u30C6\u30B9\u30C8\u304B\u96C6\u5408\u5916\u306E\u6307\u5B9A\u304C\u3042\u308A\u307E\u3059");
   assert3(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "\u4F9D\u5B58\u5BFE\u5FDC\u306B\u96C6\u5408\u5916\u306E\u30C6\u30B9\u30C8\u304C\u3042\u308A\u307E\u3059");

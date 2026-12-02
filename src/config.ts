@@ -12,14 +12,6 @@ import {
 
 export type FeedbackConfig = ReturnType<typeof readConfig>;
 
-function configEntries<T>(value: unknown, key: string, read: (row: Record<string, unknown>) => T) {
-  assert(Array.isArray(value), `${key}配列が必要です`);
-  return value.map((row: unknown) => {
-    assertObject(row);
-    return read(row);
-  });
-}
-
 export function readConfig(root: string) {
   const value = readObject(join(root, '.feedback-loop.json'));
   const {
@@ -36,7 +28,7 @@ export function readConfig(root: string) {
     allowSkipped = true,
     mutation = true,
     commitHook = true,
-    assurance: assuranceValue = [],
+    assurance = [],
     dependencies: dependenciesValue = [],
     ...unknown
   } = value;
@@ -75,12 +67,12 @@ export function readConfig(root: string) {
     runner !== 'bun' || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)),
     'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください',
   );
-  const assurance = configEntries(assuranceValue, 'assurance', ({ path, reason }) => {
-    assert(typeof path === 'string' && nonblank(reason), 'assuranceにはpathと指定理由が必要です');
-    assertRepoRelativePath(path);
-    return { path, reason };
-  });
-  const dependencies = configEntries(dependenciesValue, 'dependencies', ({ inputs, tests }) => {
+  assertStringArray(assurance, 'assurance');
+  assurance.forEach(assertRepoRelativePath);
+  assert(Array.isArray(dependenciesValue), 'dependencies配列が必要です');
+  const dependencies = dependenciesValue.map((entry: unknown) => {
+    assertObject(entry);
+    const { inputs, tests } = entry;
     assertStringArray(inputs, 'dependenciesのinputs');
     assertStringArray(tests, 'dependenciesのtests');
     assert(inputs.length > 0 && tests.length > 0, '依存対応は空にできません');
@@ -131,7 +123,7 @@ export function matchesAny(path: string, globs: string[]): boolean {
 export const mutantsRecordFile = 'mutator.accepted.json';
 
 export function isAssurance(path: string, config: FeedbackConfig): boolean {
-  return config.assurance.some((entry) => entry.path === path);
+  return config.assurance.includes(path);
 }
 
 export function mappedTests(path: string, config: FeedbackConfig): string[] {

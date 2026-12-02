@@ -384,10 +384,7 @@ const onlyAssurance = {
   ...files,
   '.feedback-loop.json': JSON.stringify({
     ...config,
-    assurance: ['a', 'b'].map((name) => ({
-      path: `test/${name}.test.ts`,
-      reason: '全候補をassuranceへ分類する対照',
-    })),
+    assurance: ['a', 'b'].map((name) => `test/${name}.test.ts`),
   }),
 };
 
@@ -523,10 +520,7 @@ for (const { condition, kind, extra } of [
         'test/guard.test.ts': `${header}test('guard', () => expect(1).toBe(1));\n`,
         '.feedback-loop.json': JSON.stringify({
           ...config,
-          assurance: [
-            { path: 'test/assurance.test.ts', reason: '資源解放の確認' },
-            { path: 'test/guard.test.ts', reason: 'repo全体の整合の確認' },
-          ],
+          assurance: ['test/assurance.test.ts', 'test/guard.test.ts'],
           ...extra,
         }),
       },

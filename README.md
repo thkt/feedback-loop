@@ -65,7 +65,7 @@ codex plugin add setup-feedback-loop@feedback-loop
 - quality：品質担保のためのテスト。コードが約束する振る舞い（要求、入出力、公開契約など）が変更で壊れていないかを確かめる。全体 check のテストは既定ですべて quality になる
 - assurance：安心のためのテスト。中断や環境障害などの異常時にも壊れないことを確かめる。`check:affected`の実行対象には選ばないが、全体 check と CI では必ず実行する
 
-assurance は、`setup-feedback-loop`スキルを実行したエージェントが内容を読んで判断し、理由を添えて`.feedback-loop.json`に指定します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
+assurance は、`setup-feedback-loop`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.feedback-loop.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
 
 スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。そのうえで、対象 repo へ次のものを置きます。
 
@@ -97,7 +97,7 @@ hook を切るには、`.feedback-loop.json`に`"commitHook": false`を書きま
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
 | `references/` | 手順書の正本 |
-| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance は`.feedback-loop.json`に理由付きで登録する |
+| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.feedback-loop.json`に登録する |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`feedback-loop/`はこの repo へ`apply`で配置した導入版 |
 | `plugins/setup-feedback-loop/` | プラグイン。`scripts/`と`references/`は生成物 |
 
