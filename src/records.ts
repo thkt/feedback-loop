@@ -38,7 +38,7 @@ export type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
 export type FileUpdate = 'keep' | 'drop' | Set<string>;
 type ListingKind = 'list' | 'tree';
 
-const recordsDirectoryName = '.feedback-loop-records';
+const recordsDirectoryName = '.rein-records';
 const recordsVersion = 4;
 const unlistedNames = new Set(['.git', recordsDirectoryName]);
 const unrecordedSegments = new Set(['node_modules', ...unlistedNames]);
@@ -257,7 +257,7 @@ function snapshot(root: string, paths: string[], ancestorLockfiles: string[]) {
   const files = [
     runtime,
     join(dirname(runtime), 'record-modules.ts'),
-    '.feedback-loop.json',
+    '.rein.json',
     'bunfig.toml',
     'package.json',
     ...lockfileNames,

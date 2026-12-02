@@ -390,7 +390,7 @@ try {
   }
 } catch (error) {
   if (!(error instanceof ReportedFailure)) {
-    console.error(`feedback-loop未完了: ${errorMessage(error)}`);
+    console.error(`rein未完了: ${errorMessage(error)}`);
   }
   // 監視プロセスは、診断を表示したことを、終了コードで起動した側へ伝える。
   process.exitCode = process.argv[2] === 'execute-child' ? reportedExitCode : 1;

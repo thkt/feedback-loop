@@ -13,7 +13,7 @@ import {
 export type FeedbackConfig = ReturnType<typeof readConfig>;
 
 export function readConfig(root: string) {
-  const value = readObject(join(root, '.feedback-loop.json'));
+  const value = readObject(join(root, '.rein.json'));
   const {
     runner,
     base,
@@ -33,10 +33,7 @@ export function readConfig(root: string) {
     ...unknown
   } = value;
   const unknownKeys = Object.keys(unknown);
-  assert(
-    unknownKeys.length === 0,
-    `.feedback-loop.jsonの未知のキーです: ${unknownKeys.join(', ')}`,
-  );
+  assert(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(', ')}`);
   assert(runner === 'bun' || runner === 'vitest', 'runnerはbunまたはvitestです');
   assert(base === undefined || nonblank(base), '比較元baseが必要です');
   if (collect !== undefined || runner === 'vitest') {

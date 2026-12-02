@@ -4,15 +4,8 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  files,
-  fixture,
-  header,
-  installed,
-  installedFixture,
-  run,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import { files, fixture, header, installed, installedFixture, run } from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 

@@ -99,7 +99,7 @@ function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   const different = declared.find((version) => version !== undefined && version !== mutatorVersion);
   assert(
     different === undefined,
-    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.feedback-loop.jsonのmutationをfalseにしてください`,
+    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.rein.jsonのmutationをfalseにしてください`,
   );
   return declared.every((version) => version === undefined);
 }
@@ -128,9 +128,7 @@ function reconcileCommands(
       );
     } else {
       const optOut =
-        name === 'mutation'
-          ? '。.feedback-loop.jsonのmutationをfalseにすると、mutationを接続しません'
-          : '';
+        name === 'mutation' ? '。.rein.jsonのmutationをfalseにすると、mutationを接続しません' : '';
       assert(current === undefined, `既存コマンドと衝突しています: ${name}${optOut}`);
     }
   }
@@ -321,7 +319,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
   const run = setupRunner('setup.mjs compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
-  const temp = mkdtempSync(join(tmpdir(), 'feedback-loop-compare-'));
+  const temp = mkdtempSync(join(tmpdir(), 'rein-compare-'));
   try {
     const report = join(temp, 'junit.xml');
     await run([...argv, '--reporter=junit', '--reporter-outfile', report], {
@@ -350,7 +348,7 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   inspect   構成を調べてJSONで表示します。ファイルは変更しません
   install   不足する固定バージョンの依存を導入します
             --package <oxlint|oxfmt|fallow>@<バージョン>（複数指定可）
-  apply     .feedback-loop.jsonを読み、補助ファイルとpackage scriptsを配置します
+  apply     .rein.jsonを読み、補助ファイルとpackage scriptsを配置します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
             --check-command <AGENTS.mdに記載する全体checkのコマンド>（省略時はcheck script）
@@ -472,7 +470,7 @@ try {
 } catch (error) {
   // 収集や比較のコマンドの失敗は、実行部の監視プロセスが診断を表示している。
   if (!(error instanceof ReportedFailure)) {
-    console.error(`setup-feedback-loop未完了: ${errorMessage(error)}`);
+    console.error(`setup-rein未完了: ${errorMessage(error)}`);
   }
   process.exitCode = 1;
 }

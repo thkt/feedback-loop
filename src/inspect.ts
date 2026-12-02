@@ -95,7 +95,7 @@ export function inspect(root: string) {
       .filter(
         (entry) =>
           entry.isFile() &&
-          /(?:config|lock|mise|bunfig|feedback-loop|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(
+          /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(
             entry.name,
           ),
       )

@@ -4,18 +4,18 @@ import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { isRecord } from './support/json.ts';
 import expected from './fixtures/distribution-0.5.7.json';
-import { files, header, installedFixture, run } from './support/feedback-loop-batch.ts';
+import { files, header, installedFixture, run } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
 
-const runtime = 'scripts/feedback-loop/runtime.mjs';
+const runtime = 'scripts/rein/runtime.mjs';
 
 // Version-specific release pins are maintained independently of normal builds.
 test('配布物と導入版の全ファイルが0.5.7のSHA-256と一致する', async () => {
   const root = resolve(import.meta.dir, '..');
-  const plugin = 'plugins/setup-feedback-loop';
-  const skill = join(plugin, 'skills/setup-feedback-loop');
+  const plugin = 'plugins/setup-rein';
+  const skill = join(plugin, 'skills/setup-rein');
   const paths = [join(plugin, 'hooks/commit-hook.mjs')];
-  for (const dir of [join(skill, 'scripts'), join(skill, 'references'), 'scripts/feedback-loop']) {
+  for (const dir of [join(skill, 'scripts'), join(skill, 'references'), 'scripts/rein']) {
     const entries = await readdir(join(root, dir), { recursive: true, withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) {
@@ -43,7 +43,7 @@ test('同じ依存記録作成手順とリリース変更で、配布物への�
   await installedFixture(
     {
       ...files,
-      '.gitignore': 'scripts/feedback-loop/\n',
+      '.gitignore': 'scripts/rein/\n',
       'release-mode': 'off',
       'expected.sha256': expected[runtime],
       'test/a.test.ts':
@@ -62,7 +62,7 @@ test('release checksum', () => {
       const original = await readFile(file, 'utf8');
       const head = git(f.repo, 'rev-parse', 'HEAD');
       for (const changed of [false, true]) {
-        await rm(join(f.repo, '.feedback-loop-records'), { recursive: true, force: true });
+        await rm(join(f.repo, '.rein-records'), { recursive: true, force: true });
         await writeFile(
           file,
           changed ? original + '\n// Release checksum negative control\n' : original,

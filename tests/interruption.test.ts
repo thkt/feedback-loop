@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { alive, forceKill, waitFor } from './support/feedback-loop-cancellation.ts';
+import { alive, forceKill, waitFor } from './support/rein-cancellation.ts';
 import {
   affectedArgs,
   baseEnv,
@@ -12,7 +12,7 @@ import {
   header,
   seededFixture,
   run,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 
 // BATCH_SIGNALSがあれば、自分のPIDを書いて終わらないテスト。
 function hanging(name: string) {
@@ -38,7 +38,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await seededFixture(
       {
         ...files,
-        '.feedback-loop.json': JSON.stringify({ ...config, bunWorkers: 2 }),
+        '.rein.json': JSON.stringify({ ...config, bunWorkers: 2 }),
         'test/a.test.ts':
           header +
           "import { writeFileSync } from 'node:fs'; test('a', () => { expect(1).toBe(1); if (process.env.BATCH_SIGNALS) writeFileSync(process.env.BATCH_SIGNALS + '/a.done', 'done'); });\n",

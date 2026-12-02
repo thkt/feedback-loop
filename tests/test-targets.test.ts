@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { fixture, run, setup, snapshot } from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+import { fixture, run, setup, snapshot } from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 
 const repoModules = resolve(import.meta.dir, '../node_modules');
 const realTools = { tsc: 'typescript/bin/tsc', oxlint: 'oxlint/bin/oxlint' };
@@ -11,7 +11,7 @@ const strict = { strict: true, skipLibCheck: true, noEmit: true };
 
 const files = {
   'package.json': JSON.stringify({ private: true, type: 'module', packageManager: 'bun@1.4.5' }),
-  '.feedback-loop.json': JSON.stringify({ runner: 'bun', testGlobs: ['tests/**/*.test.*'] }),
+  '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['tests/**/*.test.*'] }),
   'src/a.ts': 'export const a = 1;\n',
   'tests/unit/a.test.ts': 'export const unit: number = 1;\n',
   'tests/e2e/b.test.ts': 'export const typo: string = 1;\n',
@@ -193,7 +193,7 @@ test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめ�
   await fixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         runner: 'vitest',
         collect: [process.execPath, 'scripts/collect.ts'],
         testGlobs: ['tests/**/*.test.*'],
@@ -238,7 +238,7 @@ test('lintのコマンドが検査するパスの外にあるテストのファ�
   await fixture({ ...files, 'srcx/c.test.ts': 'export const c = 1;\n' }, async (f) => {
     await fakeTool(f, 'oxlint', 'process.exit(9);\n');
     const config = { runner: 'bun', testGlobs: ['tests/**/*.test.*', 'srcx/*.test.ts'] };
-    await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(config));
+    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(config));
     expect(report(f, ['--linter', 'oxlint', '--lint-path', 'src'])).toMatchObject({
       lint: {
         linter: 'oxlint',

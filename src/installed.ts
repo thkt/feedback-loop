@@ -6,7 +6,7 @@ export const packageManagers = ['bun', 'npm', 'pnpm'] as const;
 export type PackageManager = (typeof packageManagers)[number];
 
 // 導入先に生成物を配置するディレクトリの、package.jsonからの相対パスです。
-export const installedDirectory = 'scripts/feedback-loop';
+export const installedDirectory = 'scripts/rein';
 
 // 導入先に配置するruntimeのパスです。package scriptsと再実行の案内が同じ値を使います。
 export const runtimePath = `${installedDirectory}/runtime.mjs`;
@@ -19,7 +19,7 @@ export const improveTestsPath = `${installedDirectory}/improve-tests.md`;
 export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 
 // 生成したruntime.mjsで、導入時にpackage managerへ置き換える文字列です。
-export const packageManagerToken = '__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__';
+export const packageManagerToken = '__REIN_TARGET_PACKAGE_MANAGER__';
 
 /** 生成物の先頭に書くバージョンの行。apply --updateが、配置済みの生成物のバージョンをこの行から読む。 */
 export function versionLine(version: string) {

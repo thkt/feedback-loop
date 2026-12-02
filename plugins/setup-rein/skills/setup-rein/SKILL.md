@@ -1,5 +1,5 @@
 ---
-name: setup-feedback-loop
+name: setup-rein
 description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンド（check:feedback・check:affected・check:classification）を導入・設定する。通常の修正や、テスト分類だけの依頼には使わない。
 ---
 
@@ -19,7 +19,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 
 ## 分類と設定
 
-対象packageに`.feedback-loop.json`を置く。通常checkと同じrunner・収集範囲・引数を使う。次はBunの設定例である。
+対象packageに`.rein.json`を置く。通常checkと同じrunner・収集範囲・引数を使う。次はBunの設定例である。
 
 ```json
 {
@@ -36,7 +36,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 
 ## ファイルの配置と接続
 
-1. テストに環境変数が必要なら、`apply`の前に`check:affected`と`check:classification`、導入する場合は`mutation`も環境を読み込むコマンドで包む。例は`dotenv -e .env.sample -- node scripts/feedback-loop/runtime.mjs affected`。Bunのテストには同じ呼び出しで`bun`を使う。`bunArgs`で環境を設定するスクリプトもこの位置へ移す。
+1. テストに環境変数が必要なら、`apply`の前に`check:affected`と`check:classification`、導入する場合は`mutation`も環境を読み込むコマンドで包む。例は`dotenv -e .env.sample -- node scripts/rein/runtime.mjs affected`。Bunのテストには同じ呼び出しで`bun`を使う。`bunArgs`で環境を設定するスクリプトもこの位置へ移す。
 2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。全体checkが`check`以外なら`--check-command`で渡す。Gitルートから対象packageへの移動が必要なら、独自の全体checkコマンドにもその移動を含める。
 3. 衝突したら差分を示し、既存設定をどう扱うか利用者に確認する。成功後は配置内容とpackage scripts、依存とlockfileの差分を確認する。
 4. 全体checkとCIには分類検査と全テストを接続し、既存のcoverage・build・静的検査を保つ。`check:*`を一括で呼ぶ箇所は`check:affected`と`check:feedback`を除く明示的な一覧に直す。
@@ -54,7 +54,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 3. 設定変更後の全qualityを成功させる。次にqualityが読み込み、`globalChanges`に当たらないソースを1つだけ、テストが通る範囲で変更する。`check:affected`で関連するqualityだけが選ばれることを確認する。Bunで記録がなく全件になった場合は、成功後に同じブランチ・同じ差分で再実行する。比較元の参照は動かさず、確認用の変更を元に戻す。
 4. 導入先で普段使う環境で、採用した検査に小さな既知の違反を入れる。エージェントが診断を読んで直し、`check:feedback`を全段通せることを確認する。Codexでは普段使うサンドボックスで行い、外部接続などで止まった段は未完了として報告する。
 
-commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`FEEDBACK_LOOP_BASE=HEAD npm run check:feedback`を使う。
+commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`REIN_BASE=HEAD npm run check:feedback`を使う。
 
 ## エージェントへの指示と引き継ぎ
 

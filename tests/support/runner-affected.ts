@@ -32,21 +32,15 @@ export function git(repo: string, ...args: string[]): string {
 
 // 記録の削除や破損を再現するための、現在の内部保存先です。
 export function recordFile(repo: string): string {
-  return join(repo, '.feedback-loop-records', 'records.json');
+  return join(repo, '.rein-records', 'records.json');
 }
 
 // 外側の実行が記録器を付けていても、入れ子の実行へその状態を持ち込みません。
 export function baseEnv(f: Fixture): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, CI: 'true', TMPDIR: f.reports };
   // npm_lifecycle_eventは、このテストを起動したscript名です。入れ子の実行の案内へ持ち込みません。
-  // FEEDBACK_LOOP_BASEは、外側のシェルが指定した比較元です。fixtureの比較元を変えません。
-  for (const key of [
-    'CLAUDECODE',
-    'AGENT',
-    'REPL_ID',
-    'npm_lifecycle_event',
-    'FEEDBACK_LOOP_BASE',
-  ]) {
+  // REIN_BASEは、外側のシェルが指定した比較元です。fixtureの比較元を変えません。
+  for (const key of ['CLAUDECODE', 'AGENT', 'REPL_ID', 'npm_lifecycle_event', 'REIN_BASE']) {
     delete env[key];
   }
   return cleanRecorderEnv(env);
@@ -56,7 +50,7 @@ export function baseEnv(f: Fixture): NodeJS.ProcessEnv {
 export function cleanRecorderEnv(env: NodeJS.ProcessEnv = { ...process.env }): NodeJS.ProcessEnv {
   delete env.BUN_OPTIONS;
   for (const key of Object.keys(env)) {
-    if (key.startsWith('FEEDBACK_LOOP_RECORD_')) {
+    if (key.startsWith('REIN_RECORD_')) {
       delete env[key];
     }
   }

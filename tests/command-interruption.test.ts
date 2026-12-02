@@ -15,21 +15,21 @@ import {
   run,
   seededFixture,
   installedFixtureWithModules,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import {
   bunRuntime,
   cancelWithoutLeftovers,
   forceKill,
   nodeRuntime,
   waitForPids,
-} from './support/feedback-loop-cancellation.ts';
+} from './support/rein-cancellation.ts';
 import { baseEnv, cleanRecorderEnv } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 // prepareは、CANCEL_TRACEがあれば、自分と親のPIDを書いて待ち続ける。親は監視プロセスである。
 const prepareFiles = {
   ...files,
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     prepare: [process.execPath, '--no-env-file', 'scripts/prepare.ts'],
   }),
@@ -58,7 +58,7 @@ for (const { how, cancellation, code } of [
         expect(
           cancelled.output.split('\n').filter((line) => line.includes('未完了')),
           cancelled.output,
-        ).toEqual([`feedback-loop未完了: 検査失敗または取消: ${how}`]);
+        ).toEqual([`rein未完了: 検査失敗または取消: ${how}`]);
       }
       expect(
         existsSync(join(f.signals, 'test-started')),
@@ -77,7 +77,7 @@ for (const { how, cancellation, code } of [
     await installedFixtureWithModules(
       {
         ...files,
-        '.feedback-loop.json': JSON.stringify(vitestConfig),
+        '.rein.json': JSON.stringify(vitestConfig),
         '.gitignore': 'node_modules\n',
         'test/a.test.ts': `${vitestHeader}import { writeFileSync } from 'node:fs';
 import { value } from '../src/input.ts';
@@ -146,7 +146,7 @@ test('監視プロセスだけが強制終了されたら、実行部が理由�
       expect(
         output.split('\n').filter((line) => line.includes('未完了')),
         output,
-      ).toEqual(['feedback-loop未完了: 検査失敗または取消: SIGKILL']);
+      ).toEqual(['rein未完了: 検査失敗または取消: SIGKILL']);
     } finally {
       // 監視プロセスを失ったprepareは残る。
       if (command !== undefined) {

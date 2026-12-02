@@ -4,7 +4,7 @@ import {
   vitestModules,
   vitestHeader,
 } from './support/vitest.ts';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import {
   applyFeedback,
   applyWithProbe as apply,
@@ -12,7 +12,7 @@ import {
   cliFiles as files,
   runSetup as run,
   snapshot,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -47,7 +47,7 @@ for (const [manager, runner] of [
           scripts: { check: 'echo existing' },
           devDependencies: { '@mizchi/mutator': mutatorVersion },
         }),
-        '.feedback-loop.json': JSON.stringify(targetConfig),
+        '.rein.json': JSON.stringify(targetConfig),
         'scripts/prepare.ts': "console.log('PREPARE_RAN');\n",
         '.gitignore': 'node_modules\n',
         'test/a.test.ts': `${testHeader}test('a', () => { console.log('QUALITY_A'); expect(1).toBe(1); });\n`,
@@ -104,7 +104,7 @@ test('生成入口は準備を一度だけ完了してからテストを実行�
   await fixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         prepare: [process.execPath, '--no-env-file', 'scripts/prepare.ts'],
       }),
@@ -185,27 +185,27 @@ for (const { scenario, command, source, diagnostic } of [
     scenario: '失敗',
     command: 'check:classification',
     source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^feedback-loop未完了: 検査失敗または取消: 7$/m,
+    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
   },
   {
     scenario: '失敗',
     command: 'check:affected',
     source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^feedback-loop未完了: 検査失敗または取消: 7$/m,
+    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
   },
   {
     scenario: 'JSONでない出力',
     command: 'check:classification',
     source: "console.log('not JSON');\n",
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: .+。標準出力の先頭: "not JSON\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: .+。標準出力の先頭: "not JSON\\n"$/m,
   },
   {
     scenario: '空の出力',
     command: 'check:classification',
     source: '\n',
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: ""$/m,
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: ""$/m,
   },
   {
     // 標準出力は、先頭と末尾の200文字だけを表示する。理由も200文字までにする。
@@ -213,7 +213,7 @@ for (const { scenario, command, source, diagnostic } of [
     command: 'check:classification',
     source: "console.log('x'.repeat(200) + 'MIDDLE'.repeat(100) + 'y'.repeat(199));\n",
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: [^\n]{1,200}。標準出力の先頭: "x{200}"。標準出力の末尾: "y{199}\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: [^\n]{1,200}。標準出力の先頭: "x{200}"。標準出力の末尾: "y{199}\\n"$/m,
   },
   {
     // 改行を含めてちょうど200文字の出力は、先頭だけで全体が見えるので、末尾を示さない。
@@ -221,28 +221,27 @@ for (const { scenario, command, source, diagnostic } of [
     command: 'check:classification',
     source: "console.log('x'.repeat(199));\n",
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{199}\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{199}\\n"$/m,
   },
   {
     scenario: '201文字の出力',
     command: 'check:classification',
     source: "console.log('x'.repeat(200));\n",
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{200}"。標準出力の末尾: "x{199}\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{200}"。標準出力の末尾: "x{199}\\n"$/m,
   },
   {
     // Bunの理由の文は、読めなかった文字を含む。色付きの警告のエスケープ文字も、診断の行を崩さない。
     scenario: '制御文字で始まる出力',
     command: 'check:classification',
     source: "console.log('\\u001b[33mwarn\\u001b[0m');\n",
-    diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
+    diagnostic: /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
   },
   {
     scenario: 'repoの外を指すパス',
     command: 'check:classification',
     source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","../outside.test.ts"]');\n`,
-    diagnostic: /^feedback-loop未完了: repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
+    diagnostic: /^rein未完了: repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
   },
   {
     // JSONとして読めても、空でない文字列だけの配列でなければ、混ざった出力とは別の診断にする。
@@ -250,20 +249,20 @@ for (const { scenario, command, source, diagnostic } of [
     command: 'check:classification',
     source: "console.log('{}');\n",
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\{\}\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\{\}\\n"$/m,
   },
   {
     scenario: '空の文字列を含む配列',
     command: 'check:classification',
     source: `console.log('[""]');\n`,
     diagnostic:
-      /^feedback-loop未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\[\\"\\"\]\\n"$/m,
+      /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\[\\"\\"\]\\n"$/m,
   },
   {
     scenario: '重複したパス',
     command: 'check:classification',
     source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","test/a.test.ts"]');\n`,
-    diagnostic: /^feedback-loop未完了: 収集結果が重複しています$/m,
+    diagnostic: /^rein未完了: 収集結果が重複しています$/m,
   },
 ]) {
   test(`導入後の収集が${scenario}なら、${command}を成功扱いしない`, async () => {
@@ -292,7 +291,7 @@ for (const allowSkipped of [undefined, false]) {
       await fixture(
         {
           ...files,
-          '.feedback-loop.json': JSON.stringify({ ...config, allowSkipped }),
+          '.rein.json': JSON.stringify({ ...config, allowSkipped }),
         },
         async (f) => {
           apply(f);
@@ -344,7 +343,7 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
     expect(
       mixed.output.split('\n').filter((line) => line.includes('未完了')),
       mixed.output,
-    ).toEqual(['feedback-loop未完了: 検査失敗または取消: 1']);
+    ).toEqual(['rein未完了: 検査失敗または取消: 1']);
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '// changed\n');
     const repaired = expectSuccess(run(f, ['run', 'check:feedback']));
     expectOutputToContain(repaired, 'QUALITY_A', 'QUALITY_B');
@@ -354,7 +353,7 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
 // bはdata/value.jsonがあることを確かめる。data/value.jsonはbへ、改名先のdata/moved.jsonはaへ明示依存で対応する。
 const oldPathFiles = {
   ...files,
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     dependencies: [
       { inputs: ['data/value.json'], tests: ['test/b.test.ts'] },
@@ -405,13 +404,13 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
       ...config,
       assurance: [...config.assurance, 'test/b.test.ts'],
     };
-    await writeFile(join(f.repo, '.feedback-loop.json'), JSON.stringify(alternate));
+    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(alternate));
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const recordedWithB = expectSuccess(run(f, ['run', 'check:affected']));
     expect(recordedWithB.output).toContain('QUALITY_A');
     expectOutputNotToContain(recordedWithB, 'QUALITY_B', 'ASSURANCE_RAN');
     // Gitの差分から設定変更が消えても、記録時の設定との不一致は残る。
-    await writeFile(join(f.repo, '.feedback-loop.json'), files['.feedback-loop.json']);
+    await writeFile(join(f.repo, '.rein.json'), files['.rein.json']);
     expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
     const restored = expectSuccess(run(f, ['run', 'check:feedback']));
     expectOutputToContain(restored, 'QUALITY_A', 'QUALITY_B');
@@ -421,12 +420,12 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
 }, 60000);
 
 test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる先行読込みを防ぐ', async () => {
-  const sentinel = 'FEEDBACK_LOOP_ENV_SENTINEL';
+  const sentinel = 'REIN_ENV_SENTINEL';
   await fixture(
     {
       ...files,
       '.env': `${sentinel}=fixture_only_no_secret\n`,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         collect: [process.execPath, '--no-env-file', 'scripts/collect.ts'],
         globalChanges: ['scripts/**', 'src/**'],

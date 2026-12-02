@@ -10,14 +10,14 @@ import {
   installed,
   installedFixture,
   run,
-} from './support/feedback-loop-batch.ts';
-import type { Fixture } from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
 import { commitFixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 const base = {
   'package.json': files['package.json'],
-  '.feedback-loop.json': JSON.stringify({
+  '.rein.json': JSON.stringify({
     ...config,
     testGlobs: ['test/*.test.ts', 'test/*.test.tsx'],
   }),

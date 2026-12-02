@@ -2,13 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commitFixture, git, recordFile } from './support/runner-affected.ts';
-import {
-  files,
-  header,
-  installedFixture,
-  run,
-  type Fixture,
-} from './support/feedback-loop-batch.ts';
+import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
 const affected = (f: Fixture) => run(f, ['run', 'check:affected']);

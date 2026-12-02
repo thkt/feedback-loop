@@ -1,6 +1,6 @@
 # テスト改善を定期実行する
 
-CIやスケジュールから、導入先の `scripts/feedback-loop/improve-tests.md` をエージェントに渡す。
+CIやスケジュールから、導入先の `scripts/rein/improve-tests.md` をエージェントに渡す。
 
 呼び出す側は、次のことを用意します。
 
@@ -25,7 +25,7 @@ since=${since:-$(git hash-object -t tree /dev/null)}
 modules=$(git diff --name-only --relative --diff-filter=AM "$since" HEAD -- 'src/*.ts' ':!*.test.ts' | tr '\n' ' ')
 [ -n "$modules" ] || exit 0
 log=$(mktemp)
-claude -p --permission-mode bypassPermissions "scripts/feedback-loop/improve-tests.mdの手順に従ってください。モジュール: $modules" | tee "$log"
+claude -p --permission-mode bypassPermissions "scripts/rein/improve-tests.mdの手順に従ってください。モジュール: $modules" | tee "$log"
 code=$(sed -n 's/^improve-tests: exit \([01]\)$/\1/p' "$log" | tail -n 1)
 exit "${code:-1}"
 ```
@@ -34,7 +34,7 @@ Codex（`codex exec`）で呼ぶ例です。checkoutとモジュールの一覧�
 
 ```sh
 last=$(mktemp)
-codex exec --sandbox danger-full-access -o "$last" "scripts/feedback-loop/improve-tests.mdの手順に従ってください。モジュール: $modules"
+codex exec --sandbox danger-full-access -o "$last" "scripts/rein/improve-tests.mdの手順に従ってください。モジュール: $modules"
 code=$(sed -n 's/^improve-tests: exit \([01]\)$/\1/p' "$last" | tail -n 1)
 exit "${code:-1}"
 ```

@@ -10,7 +10,7 @@ import { isRecord } from './json.ts';
 export function pluginManifest() {
   const plugin: unknown = JSON.parse(
     readFileSync(
-      resolve(import.meta.dir, '../../plugins/setup-feedback-loop/.claude-plugin/plugin.json'),
+      resolve(import.meta.dir, '../../plugins/setup-rein/.claude-plugin/plugin.json'),
       'utf8',
     ),
   );
@@ -47,7 +47,7 @@ process.on('exit', () => {
  */
 function skillDir() {
   built ??= (async () => {
-    const root = mkdtempSync(join(tmpdir(), 'feedback-loop-skill-'));
+    const root = mkdtempSync(join(tmpdir(), 'rein-skill-'));
     roots.push(root);
     // checkoutの中に置くと、スキルがこのrepoのgitとnode_modulesに頼っていても、テストが通ってしまう。
     assert(
@@ -55,10 +55,7 @@ function skillDir() {
       `スキルの置き場がGit checkoutの中にあります: ${root}`,
     );
     cpSync(
-      resolve(
-        import.meta.dir,
-        '../../plugins/setup-feedback-loop/skills/setup-feedback-loop/references',
-      ),
+      resolve(import.meta.dir, '../../plugins/setup-rein/skills/setup-rein/references'),
       join(root, 'references'),
       { recursive: true },
     );

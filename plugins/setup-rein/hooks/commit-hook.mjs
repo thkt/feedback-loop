@@ -1,4 +1,4 @@
-// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください
+// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync4, realpathSync as realpathSync2 } from "node:fs";
 import { dirname as dirname2, join as join3 } from "node:path";
@@ -44,7 +44,7 @@ import assert2 from "node:assert/strict";
 import { existsSync as existsSync3, readdirSync, realpathSync } from "node:fs";
 import { join as join2, relative as relative2, sep as sep2 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
-var installedDirectory = "scripts/feedback-loop";
+var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
@@ -115,7 +115,7 @@ function packageScripts(root) {
   const pkg = optionalObject(join2(root, "package.json"));
   return isRecord(pkg?.scripts) ? pkg.scripts : {};
 }
-var configName = ".feedback-loop.json";
+var configName = ".rein.json";
 var outputLimit = 64 * 1024 * 1024;
 var keptHeadLength = 2000;
 var keptTailLength = 8000;
@@ -176,7 +176,7 @@ function shortenedOutput(output, root, manager) {
 }
 function checkDirectory(top, directory, failures, notices) {
   const skip = (reason) => {
-    notices.push(`feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`);
+    notices.push(`rein commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`);
   };
   const root = join3(top, directory);
   const pkg = optionalObject(join3(root, "package.json"));

@@ -141,7 +141,7 @@ export async function runBunTests(ctx: TestContext) {
     const recorder: unknown = await import(pathToFileURL(recorderFile).href);
     recorderModule(recorder);
     // 記録器を読めなければ止まるため、一時ディレクトリは読込みの後に作る。
-    const dir = await mkdtemp(join(tmpdir(), 'feedback-loop-'));
+    const dir = await mkdtemp(join(tmpdir(), 'rein-'));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
     const runBatch = async (files: string[], index: 0 | 1) => {

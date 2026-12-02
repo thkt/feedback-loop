@@ -16,17 +16,17 @@
   "dependencies": [
     {
       "inputs": [
-        "plugins/setup-feedback-loop/skills/setup-feedback-loop/SKILL.md",
-        "plugins/setup-feedback-loop/skills/setup-feedback-loop/references/*.md"
+        "plugins/setup-rein/skills/setup-rein/SKILL.md",
+        "plugins/setup-rein/skills/setup-rein/references/*.md"
       ],
       "tests": ["tests/standalone.test.ts"]
     },
     {
-      "inputs": ["CHANGELOG.md", "plugins/setup-feedback-loop/.claude-plugin/plugin.json"],
+      "inputs": ["CHANGELOG.md", "plugins/setup-rein/.claude-plugin/plugin.json"],
       "tests": ["tests/standalone.test.ts"]
     },
     {
-      "inputs": ["plugins/setup-feedback-loop/.claude-plugin/plugin.json"],
+      "inputs": ["plugins/setup-rein/.claude-plugin/plugin.json"],
       "tests": ["tests/update.test.ts"]
     }
   ]

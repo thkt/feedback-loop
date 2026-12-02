@@ -5,7 +5,7 @@ import {
   config as batchConfig,
   files as batchFiles,
   run as runFeedback,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -38,7 +38,7 @@ const config = {
 
 const files = {
   'package.json': batchFiles['package.json'],
-  '.feedback-loop.json': JSON.stringify(config),
+  '.rein.json': JSON.stringify(config),
   'scripts/collect.ts': batchFiles['scripts/collect.ts'],
   'src/imported.ts': 'export const value = 1;\n',
   'src/child.ts': 'export const value = 1;\n',
@@ -150,7 +150,7 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
   await fixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/imported.ts'], tests: ['test/file.test.ts'] }],
       }),

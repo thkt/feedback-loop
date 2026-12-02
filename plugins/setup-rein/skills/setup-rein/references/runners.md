@@ -27,14 +27,14 @@ assuranceに選んだ全ファイルは、分類に参加していない別の�
 ### 候補を探す
 
 1. 対象packageで全qualityの `check:affected` を成功させる。
-2. `git ls-files --cached --others --exclude-standard` の結果から、テスト、設定済みの `globalChanges`・`dependencies.inputs`・`ignoredChanges`、package.json、lockfile、tsconfig.json、.feedback-loop.json、scripts/feedback-loop/、mutator.accepted.jsonを除く。
+2. `git ls-files --cached --others --exclude-standard` の結果から、テスト、設定済みの `globalChanges`・`dependencies.inputs`・`ignoredChanges`、package.json、lockfile、tsconfig.json、.rein.json、scripts/rein/、mutator.accepted.jsonを除く。
 3. 残ったファイルについて、次の方法で関連が見つからなかったものを読む。記録にないだけで `ignoredChanges` に入れない。
 
 **Bun**では対象packageで次を実行する。
 
 ```sh
 bun -e '
-  const records = await Bun.file(".feedback-loop-records/records.json").json();
+  const records = await Bun.file(".rein-records/records.json").json();
   const read = new Set(Object.values(records.tests).flatMap(test => Object.keys(test.inputs)));
   const files = await Bun.$`git ls-files -z --cached --others --exclude-standard`.text();
   console.log(JSON.stringify(files.split("\0").filter(path => path && !read.has(path))));
@@ -43,7 +43,7 @@ bun -e '
 
 出力は、Gitの一覧から依存記録にあるファイルを除いたパスである。手順2の除外を適用してから、残った候補の読み手を確かめる。
 
-**Vitest**では手順2で残った各パスを `vitest related <パス> --run --passWithNoTests -t '^feedback-loop-never-matches$'` に渡す。通常の `testArgs` も渡し、`No affected test files found` が出たものを候補にする。この照会では関連テストのファイルをimportする。
+**Vitest**では手順2で残った各パスを `vitest related <パス> --run --passWithNoTests -t '^rein-never-matches$'` に渡す。通常の `testArgs` も渡し、`No affected test files found` が出たものを候補にする。この照会では関連テストのファイルをimportする。
 
 ### 候補の読み手を確かめる
 
@@ -58,7 +58,7 @@ bun -e '
 
 収集用コマンドは標準出力にJSONの文字列配列だけを出す。package managerの警告が混ざる場合は、`node node_modules/vitest/vitest.mjs list` のようにVitestを直接起動する。
 
-テストの除外パターンは1か所に置く。Vitestの設定ファイルの`exclude`に置けば、`vitest list`、通常check、`check:affected`が同じ値を読む。コマンドの引数で渡す場合は`.feedback-loop.json`の`testArgs`に置き、収集用コマンドはその値を読む。収集用コマンド、`testArgs`、既存のテストscriptが同じglobを別々に持つと、1か所だけ変えたときに、分類検査がCIと違う集合を比べる。
+テストの除外パターンは1か所に置く。Vitestの設定ファイルの`exclude`に置けば、`vitest list`、通常check、`check:affected`が同じ値を読む。コマンドの引数で渡す場合は`.rein.json`の`testArgs`に置き、収集用コマンドはその値を読む。収集用コマンド、`testArgs`、既存のテストscriptが同じglobを別々に持つと、1か所だけ変えたときに、分類検査がCIと違う集合を比べる。
 
 ## 導入先で書く補助スクリプト
 

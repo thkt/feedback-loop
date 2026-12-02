@@ -5,7 +5,7 @@ import { gitOutput } from './git.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
 import { optionalObject, errorMessage, isRecord } from './values.ts';
 
-const configName = '.feedback-loop.json';
+const configName = '.rein.json';
 const outputLimit = 64 * 1024 * 1024;
 const keptHeadLength = 2000;
 const keptTailLength = 8000;
@@ -80,9 +80,7 @@ function shortenedOutput(output: string, root: string, manager: string) {
 
 function checkDirectory(top: string, directory: string, failures: string[], notices: string[]) {
   const skip = (reason: string) => {
-    notices.push(
-      `feedback-loop commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`,
-    );
+    notices.push(`rein commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`);
   };
   const root = join(top, directory);
   const pkg = optionalObject(join(root, 'package.json'));

@@ -1,4 +1,4 @@
-// 生成元: thkt/feedback-loop scripts/build.ts。直接編集せず、正本を変更して再生成してください
+// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 // バージョン: 0.5.7
 import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
@@ -92,7 +92,7 @@ function versionAtLeast(version, minimum) {
   return !0;
 }
 function readConfig(root) {
-  const value = readObject(join2(root, ".feedback-loop.json")), {
+  const value = readObject(join2(root, ".rein.json")), {
     runner,
     base,
     collect,
@@ -110,7 +110,7 @@ function readConfig(root) {
     dependencies: dependenciesValue = [],
     ...unknown
   } = value, unknownKeys = Object.keys(unknown);
-  assert2(unknownKeys.length === 0, `.feedback-loop.json\u306E\u672A\u77E5\u306E\u30AD\u30FC\u3067\u3059: ${unknownKeys.join(", ")}`);
+  assert2(unknownKeys.length === 0, `.rein.json\u306E\u672A\u77E5\u306E\u30AD\u30FC\u3067\u3059: ${unknownKeys.join(", ")}`);
   assert2(runner === "bun" || runner === "vitest", "runner\u306Fbun\u307E\u305F\u306Fvitest\u3067\u3059");
   assert2(base === void 0 || nonblank(base), "\u6BD4\u8F03\u5143base\u304C\u5FC5\u8981\u3067\u3059");
   if (collect !== void 0 || runner === "vitest") {
@@ -229,7 +229,7 @@ function mismatchDiagnostic(root, config, collected, globbed) {
   describe("\u53CE\u96C6\u306B\u3042\u3063\u3066\u5B9F\u5728\u3057\u306A\u3044", missing);
   describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u3089\u306A\u3044", unmatched);
   if (unmatched.length > 0)
-    lines.push("\u76F4\u3057\u65B9: \u4E0A\u306E\u30D1\u30B9\u304C\u30C6\u30B9\u30C8\u306A\u3089\u3001.feedback-loop.json\u306EtestGlobs\u3078\u3001\u305D\u306E\u30D1\u30B9\u306B\u5F53\u305F\u308Bglob\u3092\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044\u3002glob\u306B\u5F53\u305F\u308B\u30C6\u30B9\u30C8\u306F\u3001\u540C\u3058\u30D5\u30A1\u30A4\u30EB\u306Eassurance\u3078\u767B\u9332\u3057\u306A\u3051\u308C\u3070quality\u306B\u306A\u308A\u307E\u3059\u3002" + (config.collect === void 0 ? "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u62E1\u5F35\u5B50\u306E\u524D\u304C.test\u30FB_test\u30FB.spec\u30FB_spec\u306B\u306A\u3089\u306A\u3044\u540D\u524D\u3078\u5909\u3048\u3066\u304F\u3060\u3055\u3044" : "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u51FA\u529B\u304B\u3089\u5916\u3057\u3066\u304F\u3060\u3055\u3044"));
+    lines.push("\u76F4\u3057\u65B9: \u4E0A\u306E\u30D1\u30B9\u304C\u30C6\u30B9\u30C8\u306A\u3089\u3001.rein.json\u306EtestGlobs\u3078\u3001\u305D\u306E\u30D1\u30B9\u306B\u5F53\u305F\u308Bglob\u3092\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044\u3002glob\u306B\u5F53\u305F\u308B\u30C6\u30B9\u30C8\u306F\u3001\u540C\u3058\u30D5\u30A1\u30A4\u30EB\u306Eassurance\u3078\u767B\u9332\u3057\u306A\u3051\u308C\u3070quality\u306B\u306A\u308A\u307E\u3059\u3002" + (config.collect === void 0 ? "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u62E1\u5F35\u5B50\u306E\u524D\u304C.test\u30FB_test\u30FB.spec\u30FB_spec\u306B\u306A\u3089\u306A\u3044\u540D\u524D\u3078\u5909\u3048\u3066\u304F\u3060\u3055\u3044" : "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u51FA\u529B\u304B\u3089\u5916\u3057\u3066\u304F\u3060\u3055\u3044"));
   describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u308B\u304C\u3001\u63A2\u7D22\u3067\u898B\u3064\u304B\u3089\u306A\u3044\uFF08\u30B7\u30F3\u30DC\u30EA\u30C3\u30AF\u30EA\u30F3\u30AF\u3001\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3001node_modules\u30FB.git\u306E\u4E0B\u3001\u8868\u8A18\u306E\u9055\u3044\u306A\u3069\uFF09", unlisted);
   describe("testGlobs\u306B\u5F53\u305F\u3063\u3066\u53CE\u96C6\u306B\u306A\u3044", globbed.filter((path) => !inCollected.has(path)));
   return lines.join(`
@@ -318,7 +318,7 @@ function defaultBase(root) {
 }
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join4 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/feedback-loop", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__FEEDBACK_LOOP_TARGET_PACKAGE_MANAGER__";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
   return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
 `, 2)[1] ?? "")?.[1];
@@ -403,7 +403,7 @@ function detectPackageManager(root, top, localDeclaration) {
   return packageManager === void 0 ? rejectedManager(`${hint}\u306B\u306F\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u5BFE\u5FDC\u3059\u308B\u306E\u306F${packageManagers.join("\u30FB")}\u3067\u3059${where}`) : { packageManager, inherited };
 }
 function inspect(root) {
-  const pkg = readObject(join6(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|feedback-loop|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join6(directory, entry.name)))), workflow = join6(top, ".github/workflows");
+  const pkg = readObject(join6(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join6(directory, entry.name)))), workflow = join6(top, ".github/workflows");
   if (existsSync4(workflow))
     configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join6(workflow, name))));
   const comparison = defaultBase(root);
@@ -871,7 +871,7 @@ function needsMutator(config, inspected) {
   if (!config.mutation)
     return !1;
   const declared = [inspected.devDependencies[mutator], inspected.dependencies[mutator]], different = declared.find((version) => version !== void 0 && version !== "0.5.5");
-  assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.5"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.feedback-loop.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
+  assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.5"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
   return declared.every((version) => version === void 0);
 }
 var legacyAffected = "test:affected", affectedScript = `${runtimePath} affected`;
@@ -885,7 +885,7 @@ function reconcileCommands(config, scripts, feedback) {
     if (feedback === void 0)
       console.log(`package.json\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5DEE\u5206: ${name}: ${current ?? "(\u672A\u5B9A\u7FA9)"} \u2192 ${command}`);
     else
-      assert8(current === void 0, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${name === "mutation" ? "\u3002.feedback-loop.json\u306Emutation\u3092false\u306B\u3059\u308B\u3068\u3001mutation\u3092\u63A5\u7D9A\u3057\u307E\u305B\u3093" : ""}`);
+      assert8(current === void 0, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${name === "mutation" ? "\u3002.rein.json\u306Emutation\u3092false\u306B\u3059\u308B\u3068\u3001mutation\u3092\u63A5\u7D9A\u3057\u307E\u305B\u3093" : ""}`);
   }
   function connect(name, operation, legacy) {
     const command = `${prefix} ${runtimePath} ${operation}`;
@@ -988,7 +988,7 @@ async function compareTests(root, argv) {
   assert8(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
   const config = readConfig(root);
   assert8(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
-  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join9(tmpdir(), "feedback-loop-compare-"));
+  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join9(tmpdir(), "rein-compare-"));
   try {
     const report = join9(temp, "junit.xml");
     await run([...argv, "--reporter=junit", "--reporter-outfile", report], {
@@ -1012,7 +1012,7 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
   inspect   \u69CB\u6210\u3092\u8ABF\u3079\u3066JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u306F\u5909\u66F4\u3057\u307E\u305B\u3093
   install   \u4E0D\u8DB3\u3059\u308B\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u306E\u4F9D\u5B58\u3092\u5C0E\u5165\u3057\u307E\u3059
             --package <oxlint|oxfmt|fallow>@<\u30D0\u30FC\u30B8\u30E7\u30F3>\uFF08\u8907\u6570\u6307\u5B9A\u53EF\uFF09
-  apply     .feedback-loop.json\u3092\u8AAD\u307F\u3001\u88DC\u52A9\u30D5\u30A1\u30A4\u30EB\u3068package scripts\u3092\u914D\u7F6E\u3057\u307E\u3059
+  apply     .rein.json\u3092\u8AAD\u307F\u3001\u88DC\u52A9\u30D5\u30A1\u30A4\u30EB\u3068package scripts\u3092\u914D\u7F6E\u3057\u307E\u3059
             mutation\u3092\u63A5\u7D9A\u3059\u308B\u3068\u304D\u3001@mizchi/mutator\u3092\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3067\u5C0E\u5165\u3057\u307E\u3059
             --feedback-command <check:feedback\u306B\u8A2D\u5B9A\u3059\u308B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9>
             --check-command <AGENTS.md\u306B\u8A18\u8F09\u3059\u308B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9>\uFF08\u7701\u7565\u6642\u306Fcheck script\uFF09
@@ -1089,6 +1089,6 @@ try {
   await setup(process.argv.slice(2));
 } catch (error) {
   if (!(error instanceof ReportedFailure))
-    console.error(`setup-feedback-loop\u672A\u5B8C\u4E86: ${errorMessage(error)}`);
+    console.error(`setup-rein\u672A\u5B8C\u4E86: ${errorMessage(error)}`);
   process.exitCode = 1;
 }

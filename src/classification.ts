@@ -85,7 +85,7 @@ function mismatchDiagnostic(
   describe('収集にあってtestGlobsに当たらない', unmatched);
   if (unmatched.length > 0) {
     lines.push(
-      '直し方: 上のパスがテストなら、.feedback-loop.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。' +
+      '直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。' +
         (config.collect === undefined
           ? 'テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください'
           : 'テストでなければ、収集用コマンドの出力から外してください'),

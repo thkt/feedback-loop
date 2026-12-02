@@ -1,12 +1,12 @@
 {
-  "name": "feedback-loop",
+  "name": "rein",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {
     "test": "bun run test:file --parallel=4 ./tests",
     "test:file": "bun test --timeout 60000",
-    "build:feedback-loop": "bun scripts/build.ts",
+    "build:rein": "bun scripts/build.ts",
     "check:generated": "bun scripts/build.ts --check",
     "typecheck": "bun --check",
     "format": "bun fmt scripts src tests",
@@ -17,9 +17,9 @@
     "check:static": "bun run lint && bun run format:check && bun run complexity && bun run typecheck && bun run check:unused && bun run check:generated",
     "check": "bun run check:static && bun run check:classification && bun run test",
     "check:feedback": "bun run check:static && bun run check:affected",
-    "check:affected": "bun scripts/feedback-loop/runtime.mjs affected",
-    "check:classification": "bun scripts/feedback-loop/runtime.mjs classification",
-    "mutation": "bun scripts/feedback-loop/runtime.mjs mutation"
+    "check:affected": "bun scripts/rein/runtime.mjs affected",
+    "check:classification": "bun scripts/rein/runtime.mjs classification",
+    "mutation": "bun scripts/rein/runtime.mjs mutation"
   },
   "devDependencies": {
     "@mizchi/mutator": "0.5.5",

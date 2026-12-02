@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ReportedFailure, commandRunner, graceMs } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
-import { alive } from './support/feedback-loop-cancellation.ts';
+import { alive } from './support/rein-cancellation.ts';
 import { cleanRecorderEnv } from './support/runner-affected.ts';
 
 // 監視プロセスは、正本のruntimeをBunで直接起動する。

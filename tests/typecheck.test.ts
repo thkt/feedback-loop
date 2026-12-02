@@ -6,11 +6,11 @@ import {
   config as batchConfig,
   files as batchFiles,
   run as runFeedback,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { mutatorVersion } from './support/feedback-loop-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -78,7 +78,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
           devDependencies: { '@mizchi/mutator': mutatorVersion },
         }),
         '.gitignore': 'generated/\n',
-        '.feedback-loop.json': JSON.stringify(config),
+        '.rein.json': JSON.stringify(config),
         'tsconfig.json': JSON.stringify({
           compilerOptions: {
             strict: true,
@@ -140,9 +140,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
           await readFile(join(f.repo, 'package.json'), 'utf8'),
         );
         expect(packageAfter).toMatchObject({ scripts });
-        expect(await readFile(join(f.repo, '.feedback-loop.json'), 'utf8')).toBe(
-          JSON.stringify(config),
-        );
+        expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(JSON.stringify(config));
         await writeFile(trace, '');
         const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(await observations(f)).toEqual([]);

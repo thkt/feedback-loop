@@ -11,7 +11,7 @@ import {
   cliConfig,
   runSetup as run,
   snapshot,
-} from './support/feedback-loop-batch.ts';
+} from './support/rein-batch.ts';
 import { fixture } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -28,7 +28,7 @@ for (const collect of [undefined, cliConfig.collect]) {
       {
         ...files,
         '.gitignore': 'dist/\n',
-        '.feedback-loop.json': JSON.stringify({ ...config, collect }),
+        '.rein.json': JSON.stringify({ ...config, collect }),
       },
       async (f) => {
         expectSuccess(applyFeedback(f, 'bun run check:affected', run));
@@ -65,7 +65,7 @@ for (const { collect, expected } of [
     await fixture(
       {
         ...files,
-        '.feedback-loop.json': JSON.stringify({
+        '.rein.json': JSON.stringify({
           ...config,
           testGlobs: ['test/.hidden/*.test.ts'],
           collect,
@@ -89,7 +89,7 @@ test('collect省略では、名前が.で始まるテストファイルを一覧
   await fixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({ ...config, testGlobs: ['test/**/*.test.ts'] }),
+      '.rein.json': JSON.stringify({ ...config, testGlobs: ['test/**/*.test.ts'] }),
       'test/.hidden.test.ts': files['test/b.test.ts'],
       'test/.dir/x.test.ts': files['test/b.test.ts'],
     },
@@ -117,9 +117,7 @@ for (const command of ['check:classification', 'check:affected']) {
       expectSuccess(applyFeedback(f, 'bun run check:affected', run));
       await writeConfig(f, { ...config, testGlobs: [...config.testGlobs, 'absent/**/*.test.ts'] });
       const result = expectFailure(run(f, ['run', command]));
-      expect(result.output).toContain(
-        'feedback-loop未完了: testGlobsの探索場所がありません: absent/',
-      );
+      expect(result.output).toContain('rein未完了: testGlobsの探索場所がありません: absent/');
       expect(result.output).not.toContain('QUALITY_A');
     });
   });
@@ -139,12 +137,12 @@ async function runWithCollected(f: Fixture, collected: string[], operation: stri
     join(f.repo, 'scripts/collect.ts'),
     `console.log(${JSON.stringify(JSON.stringify(collected))});\n`,
   );
-  return run(f, ['--no-env-file', 'scripts/feedback-loop/runtime.mjs', operation]);
+  return run(f, ['--no-env-file', 'scripts/rein/runtime.mjs', operation]);
 }
 
 // 収集用コマンドを指定したrepoで、収集にあってtestGlobsに当たらないパスに続けて表示する直し方。
 const globGuidance =
-  '直し方: 上のパスがテストなら、.feedback-loop.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、収集用コマンドの出力から外してください';
+  '直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、収集用コマンドの出力から外してください';
 
 // 診断は向きごとの行だけで、両方にあるパスを出さない。診断の全文が出力の末尾に来ることで確かめる。
 
@@ -185,7 +183,7 @@ for (const { name, collected, operation, diagnostic } of [
       applyUncommitted(f);
       const result = expectFailure(await runWithCollected(f, collected, operation));
       expect(result.stderr).toEndWith(
-        `feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません\n${diagnostic}\n`,
+        `rein未完了: 通常収集とtestGlobsの集合が一致しません\n${diagnostic}\n`,
       );
       expect(result.output).not.toContain('QUALITY_A');
     });
@@ -216,7 +214,7 @@ test('収集だけにあるパスを、実在しない・testGlobsに当たら�
     );
     expect(result.code, result.output).not.toBe(0);
     expect(result.stderr).toEndWith(
-      'feedback-loop未完了: 通常収集とtestGlobsの集合が一致しません\n' +
+      'rein未完了: 通常収集とtestGlobsの集合が一致しません\n' +
         '収集にあって実在しない: ["other/gone.test.ts","test/a.test.ts/inner.test.ts","test/nonexistent.test.ts"]\n' +
         `収集にあってtestGlobsに当たらない: ["other/c.test.ts"]\n${globGuidance}\n` +
         '収集にあってtestGlobsに当たるが、探索で見つからない（シンボリックリンク、ディレクトリ、node_modules・.gitの下、表記の違いなど）: ["test/dangling.test.ts","test/link.test.ts"]\n',
@@ -234,7 +232,7 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
   await fixture(
     {
       ...files,
-      '.feedback-loop.json': JSON.stringify({
+      '.rein.json': JSON.stringify({
         ...cliConfig,
         testGlobs: ['test/**/*.test.ts', 'vendor/.git/*.test.ts', 'vendor/node_modules/*.test.ts'],
       }),
@@ -281,18 +279,18 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
     });
     await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
     const before = await snapshot(f.repo);
-    const unknownKeys = '.feedback-loop.jsonの未知のキーです: version, fullCheck, globalChange';
+    const unknownKeys = '.rein.jsonの未知のキーです: version, fullCheck, globalChange';
 
     const reapplied = expectFailure(applyFeedback(f, 'bun run check:affected', run));
-    expect(reapplied.output).toContain(`setup-feedback-loop未完了: ${unknownKeys}`);
+    expect(reapplied.output).toContain(`setup-rein未完了: ${unknownKeys}`);
     expect(reapplied.output).not.toContain('COLLECT_RAN');
 
     const classified = expectFailure(run(f, ['run', 'check:classification']));
-    expect(classified.output).toContain(`feedback-loop未完了: ${unknownKeys}`);
+    expect(classified.output).toContain(`rein未完了: ${unknownKeys}`);
     expect(classified.output).not.toContain('COLLECT_RAN');
 
     const affected = expectFailure(run(f, ['run', 'check:affected']));
-    expect(affected.output).toContain(`feedback-loop未完了: ${unknownKeys}`);
+    expect(affected.output).toContain(`rein未完了: ${unknownKeys}`);
     expectOutputNotToContain(affected, 'COLLECT_RAN', 'QUALITY_A');
 
     expect(await snapshot(f.repo)).toEqual(before);
@@ -367,7 +365,7 @@ for (const { name, changed, diagnostic } of [
       applyUncommitted(f);
       await writeConfig(f, changed);
       const result = expectFailure(run(f, ['run', 'check:classification']));
-      expect(result.output).toContain(`feedback-loop未完了: ${diagnostic}`);
+      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
     });
   });
 }
