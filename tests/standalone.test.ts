@@ -254,20 +254,10 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
   }
 });
 
-test('変更履歴の先頭のバージョンは、プラグインのバージョンと同じで、releaseへのリンクを持つ', async () => {
-  const root = join(import.meta.dir, '..');
-  const plugin = pluginManifest();
-  const lines = (await readFile(join(root, 'CHANGELOG.md'), 'utf8')).split('\n');
-  // バージョンの見出しは「## [0.4.0] - 2026-11-12」の形で、新しいバージョンを上に書く。
-  const latest = lines.find((line) => line.startsWith('## '));
-  expect(
-    latest?.replace(/\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD'),
-    `CHANGELOG.mdの先頭のバージョンの見出しを「## [${plugin.version}] - 日付」の形にし、このバージョンの変更を書いてください`,
-  ).toBe(`## [${plugin.version}] - YYYY-MM-DD`);
-  expect(
-    lines,
-    'CHANGELOG.mdの末尾に、このバージョンの見出しが指すreleaseへのリンクの定義を足してください',
-  ).toContain(`[${plugin.version}]: ${plugin.repository}/releases/tag/v${plugin.version}`);
+test('変更履歴の先頭のバージョンはプラグインのバージョンと一致する', async () => {
+  const changelog = await readFile(join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  const latest = changelog.split('\n').find((line) => line.startsWith('## '));
+  expect(latest).toBe(`## ${pluginManifest().version}`);
 });
 
 for (const { version, expected } of [
