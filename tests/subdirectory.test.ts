@@ -515,12 +515,10 @@ test('Git checkoutの外と、package.jsonのないディレクトリは変更�
   });
 });
 
-// 受け取った引数と作業ディレクトリを1行ずつ表示し、RECORD_EXITの値で終了する。lintの代わりである。
-const recorder =
+const argsAndCwdRecorder =
   "console.log('ARGS:' + JSON.stringify(process.argv.slice(2))); console.log('CWD:' + process.cwd()); process.exit(Number(process.env.RECORD_EXIT ?? 0));\n";
 
-// --git-rootの実行は相対パスをGitのルートから解決するので、記録用のスクリプトを両方に置く。
-const gitRootFiles = {
+const recorderAtGitRootAndPackage = {
   ...nested({
     ...cliFiles,
     'package.json': JSON.stringify({
@@ -533,9 +531,9 @@ const gitRootFiles = {
       },
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
-    'tools/record-args.ts': recorder,
+    'tools/record-args.ts': argsAndCwdRecorder,
   }),
-  'tools/record-args.ts': recorder,
+  'tools/record-args.ts': argsAndCwdRecorder,
 };
 
 function recordedLine(output: string, label: 'ARGS' | 'CWD'): unknown {
@@ -569,7 +567,7 @@ async function changedInAndOut(f: Fixture) {
 }
 
 test('--git-rootを付けたchangedは、コマンドをGitのルートで実行し、packageの中の変更だけをGitのルートからのパスで渡す', async () => {
-  await fixture(gitRootFiles, async (f) => {
+  await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await changedInAndOut(f);
     const result = expectSuccess(changedIn(workspace, ['--git-root']));
@@ -582,7 +580,7 @@ test('--git-rootを付けたchangedは、コマンドをGitのルートで実行
 }, 60000);
 
 test('--git-rootを付けないchangedは、コマンドをpackageのディレクトリで実行し、packageからのパスを渡す', async () => {
-  await fixture(gitRootFiles, async (f) => {
+  await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await changedInAndOut(f);
     const result = expectSuccess(changedIn(workspace, []));
@@ -597,7 +595,7 @@ test('--git-rootを付けないchangedは、コマンドをpackageのディレ�
 }, 60000);
 
 test('--git-rootを付けたchangedを直接起動してコマンドが失敗したら、再実行の案内に--git-rootを含める', async () => {
-  await fixture(gitRootFiles, async (f) => {
+  await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await changedInAndOut(f);
     const result = expectFailure(changedIn(workspace, ['--git-root'], { RECORD_EXIT: '3' }));
@@ -608,7 +606,7 @@ test('--git-rootを付けたchangedを直接起動してコマンドが失敗し
 }, 60000);
 
 test('--git-rootを本文に書いたpackageのscriptから起動したら、再実行の案内はそのscriptの名前になる', async () => {
-  await fixture(gitRootFiles, async (f) => {
+  await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await changedInAndOut(f);
     const result = expectSuccess(run(workspace, ['run', 'lint:root']));
@@ -621,7 +619,7 @@ test('--git-rootを本文に書いたpackageのscriptから起動したら、再
 }, 60000);
 
 test('--git-rootを付けても、packageの中に変更がなければコマンドを実行せずに成功する', async () => {
-  await fixture(gitRootFiles, async (f) => {
+  await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
     const result = expectSuccess(changedIn(workspace, ['--git-root']));
