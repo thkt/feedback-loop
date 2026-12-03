@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -670,8 +671,13 @@ test('mergeの衝突を解いた後のgit commitは、後ろの層が検査す�
     git(f.repo, 'switch', 'main');
     commitChange(f, 'conflict.txt');
     beforeBash(f);
-    const merged = spawnSync('git', ['merge', 'side'], { cwd: f.repo, encoding: 'utf8' });
-    expect(merged.status).not.toBe(0);
+    const merged = spawnSync(
+      'git',
+      ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'merge', 'side'],
+      { cwd: f.repo, encoding: 'utf8' },
+    );
+    expect(merged.status, merged.stderr).toBe(1);
+    git(f.repo, 'rev-parse', '--verify', 'MERGE_HEAD');
     await writeFile(join(f.repo, 'conflict.txt'), 'resolved\n');
     git(f.repo, 'add', 'conflict.txt');
     git(f.repo, 'commit', '--no-edit');
@@ -732,6 +738,33 @@ test('git reflog deleteで最も古い項目を消した後のcommitを、後ろ
     const count = git(f.repo, 'reflog', 'show', '--format=%H', 'HEAD').split('\n').length;
     git(f.repo, 'reflog', 'delete', `HEAD@{${count - 1}}`);
     commitChange(f);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('commitの後に足された項目の出力が1MiBを超えても、後ろの層はそのcommitを検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    const head = commitChange(f);
+    const line = `${head} ${head} test <test@example.com> 1700000000 +0000\tcheckout: moving from main to ${'x'.repeat(100)}\n`;
+    const log = join(f.repo, '.git', 'logs', 'HEAD');
+    writeFileSync(log, readFileSync(log, 'utf8') + line.repeat(9000));
+    expect(statSync(log).size).toBeGreaterThan(1024 * 1024);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('変えたパスの一覧が1MiBを超えるcommitでも、git statusが空のとき、後ろの層はそのディレクトリを検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    const directory = join(f.repo, 'many');
+    mkdirSync(directory);
+    for (let index = 0; index < 6000; index += 1) {
+      writeFileSync(join(directory, `${'x'.repeat(200)}${index}`), `${index}\n`);
+    }
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '--quiet', '-m', 'many');
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
     expect(afterBash(f).ran).toEqual([f.repo]);
   });
 });

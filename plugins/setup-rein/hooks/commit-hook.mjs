@@ -236,8 +236,15 @@ ${shortenedOutput(output, root, manager)}`);
 function isEntry(value) {
   return isRecord(value) && typeof value.sha === "string" && typeof value.selector === "string" && typeof value.action === "string";
 }
+function fullGitOutput(top, args) {
+  const result = spawnSync2("git", args, { cwd: top, encoding: "utf8", maxBuffer: outputLimit });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  return result.status === 0 ? result.stdout : undefined;
+}
 function reflogEntries(top) {
-  const listed = gitOutput(top, [
+  const listed = fullGitOutput(top, [
     "reflog",
     "show",
     "--date=raw",
@@ -249,7 +256,7 @@ function reflogEntries(top) {
     return [];
   }
   return listed.split(`
-`).map((line) => {
+`).filter((line) => line !== "").map((line) => {
     const [sha = "", selector = "", action = ""] = line.split("\x00");
     return { sha, selector, action };
   }).toReversed();
@@ -406,7 +413,23 @@ function changedPaths(top, commits) {
   const paths = new Set;
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ["rev-parse", "--verify", "--quiet", `${sha}^1`]);
-    const listed = parent ? gitOutput(top, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, sha]) : gitOutput(top, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha]);
+    const listed = parent ? fullGitOutput(top, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--no-relative",
+      "-z",
+      parent,
+      sha
+    ]) : fullGitOutput(top, [
+      "diff-tree",
+      "-r",
+      "--root",
+      "--no-commit-id",
+      "--name-only",
+      "-z",
+      sha
+    ]);
     for (const path of (listed ?? "").split("\x00")) {
       if (path !== "") {
         paths.add(path);
@@ -419,8 +442,8 @@ function touches(paths, directory) {
   return directory === "." ? paths.size > 0 : [...paths].some((path) => path.startsWith(`${directory}/`));
 }
 function checkAfterCommit(session, top, directories, commits, failures, notices) {
-  const touched = changedPaths(top, commits);
-  const candidates = directories.filter((directory) => hookEnabled(top, directory) && (touches(touched, directory) || hasStatus(top, directory)));
+  const touched = guarded(notices, () => changedPaths(top, commits));
+  const candidates = directories.filter((directory) => hookEnabled(top, directory) && (touched === undefined || touches(touched, directory) || hasStatus(top, directory)));
   if (candidates.length === 0) {
     return;
   }

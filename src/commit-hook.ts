@@ -145,8 +145,16 @@ function isEntry(value: unknown): value is Entry {
   );
 }
 
+function fullGitOutput(top: string, args: string[]) {
+  const result = spawnSync('git', args, { cwd: top, encoding: 'utf8', maxBuffer: outputLimit });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  return result.status === 0 ? result.stdout : undefined;
+}
+
 function reflogEntries(top: string): Entry[] {
-  const listed = gitOutput(top, [
+  const listed = fullGitOutput(top, [
     'reflog',
     'show',
     '--date=raw',
@@ -159,6 +167,7 @@ function reflogEntries(top: string): Entry[] {
   }
   return listed
     .split('\n')
+    .filter((line) => line !== '')
     .map((line) => {
       const [sha = '', selector = '', action = ''] = line.split('\0');
       return { sha, selector, action };
@@ -354,8 +363,24 @@ function changedPaths(top: string, commits: Entry[]) {
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ['rev-parse', '--verify', '--quiet', `${sha}^1`]);
     const listed = parent
-      ? gitOutput(top, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', parent, sha])
-      : gitOutput(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha]);
+      ? fullGitOutput(top, [
+          'diff',
+          '--name-only',
+          '--no-renames',
+          '--no-relative',
+          '-z',
+          parent,
+          sha,
+        ])
+      : fullGitOutput(top, [
+          'diff-tree',
+          '-r',
+          '--root',
+          '--no-commit-id',
+          '--name-only',
+          '-z',
+          sha,
+        ]);
     for (const path of (listed ?? '').split('\0')) {
       if (path !== '') {
         paths.add(path);
@@ -379,10 +404,11 @@ function checkAfterCommit(
   failures: string[],
   notices: string[],
 ) {
-  const touched = changedPaths(top, commits);
+  const touched = guarded(notices, () => changedPaths(top, commits));
   const candidates = directories.filter(
     (directory) =>
-      hookEnabled(top, directory) && (touches(touched, directory) || hasStatus(top, directory)),
+      hookEnabled(top, directory) &&
+      (touched === undefined || touches(touched, directory) || hasStatus(top, directory)),
   );
   if (candidates.length === 0) {
     return;
