@@ -99,13 +99,13 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 - reflog の action が`commit`で始まらない commit。衝突なしの`cherry-pick`、`revert`、`merge`、`rebase`が当たる
 - `GIT_REFLOG_ACTION`を変えて作った commit と、`git commit-tree`と`git update-ref`で作った commit
 - reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo では、hook が 1 回だけ通知する
-- session の最後の`Bash`の後に着地した、背景で走らせたコマンドの commit。次の`Bash`の後に検査される
+- session の最後の`Bash`の後に着地した、背景で走らせたコマンドの commit。その後に`Bash`の呼び出しが無いので、検査されない
 - 読んだ位置がまだ無い session と worktree で、最初に`Bash`の後の hook が動いた呼び出しの commit
 - hook の入力に`session_id`が無いときの commit
 
 質問に答えるだけの応答や、commit を含まないコマンドでは、`check:feedback`は実行されません。
 
-`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の後の hook では、commit は止まらず、時間切れがエージェントへ伝わります。hook が異常終了したときも、`Bash`の実行は止まります。どちらも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
 
 hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 

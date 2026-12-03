@@ -769,6 +769,46 @@ test('変えたパスの一覧が1MiBを超えるcommitでも、git statusが空
   });
 });
 
+function gitAtFixedTime(repo: string, ...args: string[]) {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_COMMITTER_DATE: '1700000000 +0000' },
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout;
+}
+
+test('控えた項目と同じ項目が後に足されても、その間のcommitを後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'branch', 'side');
+    gitAtFixedTime(f.repo, 'switch', 'side');
+    beforeBash(f);
+    gitAtFixedTime(f.repo, 'switch', 'main');
+    await change(f);
+    gitAtFixedTime(f.repo, 'add', '-A');
+    gitAtFixedTime(f.repo, 'commit', '-m', 'x');
+    gitAtFixedTime(f.repo, 'switch', 'side');
+    const entries = gitAtFixedTime(
+      f.repo,
+      'reflog',
+      'show',
+      '--date=raw',
+      '--format=%H %gd %gs',
+      'HEAD',
+    )
+      .split('\n')
+      .filter((line) => line.endsWith('checkout: moving from main to side'));
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toBe(entries[1]);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
 test('git reflog expireで項目をすべて消した後のcommitを、後ろの層が検査する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     beforeBash(f);
