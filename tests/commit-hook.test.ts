@@ -719,6 +719,15 @@ test('2つのpackageのうち、commitが変えたファイルを含むディレ
   });
 });
 
+test('commitが変えていないディレクトリでも、commitしていない変更が残っていれば、後ろの層がcheck:feedbackを実行する', async () => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
+    beforeBash(f);
+    commitChange(f, 'a/change.txt');
+    await change(f, 'b/change.txt');
+    expect(afterBash(f).ran).toEqual([join(f.repo, 'a'), join(f.repo, 'b')]);
+  });
+});
+
 test('commitの無いrepoで前の層を動かした後の最初のcommitを、後ろの層が検査する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     const fresh = join(f.signals, 'fresh');

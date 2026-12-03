@@ -98,7 +98,7 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 - 入力の`cwd`の worktree の外で作った commit。`git -C <別の worktree> commit`と`cd <別の repo> && git commit`が当たる
 - reflog の action が`commit`で始まらない commit。衝突なしの`cherry-pick`、`revert`、`merge`、`rebase`が当たる
 - `GIT_REFLOG_ACTION`を変えて作った commit と、`git commit-tree`と`git update-ref`で作った commit
-- reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo では、hook が 1 回だけ通知する
+- reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo では、hook が session と worktree の組ごとに 1 回通知する
 - session の最後の`Bash`の後に着地した、背景で走らせたコマンドの commit。その後に`Bash`の呼び出しが無いので、検査されない
 - 読んだ位置がまだ無い session と worktree で、最初に`Bash`の後の hook が動いた呼び出しの commit
 - hook の入力に`session_id`が無いときの commit
