@@ -119,14 +119,18 @@ function changedRequest(args: string[]) {
   const separator = args.indexOf('--');
   assert(
     separator !== -1 && separator < args.length - 1,
-    'changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます',
+    'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます',
   );
   const options = args.slice(0, separator);
-  let values: { ext?: string[]; base?: string };
+  let values: { ext?: string[]; base?: string; 'git-root'?: boolean };
   try {
     values = parseArgs({
       args: options,
-      options: { ext: { type: 'string', multiple: true }, base: { type: 'string' } },
+      options: {
+        ext: { type: 'string', multiple: true },
+        base: { type: 'string' },
+        'git-root': { type: 'boolean' },
+      },
     }).values;
   } catch {
     // parseArgsは、次が-で始まる--baseを、値のない指定として拒否する。
@@ -134,7 +138,9 @@ function changedRequest(args: string[]) {
       (option, index) => option === '--base' && (options[index + 1] ?? '-').startsWith('-'),
     );
     assert(!valueless, `--baseには参照を指定してください: ${options.join(' ')}`);
-    assert.fail(`changedの指定は--ext <拡張子>と--base <参照>だけです: ${options.join(' ')}`);
+    assert.fail(
+      `changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: ${options.join(' ')}`,
+    );
   }
   assert(values.base !== '', `--baseには参照を指定してください: ${options.join(' ')}`);
   // 複数の--extは、すべての拡張子を対象にする。
@@ -146,7 +152,12 @@ function changedRequest(args: string[]) {
     extensions === undefined || extensions.every((extension) => /^\.[\w.-]+$/.test(extension)),
     `--extには拡張子をカンマ区切りで指定してください: ${values.ext?.join(' ')}`,
   );
-  return { extensions, base: values.base, command: args.slice(separator + 1) };
+  return {
+    extensions,
+    base: values.base,
+    gitRoot: values['git-root'] === true,
+    command: args.slice(separator + 1),
+  };
 }
 
 // 実行の表示に並べるファイルの数。
@@ -186,9 +197,9 @@ function comparisonRun(root: string, operation: 'changed' | 'affected', option?:
 // 分岐点以降に変更した実在するファイルを、コマンドの引数に足して実行する。
 // 対象が0件ならコマンドを実行しない。引数のないlintやformatterは、全ファイルを対象にするためである。
 async function runOnChanged(root: string, args: string[]) {
-  const { extensions, command, base } = changedRequest(args);
+  const { extensions, command, base, gitRoot } = changedRequest(args);
   const { run, base: comparison } = comparisonRun(root, 'changed', base);
-  const { changed } = await changesSince(root, comparison, true);
+  const { changed, prefix, top } = await changesSince(root, comparison, true);
   const files = changed
     .filter(
       (path) =>
@@ -197,6 +208,7 @@ async function runOnChanged(root: string, args: string[]) {
         isFile(join(root, path)),
     )
     .sort()
+    .map((path) => (gitRoot ? `${prefix}${path}` : path))
     // -で始まる名前を、コマンドがオプションとして読まないようにする。
     .map((path) => (path.startsWith('-') ? `./${path}` : path));
   // 対象が0件のときは、どの比較元で0件だったかを、指定がなくても表示する。
@@ -213,6 +225,7 @@ async function runOnChanged(root: string, args: string[]) {
     // 失敗した回で止め、実行の表示の順を保つため、並行に実行しません。
     // oxlint-disable-next-line no-await-in-loop
     await run([...command, ...batch], {
+      ...(gitRoot ? { cwd: top } : {}),
       display: [...command, ...shown, ...(rest > 0 ? [`…ほか${rest}件`] : [])],
     });
   }

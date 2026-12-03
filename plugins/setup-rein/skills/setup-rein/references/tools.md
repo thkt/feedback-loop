@@ -17,6 +17,8 @@
 
 対象packageのscriptから `node scripts/rein/runtime.mjs changed --ext .ts,.tsx -- prettier --check` のように呼ぶ。Bunテストでは実行系を `bun` にする。formatterは書き込みなしで実行する。flat configのESLintで無視対象を明示した警告が出る場合は `--no-warn-ignored` を付ける。
 
+Gitのルートより下のpackageへ導入し、lintをGitのルートから実行する前提で設定しているrepo（抑制ファイルのキーがGitのルートからのパスである場合など）では、最初の`--`の前に`--git-root`を足す。コマンドはGitのルートで動き、packageの中の変更だけをGitのルートからのパスで受け取る。
+
 導入したブランチで、対象が0件のときにコマンドを実行しないことを確かめるには、導入の変更をcommitし、scriptの呼び出しの最初の`--`の前に`--base HEAD`を足して直接実行する。
 
 lintのファイル内規則だけを変更ファイルへ限定する。型・importの検査、型検査、fallowの参照関係は、変更ファイルだけへ狭めない。安全な限定を確認できなければ全件のまま接続する。fallowの重複・複雑度等の追加レポートは個別に採否を決め、全機能を必須化しない。

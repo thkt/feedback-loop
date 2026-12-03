@@ -181,6 +181,7 @@ export async function changesSince(root: string, base: DiffBase, existingOnly = 
     changed: [...new Set([...inside, ...untracked])],
     untracked,
     outside: outsideRoot(prefix, fields),
+    prefix,
     top: resolve(root, up),
   };
 }

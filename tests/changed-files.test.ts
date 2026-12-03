@@ -539,19 +539,25 @@ test('コマンドが非ゼロ終了したら、その終了コードを表示�
 for (const { args, diagnostic } of [
   {
     args: ['changed'],
-    diagnostic: 'changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます',
+    diagnostic:
+      'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます',
   },
   {
     args: ['changed', '--ext', '.ts', '--'],
-    diagnostic: 'changedは「changed [--ext <拡張子>] [--base <参照>] -- <コマンド>」の形で呼びます',
+    diagnostic:
+      'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます',
   },
   {
     args: ['changed', '--ext', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>だけです: --ext',
+    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --ext',
   },
   {
     args: ['changed', '--all', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>だけです: --all',
+    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --all',
+  },
+  {
+    args: ['changed', '--git-root=yes', '--', 'true'],
+    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --git-root=yes',
   },
   {
     args: ['changed', '--base', '--', 'true'],
@@ -564,7 +570,8 @@ for (const { args, diagnostic } of [
   // --extの値がないときは、--baseがあっても--baseの診断にしない。
   {
     args: ['changed', '--base', 'HEAD', '--ext', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>だけです: --base HEAD --ext',
+    diagnostic:
+      'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --base HEAD --ext',
   },
   {
     args: ['changed', '--base=', '--', 'true'],
