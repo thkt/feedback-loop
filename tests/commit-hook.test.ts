@@ -1,11 +1,20 @@
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { generateCommitHook } from '../scripts/build.ts';
-import { baseEnv, fixture } from './support/runner-affected.ts';
+import { baseEnv, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { isRecord } from './support/json.ts';
 
@@ -49,15 +58,24 @@ function markFile(f: Fixture) {
 function runHook(
   f: Fixture,
   command: string,
-  options: { exit?: number; cwd?: string; path?: string; length?: number } = {},
+  options: {
+    exit?: number;
+    cwd?: string;
+    path?: string;
+    length?: number;
+    event?: string;
+    session?: string;
+    tmp?: string;
+  } = {},
 ) {
   rmSync(markFile(f), { force: true });
   const result = spawnSync('node', [hookScript], {
     input: JSON.stringify({
-      hook_event_name: 'PreToolUse',
+      hook_event_name: options.event ?? 'PreToolUse',
       tool_name: 'Bash',
       tool_input: { command },
       cwd: options.cwd ?? f.repo,
+      ...(options.session === undefined ? {} : { session_id: options.session }),
     }),
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
@@ -67,6 +85,7 @@ function runHook(
       FEEDBACK_HOOK_EXIT: String(options.exit ?? 0),
       FEEDBACK_HOOK_LENGTH: String(options.length ?? 0),
       ...(options.path === undefined ? {} : { PATH: options.path }),
+      ...(options.tmp === undefined ? {} : { TMPDIR: options.tmp }),
     },
   });
   const ran = existsSync(markFile(f)) ? readFileSync(markFile(f), 'utf8').trim().split('\n') : [];
@@ -461,5 +480,370 @@ test('2つのディレクトリが両方とも長い出力で失敗すると、�
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain(`全体は${join(f.repo, directory)}で`);
     }
+  });
+});
+
+const unreadCommit = 'git -C . commit -m x';
+const firstSession = 'session-a';
+const preparationFailure = 'rein commit hook: commitの後の検査を準備できません';
+
+function beforeBash(
+  f: Fixture,
+  command = unreadCommit,
+  options: Parameters<typeof runHook>[2] = {},
+) {
+  return runHook(f, command, { session: firstSession, ...options });
+}
+
+function afterBash(f: Fixture, options: Parameters<typeof runHook>[2] = {}) {
+  return runHook(f, unreadCommit, { event: 'PostToolUse', session: firstSession, ...options });
+}
+
+let changeCount = 0;
+
+function commitChange(f: Fixture, path = 'change.txt', repo = f.repo) {
+  changeCount += 1;
+  mkdirSync(dirname(join(repo, path)), { recursive: true });
+  writeFileSync(join(repo, path), `change ${changeCount}\n`);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-m', `change ${changeCount}`);
+  return git(repo, 'rev-parse', 'HEAD');
+}
+
+function blockReason(stdout: string) {
+  const output = onlyLine(stdout);
+  expect(isRecord(output) && Object.keys(output).toSorted()).toEqual(['decision', 'reason']);
+  expect(isRecord(output) && output.decision).toBe('block');
+  return isRecord(output) ? String(output.reason) : '';
+}
+
+function systemMessageOf(stdout: string) {
+  const output = onlyLine(stdout);
+  return isRecord(output) ? String(output.systemMessage) : '';
+}
+
+function failureHeadline(f: Fixture, shas: string[]) {
+  const short = shas.map((sha) => sha.slice(0, 7)).join(',');
+  return `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${short}（${f.repo}）`;
+}
+
+for (const event of ['PostToolUse', 'PostToolUseFailure']) {
+  test(`${event}で、前の層が読めない書き方のcommitの後にcheck:feedbackが失敗すると、SHAと出力を理由に持つblockを返し、commitを取り消さない`, async () => {
+    await fixture(feedbackPackage(''), async (f) => {
+      expect(beforeBash(f)).toEqual(noChecks);
+      const sha = commitChange(f);
+      const result = afterBash(f, { exit: 1, event });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe('');
+      expect(result.ran).toEqual([f.repo]);
+      const reason = blockReason(result.stdout);
+      expect(reason.split('\n')[0]).toBe(failureHeadline(f, [sha]));
+      expect(reason.split('\n')[1]).toBe('.: check:feedbackが失敗しました');
+      expect(reason).toContain(checkOutput);
+      expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sha);
+    });
+  });
+}
+
+test('読めない書き方のcommitの後にcheck:feedbackが成功すると、後ろの層は何も出さず、同じcommitを次の呼び出しで検査しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    commitChange(f);
+    expect(afterBash(f)).toEqual({ code: 0, stdout: '', stderr: '', ran: [f.repo] });
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+test('commitの無い呼び出しの後では、後ろの層はcheck:feedbackを実行しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    beforeBash(f, 'git status');
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+test('commitの後にgit reset --hardやgit switchをしても、後ろの層はcommitを見つけて検査する', async () => {
+  for (const undo of [
+    ['reset', '--hard', 'HEAD~1'],
+    ['switch', '-c', 'moved'],
+  ]) {
+    await fixture(feedbackPackage(''), async (f) => {
+      beforeBash(f);
+      commitChange(f);
+      git(f.repo, ...undo);
+      expect(afterBash(f).ran, undo.join(' ')).toEqual([f.repo]);
+    });
+  }
+});
+
+test('git switch、git reset --hard、git stashだけの後では、後ろの層はcheck:feedbackを実行しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    git(f.repo, 'switch', '-c', 'other');
+    expect(afterBash(f)).toEqual(noChecks);
+    git(f.repo, 'reset', '--hard', 'HEAD');
+    expect(afterBash(f)).toEqual(noChecks);
+    await writeFile(join(f.repo, 'check.mjs'), 'stashed\n');
+    git(f.repo, 'stash');
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+test('Bashの呼び出しの外で足されたcommitは、次の呼び出しの後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    expect(afterBash(f)).toEqual(noChecks);
+    commitChange(f);
+    expect(beforeBash(f)).toEqual(noChecks);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('前の層がcheck:feedbackを通した内容のままのcommitでは、後ろの層はcheck:feedbackを実行しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    expect(beforeBash(f, 'git commit -m x').ran).toEqual([f.repo]);
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+test('前の層の検査の後に内容を変えてcommitすると、後ろの層がcheck:feedbackを実行する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'tracked');
+    await writeFile(join(f.repo, 'change.txt'), 'first\n');
+    expect(beforeBash(f, 'git commit -am x').ran).toEqual([f.repo]);
+    await writeFile(join(f.repo, 'change.txt'), 'second\n');
+    git(f.repo, 'commit', '-am', 'x');
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('git statusが空で前の層が検査しなかったamendのcommitは、後ろの層がcheck:feedbackを実行する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    expect(beforeBash(f, 'git commit --amend -m y')).toEqual(noChecks);
+    git(f.repo, 'commit', '--amend', '-m', 'y');
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('同じrepoの別のworktreeで作ったcommitは、後ろの層が検査しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    const other = join(dirname(f.repo), 'other');
+    git(f.repo, 'worktree', 'add', '-b', 'other', other);
+    commitChange(f, 'change.txt', other);
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+test('衝突なしのcherry-pick、revert、merge、rebaseが作ったcommitは、後ろの層が検査しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'switch', '-c', 'side');
+    commitChange(f, 'side-1.txt');
+    commitChange(f, 'side-2.txt');
+    git(f.repo, 'switch', '-c', 'topic', 'main');
+    commitChange(f, 'topic.txt');
+    git(f.repo, 'switch', 'main');
+    commitChange(f, 'main.txt');
+    beforeBash(f);
+    for (const operation of [
+      ['cherry-pick', 'side~1'],
+      ['revert', '--no-edit', 'HEAD'],
+      ['merge', '--no-edit', 'side'],
+      ['switch', 'topic'],
+      ['rebase', 'main'],
+    ]) {
+      git(f.repo, ...operation);
+      expect(afterBash(f), operation.join(' ')).toEqual(noChecks);
+    }
+  });
+});
+
+test('mergeの衝突を解いた後のgit commitは、後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'switch', '-c', 'side');
+    commitChange(f, 'conflict.txt');
+    git(f.repo, 'switch', 'main');
+    commitChange(f, 'conflict.txt');
+    beforeBash(f);
+    const merged = spawnSync('git', ['merge', 'side'], { cwd: f.repo, encoding: 'utf8' });
+    expect(merged.status).not.toBe(0);
+    await writeFile(join(f.repo, 'conflict.txt'), 'resolved\n');
+    git(f.repo, 'add', 'conflict.txt');
+    git(f.repo, 'commit', '--no-edit');
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('commitHookがfalseのrepoでは、読めない書き方のcommitの後も、後ろの層はcheck:feedbackを実行しない', async () => {
+  await fixture(feedbackPackage('', { commitHook: false }), async (f) => {
+    beforeBash(f);
+    commitChange(f);
+    expect(afterBash(f, { exit: 1 })).toEqual(noChecks);
+  });
+});
+
+test('2つのpackageのうち、commitが変えたファイルを含むディレクトリだけで、後ろの層がcheck:feedbackを実行する', async () => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
+    beforeBash(f);
+    commitChange(f, 'a/change.txt');
+    expect(afterBash(f).ran).toEqual([join(f.repo, 'a')]);
+    commitChange(f, 'a/change.txt');
+    commitChange(f, 'b/change.txt');
+    expect(afterBash(f).ran).toEqual([join(f.repo, 'a'), join(f.repo, 'b')]);
+  });
+});
+
+test('commitの無いrepoで前の層を動かした後の最初のcommitを、後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const fresh = join(f.signals, 'fresh');
+    for (const [name, body] of Object.entries(feedbackPackage(''))) {
+      mkdirSync(fresh, { recursive: true });
+      writeFileSync(join(fresh, name), body);
+    }
+    git(fresh, 'init', '-b', 'main');
+    expect(beforeBash(f, unreadCommit, { cwd: fresh })).toEqual(noChecks);
+    git(fresh, 'add', '-A');
+    git(fresh, 'commit', '-m', 'first');
+    expect(afterBash(f, { cwd: fresh }).ran).toEqual([fresh]);
+  });
+});
+
+test('別のsessionのcursorは、そのsessionの前の層が動く前のcommitを、後ろの層に読ませる', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f, unreadCommit, { session: 'session-a' });
+    commitChange(f);
+    beforeBash(f, unreadCommit, { session: 'session-b' });
+    expect(afterBash(f, { session: 'session-b' })).toEqual(noChecks);
+    expect(afterBash(f, { session: 'session-a' }).ran).toEqual([f.repo]);
+  });
+});
+
+test('git reflog deleteで最も古い項目を消した後のcommitを、後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'switch', '-c', 'b1');
+    git(f.repo, 'switch', 'main');
+    beforeBash(f);
+    const count = git(f.repo, 'reflog', 'show', '--format=%H', 'HEAD').split('\n').length;
+    git(f.repo, 'reflog', 'delete', `HEAD@{${count - 1}}`);
+    commitChange(f);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('git reflog expireで項目をすべて消した後のcommitを、後ろの層が検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    beforeBash(f);
+    git(f.repo, 'reflog', 'expire', '--expire=now', '--all');
+    commitChange(f);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('cursorが無いとき、後ろの層はcursorを作るだけで検査せず、次のcommitから検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    commitChange(f);
+    expect(afterBash(f)).toEqual(noChecks);
+    commitChange(f);
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
+test('core.logAllRefUpdatesがfalseのrepoでは、前の層がcursorを作るときに1回だけ通知する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
+    const first = beforeBash(f);
+    expect(first.code).toBe(0);
+    expect(systemMessageOf(first.stdout)).toContain(
+      'rein commit hook: core.logAllRefUpdatesがfalseのため、commitの後の検査はこのrepoのcommitを見つけられないことがあります',
+    );
+    expect(beforeBash(f)).toEqual(noChecks);
+  });
+});
+
+test('入力にsession_idが無いとき、後ろの層は検査せず、前の層はgit commitで始まるコマンドを検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    runHook(f, unreadCommit);
+    commitChange(f);
+    expect(runHook(f, unreadCommit, { event: 'PostToolUse' })).toEqual(noChecks);
+    await change(f, 'other.txt');
+    expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
+  });
+});
+
+test('.rein.jsonが無いrepoでは、前の層と後ろの層はTMPDIRの下にファイルを作らない', async () => {
+  const { '.rein.json': _, ...files } = feedbackPackage('');
+  await fixture(files, async (f) => {
+    expect(beforeBash(f)).toEqual(noChecks);
+    commitChange(f);
+    expect(afterBash(f)).toEqual(noChecks);
+    expect(readdirSync(f.reports)).toEqual([]);
+  });
+});
+
+test('前の層の指紋は、ignoreされていない未追跡のファイルをGitのobjectに書き込まない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await writeFile(join(f.repo, 'untracked.txt'), 'untracked only in the working tree\n');
+    await change(f);
+    expect(beforeBash(f, 'git commit -m x').ran).toEqual([f.repo]);
+    git(f.repo, 'add', 'change.txt');
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f)).toEqual(noChecks);
+    const id = git(f.repo, 'hash-object', 'untracked.txt');
+    const found = spawnSync('git', ['cat-file', '-e', id], { cwd: f.repo });
+    expect(found.status).not.toBe(0);
+  });
+});
+
+test('ディレクトリを指すsymlinkを追跡するrepoでも、前の層と後ろの層は0で終わり、同じ内容を2回検査しない', async () => {
+  await fixture({ ...feedbackPackage(''), 'target/file.txt': 'inside\n' }, async (f) => {
+    symlinkSync('target', join(f.repo, 'link'));
+    git(f.repo, 'add', 'link');
+    git(f.repo, 'commit', '-m', 'link');
+    await change(f);
+    const before = beforeBash(f, 'git commit -m x');
+    expect(before).toEqual({ code: 0, stdout: '', stderr: '', ran: [f.repo] });
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
+
+function unusableTmp(f: Fixture) {
+  const blocker = join(f.signals, 'blocker');
+  writeFileSync(blocker, 'not a directory\n');
+  return join(blocker, 'tmp');
+}
+
+test('cursorを置けないとき、前の層と後ろの層は0で終わり、準備できないことを通知し、検査しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const tmp = unusableTmp(f);
+    const before = beforeBash(f, unreadCommit, { tmp });
+    expect(before.code).toBe(0);
+    expect(before.ran).toEqual([]);
+    expect(systemMessageOf(before.stdout)).toContain(preparationFailure);
+    commitChange(f);
+    const after = afterBash(f, { tmp });
+    expect(after.code).toBe(0);
+    expect(after.ran).toEqual([]);
+    expect(systemMessageOf(after.stdout)).toContain(preparationFailure);
+  });
+});
+
+test('cursorを置けなくても、前の層はgit commitで始まるコマンドを検査し、失敗ならBashを止める', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const tmp = unusableTmp(f);
+    await change(f);
+    const result = beforeBash(f, 'git commit -m x', { tmp, exit: 1 });
+    expect(result.code).toBe(0);
+    expect(result.ran).toEqual([f.repo]);
+    const { reason, message } = denyWithNotice(result.stdout);
+    expect(reason).toContain(checkOutput);
+    expect(message).toContain(preparationFailure);
   });
 });

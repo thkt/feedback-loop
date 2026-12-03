@@ -1,6 +1,19 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { existsSync as existsSync4, realpathSync as realpathSync2 } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  existsSync as existsSync4,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync as readFileSync2,
+  readlinkSync,
+  realpathSync as realpathSync2,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname as dirname2, join as join3 } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -33,8 +46,16 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 var bufferLimit = 64 * 1024 * 1024;
+var gitError = (args, stderr) => new Error(`git ${args.join(" ")} failed: ${stderr}`);
 function gitSync(cwd, args, options) {
   return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+}
+function gitText(cwd, args) {
+  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  if (result.status !== 0) {
+    throw gitError(args, result.stderr);
+  }
+  return result.stdout;
 }
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, { env });
@@ -154,16 +175,19 @@ function targetDirectories(top) {
   const configs = [...new Set((listed ?? "").split("\x00"))].filter((path) => path.endsWith(configName) && existsSync4(join3(top, path)));
   return configs.map((path) => dirname2(path)).filter((directory) => typeof packageScripts(join3(top, directory))["check:feedback"] === "string").toSorted();
 }
-function shouldCheck(top, directory) {
+function hasStatus(top, directory) {
   const status = gitOutput(top, ["status", "--porcelain", "--", directory], {
     ...process.env,
     GIT_LITERAL_PATHSPECS: "1"
   });
-  if (status === "") {
-    return false;
-  }
+  return status !== "";
+}
+function hookEnabled(top, directory) {
   const config = optionalObject(join3(top, directory, configName));
   return config?.commitHook !== false;
+}
+function shouldCheck(top, directory) {
+  return hasStatus(top, directory) && hookEnabled(top, directory);
 }
 function shortenedOutput(output, root, manager) {
   if (output.length <= reasonOutputLimit) {
@@ -177,6 +201,7 @@ function shortenedOutput(output, root, manager) {
 function checkDirectory(top, directory, failures, notices) {
   const skip = (reason) => {
     notices.push(`rein commit hook: ${directory}のcheck:feedbackを実行しません: ${reason}`);
+    return false;
   };
   const root = join3(top, directory);
   const pkg = optionalObject(join3(root, "package.json"));
@@ -200,34 +225,130 @@ function checkDirectory(top, directory, failures, notices) {
     return skip(`${manager}を起動できません: ${result.error.message}`);
   }
   if (result.status === 0) {
-    return;
+    return true;
   }
   const output = [result.stdout, result.stderr, result.error?.message].filter((part) => typeof part === "string" && part.length > 0).join(`
 `);
   failures.push(`${directory}: check:feedbackが失敗しました
 ${shortenedOutput(output, root, manager)}`);
+  return false;
 }
-function main() {
-  const input = optionalObject(0);
-  if (!isRecord(input?.tool_input)) {
+function isEntry(value) {
+  return isRecord(value) && typeof value.sha === "string" && typeof value.selector === "string" && typeof value.action === "string";
+}
+function reflogEntries(top) {
+  const listed = gitOutput(top, [
+    "reflog",
+    "show",
+    "--date=raw",
+    "--format=%H%x00%gd%x00%gs",
+    "HEAD",
+    "--"
+  ]);
+  if (!listed) {
+    return [];
+  }
+  return listed.split(`
+`).map((line) => {
+    const [sha = "", selector = "", action = ""] = line.split("\x00");
+    return { sha, selector, action };
+  }).toReversed();
+}
+function entriesAfter(remembered, entries) {
+  const index = remembered === null ? -1 : entries.findIndex((entry) => entry.sha === remembered.sha && entry.selector === remembered.selector && entry.action === remembered.action);
+  return entries.slice(index + 1);
+}
+function isCommitEntry(entry) {
+  return entry.action.startsWith("commit:") || entry.action.startsWith("commit (");
+}
+function stateFile(session, top, kind) {
+  const key = createHash("sha256").update(JSON.stringify([session, top, kind])).digest("hex");
+  return join3(tmpdir(), "rein-commit-hook", key);
+}
+function writeState(path, text, replace) {
+  mkdirSync(dirname2(path), { recursive: true });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, text);
+  try {
+    if (replace) {
+      renameSync(temporary, path);
+      return true;
+    }
+    linkSync(temporary, path);
+    return true;
+  } catch (error) {
+    if (isRecord(error) && error.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+function cursorText(entries) {
+  return JSON.stringify({ entry: entries.at(-1) ?? null });
+}
+function readCursor(path) {
+  const stored = tryRead(() => readJson(path));
+  if (!isRecord(stored) || !(stored.entry === null || isEntry(stored.entry))) {
     return;
   }
-  const command = input.tool_input.command;
-  if (typeof command !== "string" || !invokesGitCommit(command)) {
+  return { entry: stored.entry };
+}
+function guarded(notices, action) {
+  try {
+    return action();
+  } catch (error) {
+    notices.push(`rein commit hook: commitの後の検査を準備できません: ${errorMessage(error)}`);
     return;
   }
-  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+}
+function prepareCursor(session, top, notices) {
+  const prepared = guarded(notices, () => {
+    const path = stateFile(session, top, "cursor");
+    if (existsSync4(path)) {
+      return true;
+    }
+    const created = writeState(path, cursorText(reflogEntries(top)), false);
+    const logging = gitOutput(top, ["config", "--type=bool", "--get", "core.logAllRefUpdates"]);
+    if (created && logging === "false") {
+      notices.push("rein commit hook: core.logAllRefUpdatesがfalseのため、commitの後の検査はこのrepoのcommitを見つけられないことがあります");
+    }
+    return true;
+  });
+  return prepared === true;
+}
+function fingerprint(top) {
+  const listed = gitText(top, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
+  const paths = [...new Set(listed.split("\x00"))].filter((path) => path !== "").toSorted();
+  const hash = createHash("sha256");
+  for (const path of paths) {
+    const full = join3(top, path);
+    const stat = lstatSync(full, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      hash.update(JSON.stringify([path, "link", readlinkSync(full)]));
+    } else if (stat?.isFile()) {
+      const content = createHash("sha256").update(readFileSync2(full)).digest("hex");
+      hash.update(JSON.stringify([path, "file", content]));
+    }
+  }
+  return hash.digest("hex");
+}
+function worktreeOf(cwd) {
   const found = gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!found) {
-    return;
+  return found ? realpathSync2(found) : undefined;
+}
+function checkBeforeCommit(top, directories, session, failures, notices) {
+  const checking = directories.filter((directory) => shouldCheck(top, directory));
+  const print = session !== undefined && checking.length > 0 ? guarded(notices, () => fingerprint(top)) : undefined;
+  for (const directory of checking) {
+    const passed = checkDirectory(top, directory, failures, notices);
+    if (passed && session !== undefined && print !== undefined) {
+      guarded(notices, () => writeState(stateFile(session, top, `print:${directory}`), print, true));
+    }
   }
-  const top = realpathSync2(found);
-  const directories = targetDirectories(top).filter((directory) => shouldCheck(top, directory));
-  const failures = [];
-  const notices = [];
-  for (const directory of directories) {
-    checkDirectory(top, directory, failures, notices);
-  }
+}
+function writeBeforeOutput(failures, notices) {
   if (failures.length === 0 && notices.length === 0) {
     return;
   }
@@ -243,5 +364,129 @@ function main() {
   const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
   process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
 `);
+}
+function beforeBash(input, cwd, session) {
+  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
+  const commits = typeof command === "string" && invokesGitCommit(command);
+  if (!commits && session === undefined) {
+    return;
+  }
+  const top = worktreeOf(cwd);
+  if (top === undefined) {
+    return;
+  }
+  const directories = targetDirectories(top);
+  if (directories.length === 0) {
+    return;
+  }
+  const notices = [];
+  const tracked = session !== undefined && prepareCursor(session, top, notices);
+  const failures = [];
+  if (commits) {
+    checkBeforeCommit(top, directories, tracked ? session : undefined, failures, notices);
+  }
+  writeBeforeOutput(failures, notices);
+}
+function newCommits(session, top) {
+  const path = stateFile(session, top, "cursor");
+  const cursor = readCursor(path);
+  const entries = reflogEntries(top);
+  if (cursor === undefined) {
+    writeState(path, cursorText(entries), existsSync4(path));
+    return [];
+  }
+  const added = entriesAfter(cursor.entry, entries);
+  if (added.length === 0) {
+    return [];
+  }
+  writeState(path, cursorText(entries), true);
+  return added.filter(isCommitEntry);
+}
+function changedPaths(top, commits) {
+  const paths = new Set;
+  for (const sha of new Set(commits.map((commit) => commit.sha))) {
+    const parent = gitOutput(top, ["rev-parse", "--verify", "--quiet", `${sha}^1`]);
+    const listed = parent ? gitOutput(top, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, sha]) : gitOutput(top, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha]);
+    for (const path of (listed ?? "").split("\x00")) {
+      if (path !== "") {
+        paths.add(path);
+      }
+    }
+  }
+  return paths;
+}
+function touches(paths, directory) {
+  return directory === "." ? paths.size > 0 : [...paths].some((path) => path.startsWith(`${directory}/`));
+}
+function checkAfterCommit(session, top, directories, commits, failures, notices) {
+  const touched = changedPaths(top, commits);
+  const candidates = directories.filter((directory) => hookEnabled(top, directory) && (touches(touched, directory) || hasStatus(top, directory)));
+  if (candidates.length === 0) {
+    return;
+  }
+  const print = guarded(notices, () => fingerprint(top));
+  for (const directory of candidates) {
+    const kept = tryRead(() => readFileSync2(stateFile(session, top, `print:${directory}`), "utf8"));
+    if (print === undefined || kept !== print) {
+      checkDirectory(top, directory, failures, notices);
+    }
+  }
+}
+function writeAfterOutput(top, commits, failures, notices) {
+  const notice = notices.join(`
+`);
+  const messages = notices.length ? { systemMessage: notice } : {};
+  if (failures.length === 0) {
+    if (notices.length) {
+      process.stdout.write(`${JSON.stringify(messages)}
+`);
+    }
+    return;
+  }
+  const shas = [...new Set(commits.map((commit) => commit.sha.slice(0, 7)))].join(",");
+  const headline = `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${shas}（${top}）`;
+  const reason = [`${headline}
+${failures.join(`
+
+`)}`, ...notices.length ? [notice] : []];
+  const output = { decision: "block", reason: reason.join(`
+
+`), ...messages };
+  process.stdout.write(`${JSON.stringify(output)}
+`);
+}
+function afterBash(cwd, session) {
+  if (session === undefined) {
+    return;
+  }
+  const top = worktreeOf(cwd);
+  if (top === undefined) {
+    return;
+  }
+  const directories = targetDirectories(top);
+  if (directories.length === 0) {
+    return;
+  }
+  const notices = [];
+  const failures = [];
+  const commits = guarded(notices, () => newCommits(session, top)) ?? [];
+  if (commits.length > 0) {
+    checkAfterCommit(session, top, directories, commits, failures, notices);
+  }
+  writeAfterOutput(top, commits, failures, notices);
+}
+function main() {
+  const input = optionalObject(0);
+  if (input === undefined) {
+    return;
+  }
+  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+  const session = typeof input.session_id === "string" ? input.session_id : undefined;
+  const event = input.hook_event_name;
+  if (event === "PostToolUse" || event === "PostToolUseFailure") {
+    afterBash(cwd, session);
+    return;
+  }
+  beforeBash(input, cwd, session);
 }
 main();
