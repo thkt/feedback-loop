@@ -12,6 +12,32 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; elif command -v bun >/dev/null 2>&1; then bun \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; fi",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; elif command -v bun >/dev/null 2>&1; then bun \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; fi",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
   }
 }

@@ -8,16 +8,15 @@ const bufferLimit = 64 * 1024 * 1024;
 const gitError = (args: string[], stderr: string) =>
   new Error(`git ${args.join(' ')} failed: ${stderr}`);
 
-function gitSync(
-  cwd: string,
-  args: string[],
-  options?: { env?: NodeJS.ProcessEnv; maxBuffer?: number },
-) {
-  return spawnSync('git', args, { cwd, encoding: 'utf8', ...options });
+function gitSync(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+  return spawnSync('git', args, { cwd, encoding: 'utf8', env, maxBuffer: bufferLimit });
 }
 
 export function gitText(cwd: string, args: string[]) {
-  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  const result = gitSync(cwd, args);
+  if (result.error !== undefined) {
+    throw gitError(args, result.error.message);
+  }
   if (result.status !== 0) {
     throw gitError(args, result.stderr);
   }
@@ -25,8 +24,8 @@ export function gitText(cwd: string, args: string[]) {
 }
 
 export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv) {
-  const result = gitSync(root, args, { env });
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 
 /**

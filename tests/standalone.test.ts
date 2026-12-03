@@ -81,24 +81,29 @@ test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持
   }
 });
 
-test('プラグインのhooks.jsonは、Bashの直前にhooks/commit-hook.mjsを起こし、600秒の時間切れと異常終了でBashを止めるPreToolUse hookを1つ持つ', async () => {
+test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/commit-hook.mjsを起こし、600秒の時間切れと異常終了でBashを止めるhookを1つずつ持つ', async () => {
   const pluginRoot = join(repoRoot, 'plugins/setup-rein');
   const hooks: unknown = JSON.parse(await readFile(join(pluginRoot, 'hooks/hooks.json'), 'utf8'));
   assert(isRecord(hooks) && isRecord(hooks.hooks));
-  expect(Object.keys(hooks.hooks)).toEqual(['PreToolUse']);
-  const entries = hooks.hooks.PreToolUse;
-  assert(Array.isArray(entries) && entries.length === 1 && isRecord(entries[0]));
-  expect(entries[0].matcher).toBe('Bash');
-  const commands = entries[0].hooks;
-  assert(Array.isArray(commands) && commands.length === 1 && isRecord(commands[0]));
-  expect(commands[0].type).toBe('command');
-  expect(commands[0].timeout).toBe(600);
-  expect(commands[0].onFailure).toBe('block');
-  const command = String(commands[0].command);
-  const scripts = [...command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)].map((match) =>
-    String(match[1]),
-  );
-  expect(new Set(scripts)).toEqual(new Set(['hooks/commit-hook.mjs']));
+  expect(Object.keys(hooks.hooks).toSorted()).toEqual([
+    'PostToolUse',
+    'PostToolUseFailure',
+    'PreToolUse',
+  ]);
+  for (const [event, entries] of Object.entries(hooks.hooks)) {
+    assert(Array.isArray(entries) && entries.length === 1 && isRecord(entries[0]), event);
+    expect(entries[0].matcher, event).toBe('Bash');
+    const commands = entries[0].hooks;
+    assert(Array.isArray(commands) && commands.length === 1 && isRecord(commands[0]), event);
+    expect(commands[0].type, event).toBe('command');
+    expect(commands[0].timeout, event).toBe(600);
+    expect(commands[0].onFailure, event).toBe('block');
+    const command = String(commands[0].command);
+    const scripts = [...command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)].map((match) =>
+      String(match[1]),
+    );
+    expect(new Set(scripts), event).toEqual(new Set(['hooks/commit-hook.mjs']));
+  }
   expect(existsSync(join(pluginRoot, 'hooks/commit-hook.mjs'))).toBe(true);
 });
 

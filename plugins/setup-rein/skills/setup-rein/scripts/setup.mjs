@@ -283,12 +283,12 @@ import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as
 import { join as join6, relative as relative3, sep as sep3 } from "path";
 import { execFile, spawnSync } from "child_process";
 var bufferLimit = 67108864;
-function gitSync(cwd, args, options) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+function gitSync(cwd, args, env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
 }
 function gitOutput(root, args, env) {
-  const result = gitSync(root, args, { env });
-  return result.status === 0 ? result.stdout.trim() : void 0;
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
 }
 function defaultBase(root) {
   const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
