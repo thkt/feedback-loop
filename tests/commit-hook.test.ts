@@ -140,7 +140,6 @@ test('git commitで始まるコマンドを含まないコマンドでは、chec
       'echo git commit',
       "cat <<'EOF'\ngit commit -m x\nEOF",
       'cat <<-EOF\n\tgit commit -m x\n\tEOF',
-      'git -C sub commit -m x',
       'git commit-tree HEAD^{tree}',
       'git status',
     ]) {
@@ -377,6 +376,102 @@ test('Gitの外の作業ディレクトリでは、何も出さずに通す', as
     await change(f);
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
     expect(runHook(f, 'git commit -m x', { cwd: f.signals })).toEqual(noChecks);
+  });
+});
+
+test('git -Cの別のrepoへのcommitでは、入力のcwdのrepoでなく、-Cが指すrepoでcheck:feedbackを実行する', async () => {
+  await fixture(feedbackPackage(''), async (other) => {
+    await fixture(feedbackPackage(''), async (f) => {
+      await writeFile(join(other.repo, 'change.txt'), 'changed\n');
+      await change(f);
+      expect(runHook(f, `git -C ${other.repo} commit -m x`).ran).toEqual([other.repo]);
+      expect(runHook(f, `git -C .. -C ${other.repo} commit -m x`).ran).toEqual([other.repo]);
+    });
+  });
+});
+
+test('git -C subのcommitでは、subを含むrepoでcheck:feedbackを実行する', async () => {
+  await fixture({ ...feedbackPackage(''), 'sub/keep.txt': '' }, async (f) => {
+    await change(f);
+    expect(runHook(f, 'git -C sub commit -m x', { cwd: f.signals }).ran).toEqual([]);
+    expect(runHook(f, 'git -C repo/sub commit -m x', { cwd: join(f.repo, '..') }).ran).toEqual([
+      f.repo,
+    ]);
+    expect(runHook(f, 'git -C sub commit -m x').ran).toEqual([f.repo]);
+  });
+});
+
+test('git -c 名前=値のcommitでは、check:feedbackを実行する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    for (const command of [
+      'git -c user.name=x commit -m x',
+      'git -c user.name=x -c user.email=y commit -m x',
+    ]) {
+      expect(runHook(f, command).ran, command).toEqual([f.repo]);
+    }
+  });
+});
+
+test('git -C a -C bのcommitでは、aからたどったa/bを含むrepoでcheck:feedbackを実行する', async () => {
+  await fixture({ ...feedbackPackage(''), 'a/b/keep.txt': '' }, async (f) => {
+    await change(f);
+    expect(runHook(f, 'git -C a -C b commit -m x', { cwd: f.signals }).ran).toEqual([]);
+    expect(
+      runHook(f, 'git -C repo -C a -C b commit -m x', { cwd: join(f.repo, '..') }).ran,
+    ).toEqual([f.repo]);
+  });
+});
+
+test('空白を含むパスを単一引用符と二重引用符で囲んだ-Cでは、そのディレクトリを含むrepoでcheck:feedbackを実行する', async () => {
+  await fixture({ ...feedbackPackage(''), 'my dir/keep.txt': '' }, async (f) => {
+    await change(f);
+    const parent = join(f.repo, '..');
+    for (const command of [
+      "git -C 'repo/my dir' commit -m x",
+      'git -C "repo/my dir" commit -m x',
+    ]) {
+      expect(runHook(f, command, { cwd: parent }).ran, command).toEqual([f.repo]);
+    }
+  });
+});
+
+test('-Cのパスに変数かコマンド置換があると、check:feedbackを実行せず、パスを直接書くよう理由に書いてcommitを止める', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    for (const [command, part] of [
+      ['git -C "$DIR" commit -m x', 'git -C "$DIR" commit -m x'],
+      ['git add -A && git -C `pwd` commit -m x', 'git -C `pwd` commit -m x'],
+      ['git -C $HOME/x commit -m x', 'git -C $HOME/x commit -m x'],
+    ] as const) {
+      const result = runHook(f, command);
+      expect(result.ran, command).toEqual([]);
+      expect(result.code).toBe(0);
+      expect(denyOutput(result.stdout)).toBe(
+        `rein commit hook: -Cのパスに変数かコマンド置換があるため、commitの対象を決められません。パスを直接書いてください: ${part}`,
+      );
+    }
+  });
+});
+
+test('git -C subのcommit以外のコマンドでは、check:feedbackを実行しない', async () => {
+  await fixture({ ...feedbackPackage(''), 'sub/keep.txt': '' }, async (f) => {
+    await change(f);
+    for (const command of [
+      'git -C sub status',
+      'git -C sub commit-tree HEAD^{tree}',
+      'git --no-pager commit -m x',
+      'git -C',
+    ]) {
+      expect(runHook(f, command), command).toEqual(noChecks);
+    }
+  });
+});
+
+test('-Cが存在しないディレクトリを指すcommitでは、何も出さずに通す', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    expect(runHook(f, 'git -C missing commit -m x')).toEqual(noChecks);
   });
 });
 

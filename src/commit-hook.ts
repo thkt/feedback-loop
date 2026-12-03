@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { gitOutput } from './git.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
 import { optionalObject, errorMessage, isRecord } from './values.ts';
@@ -11,7 +11,30 @@ const keptHeadLength = 2000;
 const keptTailLength = 8000;
 const reasonOutputLimit = keptHeadLength + keptTailLength;
 
-function invokesGitCommit(command: string) {
+const shellWord = String.raw`(?:'[^']*'|"[^"]*"|[^\s'"]+)`;
+const gitCommitPattern = new RegExp(
+  String.raw`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git((?:\s+-[Cc]\s+${shellWord})*)\s+commit(?:\s|$)`,
+);
+const gitOptionPattern = new RegExp(String.raw`\s+-([Cc])\s+(${shellWord})`, 'g');
+
+type GitCommit = { segment: string; paths: string[] };
+
+function unquoted(word: string) {
+  return /^['"]/.test(word) ? word.slice(1, -1) : word;
+}
+
+function gitCommitIn(segment: string): GitCommit | undefined {
+  const match = gitCommitPattern.exec(segment);
+  if (!match) {
+    return undefined;
+  }
+  const paths = [...String(match[1]).matchAll(gitOptionPattern)]
+    .filter((option) => option[1] === 'C')
+    .map((option) => String(option[2]));
+  return { segment, paths };
+}
+
+function findGitCommit(command: string) {
   const pending: string[] = [];
   for (const line of command.split('\n')) {
     if (pending.length > 0) {
@@ -20,19 +43,17 @@ function invokesGitCommit(command: string) {
       }
       continue;
     }
-    const commits = line
-      .split(/&&|\|\||[;|]/)
-      .some((segment) =>
-        /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+commit(?:\s|$)/.test(segment.trim()),
-      );
-    if (commits) {
-      return true;
+    for (const segment of line.split(/&&|\|\||[;|]/)) {
+      const commit = gitCommitIn(segment.trim());
+      if (commit) {
+        return commit;
+      }
     }
     for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
       pending.push(String(match[2]));
     }
   }
-  return false;
+  return undefined;
 }
 
 function targetDirectories(top: string) {
@@ -114,17 +135,38 @@ function checkDirectory(top: string, directory: string, failures: string[], noti
   );
 }
 
+function writeOutput(output: Record<string, unknown>) {
+  process.stdout.write(`${JSON.stringify(output)}\n`);
+}
+
+function denyUndecidedTarget(segment: string) {
+  writeOutput({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: `rein commit hook: -Cのパスに変数かコマンド置換があるため、commitの対象を決められません。パスを直接書いてください: ${segment}`,
+    },
+  });
+}
+
 function main() {
   const input = optionalObject(0);
   if (!isRecord(input?.tool_input)) {
     return;
   }
   const command = input.tool_input.command;
-  if (typeof command !== 'string' || !invokesGitCommit(command)) {
+  const commit = typeof command === 'string' ? findGitCommit(command) : undefined;
+  if (!commit) {
     return;
   }
+  if (commit.paths.some((path) => /[$`]/.test(path))) {
+    return denyUndecidedTarget(commit.segment);
+  }
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const found = gitOutput(cwd, ['rev-parse', '--show-toplevel']);
+  const found = gitOutput(resolve(cwd, ...commit.paths.map(unquoted)), [
+    'rev-parse',
+    '--show-toplevel',
+  ]);
   if (!found) {
     return;
   }
@@ -147,7 +189,7 @@ function main() {
       }
     : { additionalContext: notice };
   const hookSpecificOutput = { hookEventName: 'PreToolUse', ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}\n`);
+  writeOutput({ ...messages, hookSpecificOutput });
 }
 
 main();

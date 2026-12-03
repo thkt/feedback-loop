@@ -1,7 +1,7 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync4, realpathSync as realpathSync2 } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
+import { dirname as dirname2, join as join3, resolve } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -120,7 +120,21 @@ var outputLimit = 64 * 1024 * 1024;
 var keptHeadLength = 2000;
 var keptTailLength = 8000;
 var reasonOutputLimit = keptHeadLength + keptTailLength;
-function invokesGitCommit(command) {
+var shellWord = String.raw`(?:'[^']*'|"[^"]*"|[^\s'"]+)`;
+var gitCommitPattern = new RegExp(String.raw`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git((?:\s+-[Cc]\s+${shellWord})*)\s+commit(?:\s|$)`);
+var gitOptionPattern = new RegExp(String.raw`\s+-([Cc])\s+(${shellWord})`, "g");
+function unquoted(word) {
+  return /^['"]/.test(word) ? word.slice(1, -1) : word;
+}
+function gitCommitIn(segment) {
+  const match = gitCommitPattern.exec(segment);
+  if (!match) {
+    return;
+  }
+  const paths = [...String(match[1]).matchAll(gitOptionPattern)].filter((option) => option[1] === "C").map((option) => String(option[2]));
+  return { segment, paths };
+}
+function findGitCommit(command) {
   const pending = [];
   for (const line of command.split(`
 `)) {
@@ -130,15 +144,17 @@ function invokesGitCommit(command) {
       }
       continue;
     }
-    const commits = line.split(/&&|\|\||[;|]/).some((segment) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+commit(?:\s|$)/.test(segment.trim()));
-    if (commits) {
-      return true;
+    for (const segment of line.split(/&&|\|\||[;|]/)) {
+      const commit = gitCommitIn(segment.trim());
+      if (commit) {
+        return commit;
+      }
     }
     for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
       pending.push(String(match[2]));
     }
   }
-  return false;
+  return;
 }
 function targetDirectories(top) {
   const listed = gitOutput(top, [
@@ -207,17 +223,37 @@ function checkDirectory(top, directory, failures, notices) {
   failures.push(`${directory}: check:feedbackが失敗しました
 ${shortenedOutput(output, root, manager)}`);
 }
+function writeOutput(output) {
+  process.stdout.write(`${JSON.stringify(output)}
+`);
+}
+function denyUndecidedTarget(segment) {
+  writeOutput({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: `rein commit hook: -Cのパスに変数かコマンド置換があるため、commitの対象を決められません。パスを直接書いてください: ${segment}`
+    }
+  });
+}
 function main() {
   const input = optionalObject(0);
   if (!isRecord(input?.tool_input)) {
     return;
   }
   const command = input.tool_input.command;
-  if (typeof command !== "string" || !invokesGitCommit(command)) {
+  const commit = typeof command === "string" ? findGitCommit(command) : undefined;
+  if (!commit) {
     return;
   }
+  if (commit.paths.some((path) => /[$`]/.test(path))) {
+    return denyUndecidedTarget(commit.segment);
+  }
   const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
-  const found = gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
+  const found = gitOutput(resolve(cwd, ...commit.paths.map(unquoted)), [
+    "rev-parse",
+    "--show-toplevel"
+  ]);
   if (!found) {
     return;
   }
@@ -241,7 +277,6 @@ function main() {
 `)
   } : { additionalContext: notice };
   const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
-`);
+  writeOutput({ ...messages, hookSpecificOutput });
 }
 main();

@@ -87,7 +87,7 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 
 ### `check:feedback`の実行が漏れるとき
 
-プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
+プラグインは`PreToolUse` hook を同梱しています。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。`git`と`commit`の間に`-C <パス>`と`-c <名前>=<値>`を書いたコマンドも対象です。`-C`があれば、hook は`-C`のパスを書いた順にたどったディレクトリの repo を検査します。`-C`のパスに`$`か`` ` ``があると、hook は commit の対象を決められないため、commit を止めます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。質問に答えるだけの応答や、`git commit`以外のコマンドでは実行されません。
 
 `check:feedback`が 600 秒で終わらないときも、commit は止まります。hook が異常終了したときも、`Bash`の実行は止まります。どちらも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
 
