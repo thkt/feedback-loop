@@ -610,6 +610,20 @@ test('前の層がcheck:feedbackを通した内容のままのcommitでは、後
   });
 });
 
+test('前の層のcheck:feedbackが失敗した内容のままのcommitでは、後ろの層がcheck:feedbackを実行してblockを返す', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    const before = beforeBash(f, 'git commit -m x', { exit: 1 });
+    expect(before.ran).toEqual([f.repo]);
+    expect(denyOutput(before.stdout)).toContain(checkOutput);
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'x');
+    const after = afterBash(f, { exit: 1 });
+    expect(after.ran).toEqual([f.repo]);
+    expect(blockReason(after.stdout)).toContain(checkOutput);
+  });
+});
+
 test('前の層の検査の後に内容を変えてcommitすると、後ろの層がcheck:feedbackを実行する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
