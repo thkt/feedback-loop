@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { classification } from './classification.ts';
 import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
-import { planAgentInstructions } from './agents.ts';
+import { reportLegacyInstructions } from './agents.ts';
 import { gitOutput } from './git.ts';
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import type { ManagedInspection } from './inspect.ts';
@@ -245,6 +245,7 @@ function update(root: string, inspected: ManagedInspection) {
   reconcileCommands(config, inspected.scripts);
   reportRenameDiffs(inspected.scripts);
   writeFiles(root, updates);
+  reportLegacyInstructions(root);
   console.log(
     updates.size === 0
       ? `生成物は最新です（${version}）。変更しません`
@@ -252,17 +253,8 @@ function update(root: string, inspected: ManagedInspection) {
   );
 }
 
-async function apply(
-  root: string,
-  inspected: ManagedInspection,
-  feedback: string,
-  checkCommand: string | undefined,
-) {
+async function apply(root: string, inspected: ManagedInspection, feedback: string) {
   assert(feedback, '--feedback-commandに診断用コマンドを指定してください');
-  assert(
-    checkCommand !== undefined || inspected.scripts.check !== undefined,
-    '全体checkが未指定です。--check-commandに全体checkのコマンドを指定してください',
-  );
   const config = readConfig(root);
   const retryCommand = [
     process.execPath,
@@ -273,7 +265,6 @@ async function apply(
     root,
     '--feedback-command',
     feedback,
-    ...(checkCommand === undefined ? [] : ['--check-command', checkCommand]),
   ]
     .map(shellQuote)
     .join(' ');
@@ -282,7 +273,6 @@ async function apply(
   const commands = reconcileCommands(config, inspected.scripts, feedback);
   const { updates } = planGeneratedFiles(root, config, inspected.packageManager, 'apply');
   const installMutator = needsMutator(config, inspected);
-  const instructions = planAgentInstructions(root, inspected.packageManager, checkCommand);
   const current = installMutator
     ? addDevDependencies(root, inspected.packageManager, [[mutator, mutatorVersion]])
     : inspected;
@@ -290,16 +280,12 @@ async function apply(
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg)) {
     updates.set('package.json', `${JSON.stringify(nextPackage, null, 2)}\n`);
   }
-  for (const [path, body] of instructions) {
-    updates.set(path, body);
-  }
   console.log(JSON.stringify({ scripts: commands }));
   reportRenameDiffs(nextPackage.scripts);
   writeFiles(root, updates);
+  reportLegacyInstructions(root);
   console.log('補助ファイルを配置しました');
-  console.log(
-    '静的検査・通常check・CIの接続、AGENTS.mdの既存指示との統合と動作確認は導入担当が完了してください',
-  );
+  console.log('静的検査・通常check・CIの接続、動作確認は導入担当が完了してください');
 }
 
 function readJunit(report: string) {
@@ -351,8 +337,7 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   apply     .rein.jsonを読み、補助ファイルとpackage scriptsを配置します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
-            --check-command <AGENTS.mdに記載する全体checkのコマンド>（省略時はcheck script）
-            --update  導入済みの生成物を更新します。--feedback-command・--check-commandとは併用しません
+            --update  導入済みの生成物を更新します。--feedback-commandとは併用しません
 
   compare-tests  通常checkのBun実行と分類の一覧を照合します
                 -- bun test [通常checkと同じ引数]
@@ -402,7 +387,6 @@ async function setup(argv: string[]) {
   const {
     '--repo': [root = ''] = [],
     '--feedback-command': [feedback = ''] = [],
-    '--check-command': [checkCommand] = [],
     '--package': packages = [],
     '--tsconfig': tsconfigs = [],
     '--linter': [linter] = [],
@@ -415,9 +399,8 @@ async function setup(argv: string[]) {
     }),
     install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), '--package'),
     apply: setupOperation(
-      (repo) => apply(repo, inspectManaged(repo), feedback, checkCommand),
+      (repo) => apply(repo, inspectManaged(repo), feedback),
       '--feedback-command',
-      '--check-command',
     ),
     'apply --update': setupOperation((repo) => update(repo, inspectManaged(repo))),
     'compare-tests': setupOperation(

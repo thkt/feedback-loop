@@ -1,185 +1,104 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { files, fixture, runSetup as run, setup, snapshot } from './support/rein-batch.ts';
-import { mutatorVersion } from './support/rein-skill.ts';
 import type { Fixture } from './support/rein-batch.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
-function apply(f: Fixture, manager = 'bun', extra: string[] = []) {
-  return run(f, [
-    setup,
-    'apply',
-    '--repo',
-    f.repo,
-    '--feedback-command',
-    `${manager} run check:affected`,
-    ...extra,
-  ]);
+function apply(f: Fixture) {
+  return run(f, [setup, 'apply', '--repo', f.repo, '--feedback-command', 'bun run check:affected']);
 }
 
-for (const { manager, origin, scripts, extra, expected } of [
-  {
-    manager: 'bun',
-    origin: 'check script',
-    scripts: {
-      check: 'echo check',
-    },
-    extra: [],
-    expected:
-      '## 変更後の確認\n\nコードやテストを変更したら、commitする前と、作業を終える前に`bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。\n',
-  },
-  {
-    manager: 'pnpm',
-    origin: 'check script',
-    scripts: {
-      check: 'echo check',
-    },
-    extra: [],
-    expected:
-      '## 変更後の確認\n\nコードやテストを変更したら、commitする前と、作業を終える前に`pnpm run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`pnpm run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。\n',
-  },
-  {
-    manager: 'npm',
-    origin: '指定した全体check',
-    scripts: {
-      verify: 'echo verify',
-    },
-    extra: ['--check-command', 'npm run verify'],
-    expected:
-      '## 変更後の確認\n\nコードやテストを変更したら、commitする前と、作業を終える前に`npm run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`npm run verify`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。\n',
-  },
-]) {
-  test(`applyは${manager}のAGENTS.mdを${origin}で作り、CLAUDE.mdの先頭で読み込み、再実行では変えない`, async () => {
-    await fixture(
-      {
-        ...files,
-        'package.json': JSON.stringify({
-          packageManager: `${manager}@1.4.4`,
-          scripts,
-          devDependencies: { '@mizchi/mutator': mutatorVersion },
-        }),
-        'CLAUDE.md': '# Claude\n',
-      },
-      async (f) => {
-        expectSuccess(apply(f, manager, extra));
-        expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toBe(expected);
-        expect(await readFile(join(f.repo, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n# Claude\n');
-        const before = await snapshot(f.repo);
-        const repeated = expectSuccess(apply(f, manager, extra));
-        expect(repeated.stdout).toContain('既存の内容を保持します');
-        expect(await snapshot(f.repo)).toEqual(before);
-      },
-    );
-  });
+function notice(path: string) {
+  return `reinはAGENTS.mdへ指示を書かなくなりました。以前の指示は変更しません。要らなければ消してください: ${path}`;
 }
 
-for (const { name, given, expected, printed } of [
+const commitAndFinish =
+  'コードやテストを変更したら、commitする前と、作業を終える前に`bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。';
+
+const legacyInstructions = [
   {
-    name: '見出しのないAGENTS.mdには末尾へ節を足す',
-    printed: '配置: AGENTS.md',
-    given: { 'AGENTS.md': '# Project' },
-    expected: {
-      'AGENTS.md':
-        '# Project\n\n## 変更後の確認\n\nコードやテストを変更したら、commitする前と、作業を終える前に`bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。\n',
-    },
+    version: '最初の版',
+    line: 'コードやテストを変更したら、作業を終える前に`bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。',
   },
   {
-    name: '同じ見出しのAGENTS.mdは内容によらず残す',
-    given: { 'AGENTS.md': '## 変更後の確認\n\n独自の検証指示\n' },
-    expected: { 'AGENTS.md': '## 変更後の確認\n\n独自の検証指示\n' },
-    printed: 'AGENTS.mdの「## 変更後の確認」は既存の内容を保持します',
+    version: 'packageのディレクトリへ移動する版',
+    line: '`workspace/`のコードやテストを変更したら、作業を終える前に`cd workspace && bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`cd workspace && bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。',
   },
-  {
-    name: '途中に@AGENTS.mdの行があるCLAUDE.mdは残す',
-    printed: '配置: AGENTS.md',
-    given: { 'CLAUDE.md': '# Claude\n@AGENTS.md\n独自の指示\n' },
-    expected: { 'CLAUDE.md': '# Claude\n@AGENTS.md\n独自の指示\n' },
-  },
-]) {
-  test(`applyは${name}`, async () => {
-    await fixture({ ...files, ...given }, async (f) => {
-      const result = expectSuccess(apply(f));
-      expect(await snapshot(f.repo)).toMatchObject(expected);
-      expect(result.stdout.split('\n')).toContain(printed);
-    });
-  });
+  { version: 'commitの前にも求める版', line: commitAndFinish },
+];
+
+function legacyAgents(line: string) {
+  return `# Project\n\n## 変更後の確認\n\n${line}\n\n独自の指示\n`;
 }
 
-test('applyはCLAUDE.local.mdだけなら変えずに追加を案内し、CLAUDE.mdを作らない', async () => {
-  await fixture({ ...files, 'CLAUDE.local.md': '# Local\n' }, async (f) => {
-    const result = expectSuccess(apply(f));
+test('applyはAGENTS.mdとCLAUDE.mdが無いrepoで、その2つを作らない', async () => {
+  await fixture(files, async (f) => {
+    expectSuccess(apply(f));
     const after = await snapshot(f.repo);
-    expect(after['CLAUDE.local.md']).toBe('# Local\n');
+    expect(after['AGENTS.md']).toBeUndefined();
     expect(after['CLAUDE.md']).toBeUndefined();
-    expect(result.stdout.split('\n')).toContain(
-      'CLAUDE.local.mdは変更しません。利用者が@AGENTS.mdの行を追加してください',
-    );
   });
 });
 
-// 全体checkのscriptがない導入先。
-const withoutCheck = {
-  ...files,
-  'package.json': JSON.stringify({ packageManager: 'bun@1.4.4', scripts: {} }),
-  'CLAUDE.md': '# Claude\n',
-};
+test('applyは既存のAGENTS.mdとCLAUDE.mdを変えず、指示の行の無いAGENTS.mdには何も表示しない', async () => {
+  const given = { 'AGENTS.md': '# Project\n', 'CLAUDE.md': '# Claude\n' };
+  await fixture({ ...files, ...given }, async (f) => {
+    const result = expectSuccess(apply(f));
+    expect(await snapshot(f.repo)).toMatchObject(given);
+    expect(result.stdout).not.toContain('AGENTS.mdへ指示を書かなくなりました');
+  });
+});
 
-for (const { name, extra, diagnostic } of [
-  {
-    name: '全体checkのscriptも指定もない',
-    extra: [],
-    diagnostic: '全体checkが未指定です。--check-commandに全体checkのコマンドを指定してください',
-  },
-  {
-    name: '--check-commandが空白だけである',
-    extra: ['--check-command', '   '],
-    diagnostic: '--check-commandの値がありません',
-  },
-  {
-    name: '--check-commandが重複している',
-    extra: ['--check-command', 'a', '--check-command', 'b'],
-    diagnostic: '--check-commandが重複しています',
-  },
-  {
-    name: '--check-commandに値がない',
-    extra: ['--check-command'],
-    diagnostic: '--check-commandの値がありません',
-  },
-]) {
-  test(`applyは${name}なら、どのファイルも変えずに止める`, async () => {
-    await fixture(withoutCheck, async (f) => {
-      const before = await snapshot(f.repo);
-      const result = apply(f, 'bun', extra);
-      expect(result.code, result.output).toBe(1);
-      expect(result.stderr).toContain(`setup-rein未完了: ${diagnostic}`);
-      expect(await snapshot(f.repo)).toEqual(before);
+for (const { version, line } of legacyInstructions) {
+  test(`applyは${version}の指示の行を行番号つきで表示し、AGENTS.mdを変えない`, async () => {
+    const agents = legacyAgents(line);
+    await fixture({ ...files, 'AGENTS.md': agents }, async (f) => {
+      const result = expectSuccess(apply(f));
+      expect(result.stdout.split('\n')).toContain(notice('AGENTS.md:5'));
+      expect((await snapshot(f.repo))['AGENTS.md']).toBe(agents);
     });
   });
 }
 
-test('apply --updateは--check-commandを受け付けず、どのファイルも変えずに止める', async () => {
-  await fixture(withoutCheck, async (f) => {
-    const before = await snapshot(f.repo);
-    const updating = run(f, [setup, 'apply', '--update', '--repo', f.repo, '--check-command', 'a']);
-    expect(updating.code, updating.output).toBe(1);
-    expect(updating.stderr).toContain('apply --updateでは--check-commandを指定できません');
-    expect(await snapshot(f.repo)).toEqual(before);
-  });
-});
-
-test('apply --updateはAGENTS.mdを作らず、CLAUDE.mdも変えない', async () => {
+test('apply --updateは以前の版の指示の行を行番号つきで表示し、AGENTS.mdを変えない', async () => {
+  const agents = legacyAgents(commitAndFinish);
   await fixture(
     {
       ...files,
       'package.json': JSON.stringify({ packageManager: 'bun@1.4.4' }),
-      'CLAUDE.md': '# Custom Claude\n',
+      'AGENTS.md': agents,
     },
     async (f) => {
-      expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
-      const after = await snapshot(f.repo);
-      expect(after['AGENTS.md']).toBeUndefined();
-      expect(after['CLAUDE.md']).toBe('# Custom Claude\n');
+      const result = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
+      expect(result.stdout.split('\n')).toContain(notice('AGENTS.md:5'));
+      expect((await snapshot(f.repo))['AGENTS.md']).toBe(agents);
+    },
+  );
+});
+
+test('applyは作業を終える前にを含まずcheck:feedbackだけを含む行には何も表示しない', async () => {
+  const agents = '# Project\n\ncommitする前に`bun run check:feedback`を実行する。\n';
+  await fixture({ ...files, 'AGENTS.md': agents }, async (f) => {
+    const result = expectSuccess(apply(f));
+    expect(result.stdout).not.toContain('AGENTS.mdへ指示を書かなくなりました');
+    expect((await snapshot(f.repo))['AGENTS.md']).toBe(agents);
+  });
+});
+
+test('applyはcheckのscriptが無いrepoでも終了0で終わる', async () => {
+  await fixture(
+    {
+      ...files,
+      'package.json': JSON.stringify({
+        private: true,
+        type: 'module',
+        packageManager: 'bun@1.4.4',
+        scripts: {},
+        devDependencies: { '@mizchi/mutator': mutatorVersion },
+      }),
+    },
+    async (f) => {
+      expectSuccess(apply(f));
     },
   );
 });
