@@ -37,7 +37,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 ## ファイルの配置と接続
 
 1. テストに環境変数が必要なら、`apply`の前に`check:affected`と`check:classification`、導入する場合は`mutation`も環境を読み込むコマンドで包む。例は`dotenv -e .env.sample -- node scripts/rein/runtime.mjs affected`。Bunのテストには同じ呼び出しで`bun`を使う。`bunArgs`で環境を設定するスクリプトもこの位置へ移す。
-2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。全体checkが`check`以外なら`--check-command`で渡す。Gitルートから対象packageへの移動が必要なら、独自の全体checkコマンドにもその移動を含める。
+2. `apply --repo /absolute/project --feedback-command 'bun run lint:feedback && bun run check:affected'`の例を対象のpackage managerと採用した検査に合わせて実行する。
 3. 衝突したら差分を示し、既存設定をどう扱うか利用者に確認する。成功後は配置内容とpackage scripts、依存とlockfileの差分を確認する。
 4. 全体checkとCIには分類検査と全テストを接続し、既存のcoverage・build・静的検査を保つ。`check:*`を一括で呼ぶ箇所は`check:affected`と`check:feedback`を除く明示的な一覧に直す。
 
@@ -58,7 +58,7 @@ commitしていない変更だけを比較するには、npmなら`npm run check
 
 ## エージェントへの指示と引き継ぎ
 
-- `apply` の案内を確認し、既存の検証指示はGitルートのAGENTS.mdに統合する。複数packageでは各ディレクトリからの実行方法を残す。CLAUDE.mdに重複があれば移し、CLAUDE.local.mdの手動編集が必要なら利用者に伝える。
-- Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。hookを通らないcommitでも事前に`check:feedback`を実行する。
+- `apply`がGitルートのAGENTS.mdにある以前の版の指示の行を表示したら、その行を利用者に示し、消すかを確かめる。
+- Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。
 - 関連選択の確認で変えたソースと、選ばれたテストを報告する。調べた入力の扱い（ignoredChanges・globalChanges・dependencies・残したもの）と、型検査やlintの対象外・確認できなかった項目を「パス・種類・理由」の表にまとめる。
 - 改善手順を接続した場合は、[CIやスケジュールからの起動](references/mutation.md)を案内する。

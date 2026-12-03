@@ -76,7 +76,7 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
   });
 });
 
-test('applyは補助ファイルをpackageのディレクトリへ、エージェントの指示をGitのルートへ置く', async () => {
+test('applyは補助ファイルをpackageのディレクトリへ置き、エージェントの指示を置かない', async () => {
   await fixture(nested(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
     apply(f, 'bun');
@@ -88,24 +88,33 @@ test('applyは補助ファイルをpackageのディレクトリへ、エージ�
     ).toMatchObject({
       scripts: { 'check:feedback': 'bun run check:affected' },
     });
-    expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toBe(
-      '## 変更後の確認\n\n`workspace/`のコードやテストを変更したら、commitする前と、作業を終える前に`cd workspace && bun run check:feedback`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では`cd workspace && bun run check`も実行する。`check:feedback`の成功を全体checkの成功として報告しない。\n',
-    );
-    expect(await readFile(join(f.repo, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n# Claude\n');
+    expect(existsSync(join(f.repo, 'AGENTS.md'))).toBe(false);
     expect(existsSync(join(f.repo, 'workspace/AGENTS.md'))).toBe(false);
+    expect(await readFile(join(f.repo, 'CLAUDE.md'), 'utf8')).toBe('# Claude\n');
     const installed = await snapshot(f.repo);
     apply(f, 'bun');
     expect(await snapshot(f.repo)).toEqual(installed);
   });
 });
 
-test('空白と引用符を含むディレクトリは、節のcdで引用する', async () => {
-  const directory = "web app's";
-  await fixture(nested(cliFiles, directory), async (f) => {
-    apply(f, 'bun', directory);
-    const agents = await readFile(join(f.repo, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain("`web app's/`のコードやテストを変更したら");
-    expect(agents).toContain("`cd 'web app'\\''s' && bun run check:feedback`");
+test('packageのディレクトリへのapplyは、Gitのルートの以前の版の指示の行を表示し、AGENTS.mdを変えない', async () => {
+  const agents =
+    '# Project\n\n`workspace/`のコードやテストを変更したら、commitする前と、作業を終える前に`cd workspace && bun run check:feedback`を実行する。\n';
+  await fixture({ ...nested(cliFiles), 'AGENTS.md': agents }, async (f) => {
+    const result = expectSuccess(
+      run(f, [
+        setup,
+        'apply',
+        '--repo',
+        join(f.repo, 'workspace'),
+        '--feedback-command',
+        'bun run check:affected',
+      ]),
+    );
+    expect(result.stdout.split('\n')).toContain(
+      'reinはAGENTS.mdへ指示を書かなくなりました。以前の指示は変更しません。要らなければ消してください: ../AGENTS.md:3',
+    );
+    expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toBe(agents);
   });
 });
 
@@ -206,9 +215,6 @@ test('Vitestはpackageの外の変更を、importでつながるテストにだ�
   await fixture({ ...nested(files), 'shared/util.ts': 'export const shared = 1;\n' }, async (f) => {
     await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
     configuredWorkspace(f, 'npm');
-    expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toContain(
-      '`cd workspace && npm run check:feedback`',
-    );
 
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
     const unrelated = expectFailure(npmAffected(f));

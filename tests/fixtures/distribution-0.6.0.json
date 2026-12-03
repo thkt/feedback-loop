@@ -7,7 +7,7 @@
   "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "ef8e54376113c1e987ee087031bc81464dd7fc9b2b45566c085f809b2bc6e82a",
   "plugins/setup-rein/skills/setup-rein/scripts/record-modules.ts": "c30ffc84bec1af12ab9ea71ba4c3c6e85ce777a5ca85c0b178b4af8743f0ccbc",
   "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "e537be2d0b6119290b35c262ab6d3d3e4c77e79af597418a508037689a15a053",
-  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "42f42c9d814988bdb6f070880dca7f31b1fba22c6d6b86007d50efc5f90973c4",
+  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "04fb7dae8f4321370ce9696546e7674b6095d5ded3ba6a8656b6d34bde35f58f",
   "scripts/rein/improve-tests.md": "6973bff84aa0011ccaa29bbd1ff5b84b4aaf27274757e3405e3d09790ac9b91a",
   "scripts/rein/mutation-preload.ts": "ef8e54376113c1e987ee087031bc81464dd7fc9b2b45566c085f809b2bc6e82a",
   "scripts/rein/record-modules.ts": "c30ffc84bec1af12ab9ea71ba4c3c6e85ce777a5ca85c0b178b4af8743f0ccbc",

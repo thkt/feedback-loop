@@ -850,7 +850,7 @@ test('cursorが無いとき、後ろの層はcursorを作るだけで検査せ�
   });
 });
 
-test('core.logAllRefUpdatesがfalseのrepoでは、前の層がcursorを作るときに1回だけ通知する', async () => {
+test('core.logAllRefUpdatesがfalseのrepoでは、前の層がsessionとworktreeの組ごとに1回通知する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
     const first = beforeBash(f);

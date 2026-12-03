@@ -74,7 +74,6 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 | `.rein.json` | テストの収集範囲、quality と assurance の分類、関連選択の補いを書く設定。スキルを実行したエージェントが内容を確かめて用意する |
 | `scripts/rein/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。`mutation`を接続する repo では、エージェントがテストの改善の draft PR を作る手順`improve-tests.md`も置き、Bun テストの repo では`mutation`がテストに読ませる preload`mutation-preload.ts`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
 | `package.json`の scripts | 反復コマンド（`check:feedback`、`check:affected`、`check:classification`）と、改善のコマンド（`mutation`）の登録 |
-| `AGENTS.md`の「変更後の確認」 | Claude Code と Codex が変更のたびに`check:feedback`を実行して直す指示。`CLAUDE.md`があれば、その先頭で`@AGENTS.md`を読み込む |
 | `.rein-records/` | Bun テストの repo で`check:affected`が保存する依存記録。Git の変更には現れない |
 
 対象 repo へ追加される3つのコマンドの役割は次のとおりです。
@@ -105,7 +104,9 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 
 質問に答えるだけの応答や、commit を含まないコマンドでは、`check:feedback`は実行されません。
 
-`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+`Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+
+以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
 
 hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 

@@ -1,42 +1,16 @@
-import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { gitRoot } from './inspect.ts';
-import type { PackageManager } from './installed.ts';
-import { existingText, shellQuote } from './values.ts';
+import { existingText } from './values.ts';
 
-/** 既存の指示は統合せず、定型の節と読込み行だけを配置予定へ加える。 */
-export function planAgentInstructions(
-  root: string,
-  packageManager: PackageManager,
-  checkCommand: string | undefined,
-) {
-  const updates = new Map<string, string>();
-  // エージェントはGitのルートで起動するため、指示はGitのルートへ置く。配置先はrootからの相対パスで表す。
-  const top = gitRoot(root);
-  const placed = (name: string) => relative(root, join(top, name));
-  const agents = existingText(join(top, 'AGENTS.md')) ?? '';
-  const directory = relative(top, root);
-  const enter = directory ? `cd ${shellQuote(directory)} && ` : '';
-  const subject = directory ? `\`${directory}/\`のコードやテスト` : 'コードやテスト';
-  const check = checkCommand ?? `${enter}${packageManager} run check`;
-  if (/^## 変更後の確認[ \t]*\r?$/m.test(agents)) {
-    console.log('AGENTS.mdの「## 変更後の確認」は既存の内容を保持します');
-  } else {
-    const prefix = agents ? `${agents}${agents.endsWith('\n') ? '\n' : '\n\n'}` : '';
-    updates.set(
-      placed('AGENTS.md'),
-      prefix +
-        `## 変更後の確認
-
-${subject}を変更したら、commitする前と、作業を終える前に\`${enter}${packageManager} run check:feedback\`を実行する。失敗したら診断を読んで直し、成功するまで再実行する。assuranceのテストや、影響を判断できない変更では\`${check}\`も実行する。\`check:feedback\`の成功を全体checkの成功として報告しない。
-`,
-    );
-  }
-  const claude = existingText(join(top, 'CLAUDE.md'));
-  if (claude !== undefined && !/^@AGENTS\.md[ \t]*\r?$/m.test(claude)) {
-    updates.set(placed('CLAUDE.md'), `@AGENTS.md\n${claude}`);
-  } else if (claude === undefined && existsSync(join(top, 'CLAUDE.local.md'))) {
-    console.log('CLAUDE.local.mdは変更しません。利用者が@AGENTS.mdの行を追加してください');
-  }
-  return updates;
+export function reportLegacyInstructions(root: string) {
+  const agents = join(gitRoot(root), 'AGENTS.md');
+  const shown = relative(root, agents);
+  const lines = existingText(agents)?.split('\n') ?? [];
+  lines.forEach((line, index) => {
+    if (line.includes('作業を終える前に') && line.includes('check:feedback')) {
+      console.log(
+        `reinはAGENTS.mdへ指示を書かなくなりました。以前の指示は変更しません。要らなければ消してください: ${shown}:${index + 1}`,
+      );
+    }
+  });
 }

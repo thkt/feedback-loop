@@ -2,7 +2,7 @@
 // バージョン: 0.6.0
 import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync7, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
+import { existsSync as existsSync6, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
 import { tmpdir } from "os";
 import { isAbsolute as isAbsolute4, join as join9 } from "path";
 import assert3 from "assert/strict";
@@ -276,7 +276,6 @@ async function classification(root, config, run) {
     assurance: [...assurance]
   };
 }
-import { existsSync as existsSync5 } from "fs";
 import { join as join7, relative as relative4 } from "path";
 import assert4 from "assert/strict";
 import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as realpathSync2 } from "fs";
@@ -431,28 +430,13 @@ function inspectManaged(root) {
     assert4.fail(`package manager\u3092\u9078\u629E\u3067\u304D\u307E\u305B\u3093: ${manager.reason}`);
   return { ...inspected, packageManager: manager.packageManager };
 }
-function planAgentInstructions(root, packageManager, checkCommand) {
-  const updates = new Map, top = gitRoot(root), placed = (name) => relative4(root, join7(top, name)), agents = existingText(join7(top, "AGENTS.md")) ?? "", directory = relative4(top, root), enter = directory ? `cd ${shellQuote(directory)} && ` : "", subject = directory ? `\`${directory}/\`\u306E\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8` : "\u30B3\u30FC\u30C9\u3084\u30C6\u30B9\u30C8", check = checkCommand ?? `${enter}${packageManager} run check`;
-  if (/^## \u5909\u66F4\u5F8C\u306E\u78BA\u8A8D[ \t]*\r?$/m.test(agents))
-    console.log("AGENTS.md\u306E\u300C## \u5909\u66F4\u5F8C\u306E\u78BA\u8A8D\u300D\u306F\u65E2\u5B58\u306E\u5185\u5BB9\u3092\u4FDD\u6301\u3057\u307E\u3059");
-  else {
-    const prefix = agents ? `${agents}${agents.endsWith(`
-`) ? `
-` : `
-
-`}` : "";
-    updates.set(placed("AGENTS.md"), prefix + `## \u5909\u66F4\u5F8C\u306E\u78BA\u8A8D
-
-${subject}\u3092\u5909\u66F4\u3057\u305F\u3089\u3001commit\u3059\u308B\u524D\u3068\u3001\u4F5C\u696D\u3092\u7D42\u3048\u308B\u524D\u306B\`${enter}${packageManager} run check:feedback\`\u3092\u5B9F\u884C\u3059\u308B\u3002\u5931\u6557\u3057\u305F\u3089\u8A3A\u65AD\u3092\u8AAD\u3093\u3067\u76F4\u3057\u3001\u6210\u529F\u3059\u308B\u307E\u3067\u518D\u5B9F\u884C\u3059\u308B\u3002assurance\u306E\u30C6\u30B9\u30C8\u3084\u3001\u5F71\u97FF\u3092\u5224\u65AD\u3067\u304D\u306A\u3044\u5909\u66F4\u3067\u306F\`${check}\`\u3082\u5B9F\u884C\u3059\u308B\u3002\`check:feedback\`\u306E\u6210\u529F\u3092\u5168\u4F53check\u306E\u6210\u529F\u3068\u3057\u3066\u5831\u544A\u3057\u306A\u3044\u3002
-`);
-  }
-  const claude = existingText(join7(top, "CLAUDE.md"));
-  if (claude !== void 0 && !/^@AGENTS\.md[ \t]*\r?$/m.test(claude))
-    updates.set(placed("CLAUDE.md"), `@AGENTS.md
-${claude}`);
-  else if (claude === void 0 && existsSync5(join7(top, "CLAUDE.local.md")))
-    console.log("CLAUDE.local.md\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5229\u7528\u8005\u304C@AGENTS.md\u306E\u884C\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044");
-  return updates;
+function reportLegacyInstructions(root) {
+  const agents = join7(gitRoot(root), "AGENTS.md"), shown = relative4(root, agents);
+  (existingText(agents)?.split(`
+`) ?? []).forEach((line, index) => {
+    if (line.includes("\u4F5C\u696D\u3092\u7D42\u3048\u308B\u524D\u306B") && line.includes("check:feedback"))
+      console.log(`rein\u306FAGENTS.md\u3078\u6307\u793A\u3092\u66F8\u304B\u306A\u304F\u306A\u308A\u307E\u3057\u305F\u3002\u4EE5\u524D\u306E\u6307\u793A\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u8981\u3089\u306A\u3051\u308C\u3070\u6D88\u3057\u3066\u304F\u3060\u3055\u3044: ${shown}:${index + 1}`);
+  });
 }
 import assert5 from "assert/strict";
 function elements(node, name) {
@@ -707,7 +691,7 @@ async function superviseCommand(executable, args, options, command) {
 }
 import assert7 from "assert/strict";
 import { spawnSync as spawnSync3 } from "child_process";
-import { existsSync as existsSync6, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
+import { existsSync as existsSync5, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
 import { dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
 var outputLimit = 1073741824;
 function execute(command, args, cwd, ignore) {
@@ -731,7 +715,7 @@ ${text}`, {
     });
   }
 }
-var canonical = (path) => existsSync6(path) ? realpathSync3(path) : path;
+var canonical = (path) => existsSync5(path) ? realpathSync3(path) : path;
 function listedFiles(stdout) {
   return stdout.split(`
 `).map((line) => line.trim()).filter((line) => isAbsolute3(line)).map(canonical);
@@ -850,7 +834,7 @@ function install(root, inspected, packages) {
   addDevDependencies(root, inspected.packageManager, missing);
 }
 function addDevDependencies(root, packageManager, packages) {
-  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync7(join9(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
+  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync6(join9(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
     ...{
       bun: ["add", "--dev", "--exact"],
       npm: ["install", "--save-dev", "--save-exact"],
@@ -946,11 +930,11 @@ function update(root, inspected) {
   reconcileCommands(config, inspected.scripts);
   reportRenameDiffs(inspected.scripts);
   writeFiles(root, updates);
+  reportLegacyInstructions(root);
   console.log(updates.size === 0 ? `\u751F\u6210\u7269\u306F\u6700\u65B0\u3067\u3059\uFF08${version}\uFF09\u3002\u5909\u66F4\u3057\u307E\u305B\u3093` : "\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
 }
-async function apply(root, inspected, feedback, checkCommand) {
+async function apply(root, inspected, feedback) {
   assert8(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  assert8(checkCommand !== void 0 || inspected.scripts.check !== void 0, "\u5168\u4F53check\u304C\u672A\u6307\u5B9A\u3067\u3059\u3002--check-command\u306B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   const config = readConfig(root), retryCommand = [
     process.execPath,
     ...process.execArgv,
@@ -959,21 +943,19 @@ async function apply(root, inspected, feedback, checkCommand) {
     "--repo",
     root,
     "--feedback-command",
-    feedback,
-    ...checkCommand === void 0 ? [] : ["--check-command", checkCommand]
+    feedback
   ].map(shellQuote).join(" "), run = setupRunner(retryCommand);
   await classification(root, config, run);
-  const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), installMutator = needsMutator(config, inspected), instructions = planAgentInstructions(root, inspected.packageManager, checkCommand), current = installMutator ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.5"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
+  const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), current = needsMutator(config, inspected) ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.5"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg))
     updates.set("package.json", `${JSON.stringify(nextPackage, null, 2)}
 `);
-  for (const [path, body] of instructions)
-    updates.set(path, body);
   console.log(JSON.stringify({ scripts: commands }));
   reportRenameDiffs(nextPackage.scripts);
   writeFiles(root, updates);
+  reportLegacyInstructions(root);
   console.log("\u88DC\u52A9\u30D5\u30A1\u30A4\u30EB\u3092\u914D\u7F6E\u3057\u307E\u3057\u305F");
-  console.log("\u9759\u7684\u691C\u67FB\u30FB\u901A\u5E38check\u30FBCI\u306E\u63A5\u7D9A\u3001AGENTS.md\u306E\u65E2\u5B58\u6307\u793A\u3068\u306E\u7D71\u5408\u3068\u52D5\u4F5C\u78BA\u8A8D\u306F\u5C0E\u5165\u62C5\u5F53\u304C\u5B8C\u4E86\u3057\u3066\u304F\u3060\u3055\u3044");
+  console.log("\u9759\u7684\u691C\u67FB\u30FB\u901A\u5E38check\u30FBCI\u306E\u63A5\u7D9A\u3001\u52D5\u4F5C\u78BA\u8A8D\u306F\u5C0E\u5165\u62C5\u5F53\u304C\u5B8C\u4E86\u3057\u3066\u304F\u3060\u3055\u3044");
 }
 function readJunit(report) {
   try {
@@ -1015,8 +997,7 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
   apply     .rein.json\u3092\u8AAD\u307F\u3001\u88DC\u52A9\u30D5\u30A1\u30A4\u30EB\u3068package scripts\u3092\u914D\u7F6E\u3057\u307E\u3059
             mutation\u3092\u63A5\u7D9A\u3059\u308B\u3068\u304D\u3001@mizchi/mutator\u3092\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3067\u5C0E\u5165\u3057\u307E\u3059
             --feedback-command <check:feedback\u306B\u8A2D\u5B9A\u3059\u308B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9>
-            --check-command <AGENTS.md\u306B\u8A18\u8F09\u3059\u308B\u5168\u4F53check\u306E\u30B3\u30DE\u30F3\u30C9>\uFF08\u7701\u7565\u6642\u306Fcheck script\uFF09
-            --update  \u5C0E\u5165\u6E08\u307F\u306E\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3059\u3002--feedback-command\u30FB--check-command\u3068\u306F\u4F75\u7528\u3057\u307E\u305B\u3093
+            --update  \u5C0E\u5165\u6E08\u307F\u306E\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3059\u3002--feedback-command\u3068\u306F\u4F75\u7528\u3057\u307E\u305B\u3093
 
   compare-tests  \u901A\u5E38check\u306EBun\u5B9F\u884C\u3068\u5206\u985E\u306E\u4E00\u89A7\u3092\u7167\u5408\u3057\u307E\u3059
                 -- bun test [\u901A\u5E38check\u3068\u540C\u3058\u5F15\u6570]
@@ -1056,7 +1037,6 @@ async function setup(argv) {
   const [name = "", ...args] = options, values = parseOptions(args), {
     "--repo": [root = ""] = [],
     "--feedback-command": [feedback = ""] = [],
-    "--check-command": [checkCommand] = [],
     "--package": packages = [],
     "--tsconfig": tsconfigs = [],
     "--linter": [linter] = [],
@@ -1067,7 +1047,7 @@ async function setup(argv) {
       console.log(JSON.stringify(report, null, 2));
     }),
     install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), "--package"),
-    apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback, checkCommand), "--feedback-command", "--check-command"),
+    apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback), "--feedback-command"),
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
     "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path")
@@ -1081,7 +1061,7 @@ async function setup(argv) {
   assert8(separator < 0 || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
   gitRoot(root);
   const repo = realpathSync4(root);
-  assert8(existsSync7(join9(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(existsSync6(join9(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   await definition.run(repo);
 }
 try {
