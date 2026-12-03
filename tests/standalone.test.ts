@@ -81,7 +81,7 @@ test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持
   }
 });
 
-test('プラグインのhooks.jsonは、Bashの直前に600秒の上限でhooks/commit-hook.mjsを起こすPreToolUse hookを1つ持つ', async () => {
+test('プラグインのhooks.jsonは、Bashの直前にhooks/commit-hook.mjsを起こし、600秒の時間切れと異常終了でBashを止めるPreToolUse hookを1つ持つ', async () => {
   const pluginRoot = join(repoRoot, 'plugins/setup-rein');
   const hooks: unknown = JSON.parse(await readFile(join(pluginRoot, 'hooks/hooks.json'), 'utf8'));
   assert(isRecord(hooks) && isRecord(hooks.hooks));
@@ -93,6 +93,7 @@ test('プラグインのhooks.jsonは、Bashの直前に600秒の上限でhooks/
   assert(Array.isArray(commands) && commands.length === 1 && isRecord(commands[0]));
   expect(commands[0].type).toBe('command');
   expect(commands[0].timeout).toBe(600);
+  expect(commands[0].onFailure).toBe('block');
   const command = String(commands[0].command);
   const scripts = [...command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)].map((match) =>
     String(match[1]),
