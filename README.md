@@ -91,7 +91,7 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 
 エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。
 
-`git -C <サブディレクトリ> commit`、`bash -c 'git commit …'`、スクリプトの中の commit のように、コマンドが`git commit`で始まらない commit もあります。`Bash`の後の hook は、`Bash`の入力の`cwd`を含む worktree の HEAD の reflog を読み、前回読んだ位置より後に足された commit を見つけます。commit があると、その commit が変えたファイルを含むディレクトリと、変更の残るディレクトリで、`Bash`の後の作業ディレクトリに`check:feedback`を実行します。直前の hook が`check:feedback`を通した内容と作業ディレクトリが同じなら、もう一度は実行しません。失敗したときは、エージェントが commit の SHA と`check:feedback`の診断を受け取ります。commit は取り消されません。読んだ位置は session と worktree の組ごとに OS の一時ディレクトリへ置きます。
+`git -C <サブディレクトリ> commit`、`bash -c 'git commit …'`、スクリプトの中の commit のように、コマンドが`git commit`で始まらない commit もあります。`Bash`の後の hook は、`Bash`の入力の`cwd`を含む worktree の HEAD の reflog を読み、前回読んだ位置より後に足された commit を見つけます。commit があると、その commit が変えたファイルを含むディレクトリと、変更の残るディレクトリで、`Bash`の後の作業ディレクトリに`check:feedback`を実行します。同じ session の`Bash`の前の hook が、そのディレクトリで最後に`check:feedback`を通したときの内容と、今の作業ディレクトリが同じなら、もう一度は実行しません。その内容は、後の`Bash`の呼び出しをまたいで残ります。失敗したときは、エージェントが commit の SHA と`check:feedback`の診断を受け取ります。commit は取り消されません。読んだ位置は session と worktree の組ごとに OS の一時ディレクトリへ置きます。
 
 `Bash`の後の hook は、次の commit を検査しません。
 

@@ -145,16 +145,8 @@ function isEntry(value: unknown): value is Entry {
   );
 }
 
-function fullGitOutput(top: string, args: string[]) {
-  const result = spawnSync('git', args, { cwd: top, encoding: 'utf8', maxBuffer: outputLimit });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  return result.status === 0 ? result.stdout : undefined;
-}
-
 function reflogEntries(top: string): Entry[] {
-  const listed = fullGitOutput(top, [
+  const listed = gitOutput(top, [
     'reflog',
     'show',
     '--date=raw',
@@ -363,25 +355,9 @@ function changedPaths(top: string, commits: Entry[]) {
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ['rev-parse', '--verify', '--quiet', `${sha}^1`]);
     const listed = parent
-      ? fullGitOutput(top, [
-          'diff',
-          '--name-only',
-          '--no-renames',
-          '--no-relative',
-          '-z',
-          parent,
-          sha,
-        ])
-      : fullGitOutput(top, [
-          'diff-tree',
-          '-r',
-          '--root',
-          '--no-commit-id',
-          '--name-only',
-          '-z',
-          sha,
-        ]);
-    for (const path of (listed ?? '').split('\0')) {
+      ? gitText(top, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', parent, sha])
+      : gitText(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha]);
+    for (const path of listed.split('\0')) {
       if (path !== '') {
         paths.add(path);
       }
@@ -404,7 +380,7 @@ function checkAfterCommit(
   failures: string[],
   notices: string[],
 ) {
-  const touched = guarded(notices, () => changedPaths(top, commits));
+  const touched = tryRead(() => changedPaths(top, commits));
   const candidates = directories.filter(
     (directory) =>
       hookEnabled(top, directory) &&

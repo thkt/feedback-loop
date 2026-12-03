@@ -47,19 +47,22 @@ function errorMessage(error) {
 }
 var bufferLimit = 64 * 1024 * 1024;
 var gitError = (args, stderr) => new Error(`git ${args.join(" ")} failed: ${stderr}`);
-function gitSync(cwd, args, options) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+function gitSync(cwd, args, env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
 }
 function gitText(cwd, args) {
-  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  const result = gitSync(cwd, args);
+  if (result.error !== undefined) {
+    throw gitError(args, result.error.message);
+  }
   if (result.status !== 0) {
     throw gitError(args, result.stderr);
   }
   return result.stdout;
 }
 function gitOutput(root, args, env) {
-  const result = gitSync(root, args, { env });
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 import assert2 from "node:assert/strict";
 import { existsSync as existsSync3, readdirSync, realpathSync } from "node:fs";
@@ -236,15 +239,8 @@ ${shortenedOutput(output, root, manager)}`);
 function isEntry(value) {
   return isRecord(value) && typeof value.sha === "string" && typeof value.selector === "string" && typeof value.action === "string";
 }
-function fullGitOutput(top, args) {
-  const result = spawnSync2("git", args, { cwd: top, encoding: "utf8", maxBuffer: outputLimit });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  return result.status === 0 ? result.stdout : undefined;
-}
 function reflogEntries(top) {
-  const listed = fullGitOutput(top, [
+  const listed = gitOutput(top, [
     "reflog",
     "show",
     "--date=raw",
@@ -413,24 +409,8 @@ function changedPaths(top, commits) {
   const paths = new Set;
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ["rev-parse", "--verify", "--quiet", `${sha}^1`]);
-    const listed = parent ? fullGitOutput(top, [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "--no-relative",
-      "-z",
-      parent,
-      sha
-    ]) : fullGitOutput(top, [
-      "diff-tree",
-      "-r",
-      "--root",
-      "--no-commit-id",
-      "--name-only",
-      "-z",
-      sha
-    ]);
-    for (const path of (listed ?? "").split("\x00")) {
+    const listed = parent ? gitText(top, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, sha]) : gitText(top, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha]);
+    for (const path of listed.split("\x00")) {
       if (path !== "") {
         paths.add(path);
       }
@@ -442,7 +422,7 @@ function touches(paths, directory) {
   return directory === "." ? paths.size > 0 : [...paths].some((path) => path.startsWith(`${directory}/`));
 }
 function checkAfterCommit(session, top, directories, commits, failures, notices) {
-  const touched = guarded(notices, () => changedPaths(top, commits));
+  const touched = tryRead(() => changedPaths(top, commits));
   const candidates = directories.filter((directory) => hookEnabled(top, directory) && (touched === undefined || touches(touched, directory) || hasStatus(top, directory)));
   if (candidates.length === 0) {
     return;

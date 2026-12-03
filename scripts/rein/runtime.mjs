@@ -89,19 +89,22 @@ function sha256(body) {
 }
 var bufferLimit = 64 * 1024 * 1024;
 var gitError = (args, stderr) => new Error(`git ${args.join(" ")} failed: ${stderr}`);
-function gitSync(cwd, args, options) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", ...options });
+function gitSync(cwd, args, env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
 }
 function gitText(cwd, args) {
-  const result = gitSync(cwd, args, { maxBuffer: bufferLimit });
+  const result = gitSync(cwd, args);
+  if (result.error !== undefined) {
+    throw gitError(args, result.error.message);
+  }
   if (result.status !== 0) {
     throw gitError(args, result.stderr);
   }
   return result.stdout;
 }
 function gitOutput(root, args, env) {
-  const result = gitSync(root, args, { env });
-  return result.status === 0 ? result.stdout.trim() : undefined;
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 function resolveCommit(root, ref, subject) {
   const unreadable = `${subject}をGitのcommitとして読めません: ${ref}`;
