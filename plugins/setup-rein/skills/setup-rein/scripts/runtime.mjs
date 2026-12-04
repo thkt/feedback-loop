@@ -816,7 +816,12 @@ function worktreeEntries(root, top) {
   const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const listed = (gitOutput(root, ["worktree", "list", "--porcelain"]) ?? "").split(`
 `).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
-  const candidates = [...common === undefined ? [] : [dirname4(common)], ...listed];
+  const submoduleTop = common === undefined ? undefined : gitOutput(common, ["rev-parse", "--show-toplevel"]);
+  const candidates = [
+    ...common === undefined ? [] : [dirname4(common)],
+    ...submoduleTop === undefined ? [] : [submoduleTop],
+    ...listed
+  ];
   const resolved = candidates.map((candidate) => tryRead(() => realpathSync2(candidate)));
   const others = new Set(resolved.filter((path) => path !== undefined));
   others.delete(top);
