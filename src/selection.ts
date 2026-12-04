@@ -31,6 +31,7 @@ type Reachability = {
 type Source = {
   // 変更によらず全qualityを実行する理由。依存記録を使えない場合などに渡す。
   fullRunReason?: string;
+  failing?: Set<string>;
   // 照会を省いたときはundefinedを返し、到達先なしの判定もしません。
   reach: (changes: Change[], fullRunKnown: boolean) => Promise<Reachability | undefined>;
 };
@@ -92,7 +93,7 @@ export async function selectQuality(ctx: TestContext, source: Source) {
     assuranceReach: new Array<string>(),
     verified: new Array<string>(),
   };
-  if (onlyMutants) {
+  if (onlyMutants && !source.failing?.size) {
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: 'exempt' as const, ...exempt };
   }

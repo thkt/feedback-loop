@@ -157,7 +157,7 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
       await unlink(join(f.repo, 'new-input.txt'));
       const repaired = expectSuccess(run(f, ['run', 'check:affected']));
       expect(repaired.output).toContain(passedLine('a'));
-      expect(repaired.output).not.toContain(passedLine('b'));
+      expect(repaired.output).toContain(passedLine('b'));
       expect(repaired.output).not.toContain(passedLine('c'));
       expect(repaired.output).not.toContain('quality全件の理由:');
     },

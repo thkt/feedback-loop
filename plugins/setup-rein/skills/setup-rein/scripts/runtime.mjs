@@ -633,7 +633,7 @@ async function selectQuality(ctx, source) {
     assuranceReach: new Array,
     verified: new Array
   };
-  if (onlyMutants) {
+  if (onlyMutants && !source.failing?.size) {
     exempt.mutantsRecord.push(mutantsRecordFile);
     return { kind: "exempt", ...exempt };
   }
@@ -794,11 +794,12 @@ function readDependencyRecords(root, relocate) {
     for (const [file, value] of Object.entries(parsed.tests)) {
       assertObject(value);
       assert6(typeof value.basis === "string");
+      assert6(value.failed === undefined || value.failed === true);
       let inputs = stringRecord(value.inputs);
       if (relocate) {
         inputs = Object.fromEntries(Object.entries(inputs).map(([key, digest]) => [relocate(key), digest]));
       }
-      entries.set(file, { basis: value.basis, inputs });
+      entries.set(file, { basis: value.basis, inputs, ...value.failed ? { failed: true } : {} });
     }
     return { kind: "valid", entries };
   } catch {
@@ -942,6 +943,7 @@ function openRecords(root, current, testFiles) {
   const seed = loaded.kind === "valid" ? loaded.entries : new Map;
   const sources = loaded.kind === "missing" ? worktreeEntries(root, workspace.top) : [seed];
   const previous = new Map;
+  const failing = new Set;
   const inDiff = new Set(current.changed);
   let stale = 0;
   for (const file of new Set(testFiles)) {
@@ -950,12 +952,16 @@ function openRecords(root, current, testFiles) {
     if (first !== undefined) {
       seed.set(file, first);
       previous.set(file, new Set(Object.keys(first.inputs)));
+      if (first.failed) {
+        failing.add(file);
+      }
     } else if (found.length > 0) {
       stale++;
     }
   }
   return {
     previous,
+    failing,
     stale,
     fullRunReason: loaded.kind === "rejected" ? loaded.reason : previous.size > 0 ? undefined : stale > 0 ? staleRecords : noRecords,
     top: workspace.top,
@@ -971,15 +977,23 @@ function openRecords(root, current, testFiles) {
       }
       const entries = new Map(seed);
       const during = changedAfterRun === undefined ? undefined : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
-      for (const [file, inputs] of updates) {
-        if (inputs === "keep") {
+      const savedEntry = ({ inputs, failed }) => {
+        const paths = [...inputs].sort();
+        if (!settled || during === undefined || paths.some(during)) {
+          return;
+        }
+        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
+        return hashed && { basis, inputs: hashed, ...failed ? { failed: true } : {} };
+      };
+      for (const [file, update] of updates) {
+        if (update === "keep") {
           continue;
         }
-        const hashed = settled && inputs !== "drop" && during !== undefined && ![...inputs].some(during) ? tryRead(() => Object.fromEntries([...inputs].sort().map((path) => [path, hash(path)]))) : undefined;
-        if (hashed === undefined) {
+        const entry = update === "drop" ? undefined : savedEntry(update);
+        if (entry === undefined) {
           entries.delete(file);
         } else {
-          entries.set(file, { basis, inputs: hashed });
+          entries.set(file, entry);
         }
       }
       saveRecordFile(root, "records.json", {
@@ -1117,9 +1131,10 @@ function batchRecorder({ root, config }, previous) {
       }
       const result = results.get(file);
       if (!result || result.failed) {
-        return previous.get(file)?.union(modules) ?? "drop";
+        const inputs = previous.get(file)?.union(modules);
+        return inputs === undefined ? "drop" : { inputs, failed: true };
       }
-      return result.passed > 0 && (allowSkipped || result.skipped === 0) ? modules : "drop";
+      return result.passed > 0 && (allowSkipped || result.skipped === 0) ? { inputs: modules, failed: false } : "drop";
     };
     candidates.forEach((file) => states.set(file, update(file)));
     return true;
@@ -1137,9 +1152,10 @@ async function changedAfterRun(root, comparison) {
     return;
   }
 }
-function selectBunQuality(ctx, previous, fullRunReason) {
+function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = {}) {
   return selectQuality(ctx, {
     fullRunReason,
+    failing,
     async reach(changes) {
       const mapped = new Set(changes.flatMap(({ targets }) => targets));
       const reached = new Map(changes.map(({ path }) => [path, new Array]));
@@ -1148,9 +1164,11 @@ function selectBunQuality(ctx, previous, fullRunReason) {
           reached.get(path)?.push(file);
         }
       }
+      const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
       return {
         reached,
-        unrecorded: ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file))
+        unrecorded,
+        always: [...unrecorded, ...ctx.quality.filter((file) => failing.has(file))]
       };
     }
   });
@@ -1162,8 +1180,8 @@ async function runBunTests(ctx) {
     ...ctx.changes,
     outside: [...ctx.changes.outside, ...await untrackedOutsideRoot(root)]
   }, quality);
-  const { previous, stale } = records;
-  const selected = await selectBunQuality(ctx, previous, records.fullRunReason);
+  const { previous, failing, stale, fullRunReason } = records;
+  const selected = await selectBunQuality(ctx, previous, { fullRunReason, failing });
   return runSelection(selected, async (ready) => {
     if (ready.kind === "some" && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
