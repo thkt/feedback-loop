@@ -26,7 +26,7 @@ import { gitOutput, gitText } from './git.ts';
 import { writePlaced } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 
-type Entry = { basis: string; inputs: Record<string, string> };
+type Entry = { basis: string; inputs: Record<string, string>; failed?: true };
 type DependencyRecords =
   | { kind: 'missing' }
   | { kind: 'rejected'; reason: string; error?: unknown }
@@ -35,7 +35,7 @@ type DependencyRecords =
 export type RecordChanges = Pick<AffectedChanges, 'changed' | 'outside' | 'ancestorLockfiles'>;
 export type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
 // keep は以前の値を保持し、drop は削除する。入力集合はバッチの結果を採用できるときだけ保存する。
-export type FileUpdate = 'keep' | 'drop' | Set<string>;
+export type FileUpdate = 'keep' | 'drop' | { inputs: Set<string>; failed: boolean };
 type ListingKind = 'list' | 'tree';
 
 const recordsDirectoryName = '.rein-records';
@@ -100,13 +100,14 @@ function readDependencyRecords(
     for (const [file, value] of Object.entries(parsed.tests)) {
       assertObject(value);
       assert(typeof value.basis === 'string');
+      assert(value.failed === undefined || value.failed === true);
       let inputs = stringRecord(value.inputs);
       if (relocate) {
         inputs = Object.fromEntries(
           Object.entries(inputs).map(([key, digest]) => [relocate(key), digest]),
         );
       }
-      entries.set(file, { basis: value.basis, inputs });
+      entries.set(file, { basis: value.basis, inputs, ...(value.failed ? { failed: true } : {}) });
     }
     return { kind: 'valid', entries };
   } catch {
@@ -293,6 +294,7 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
   const seed = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
   const sources = loaded.kind === 'missing' ? worktreeEntries(root, workspace.top) : [seed];
   const previous = new Map<string, Set<string>>();
+  const failing = new Set<string>();
   const inDiff = new Set(current.changed);
   let stale = 0;
   for (const file of new Set(testFiles)) {
@@ -307,12 +309,16 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
     if (first !== undefined) {
       seed.set(file, first);
       previous.set(file, new Set(Object.keys(first.inputs)));
+      if (first.failed) {
+        failing.add(file);
+      }
     } else if (found.length > 0) {
       stale++;
     }
   }
   return {
     previous,
+    failing,
     stale,
     fullRunReason:
       loaded.kind === 'rejected'
@@ -343,20 +349,23 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         changedAfterRun === undefined
           ? undefined
           : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
-      for (const [file, inputs] of updates) {
-        if (inputs === 'keep') {
+      const savedEntry = ({ inputs, failed }: Exclude<FileUpdate, 'keep' | 'drop'>) => {
+        const paths = [...inputs].sort();
+        if (!settled || during === undefined || paths.some(during)) {
+          return undefined;
+        }
+        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
+        return hashed && { basis, inputs: hashed, ...(failed ? { failed: true as const } : {}) };
+      };
+      for (const [file, update] of updates) {
+        if (update === 'keep') {
           continue;
         }
-        const hashed =
-          settled && inputs !== 'drop' && during !== undefined && ![...inputs].some(during)
-            ? tryRead(() =>
-                Object.fromEntries([...inputs].sort().map((path) => [path, hash(path)])),
-              )
-            : undefined;
-        if (hashed === undefined) {
+        const entry = update === 'drop' ? undefined : savedEntry(update);
+        if (entry === undefined) {
           entries.delete(file);
         } else {
-          entries.set(file, { basis, inputs: hashed });
+          entries.set(file, entry);
         }
       }
       saveRecordFile(root, 'records.json', {

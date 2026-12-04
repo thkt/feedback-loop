@@ -72,9 +72,12 @@ function batchRecorder(
       }
       const result = results.get(file);
       if (!result || result.failed) {
-        return previous.get(file)?.union(modules) ?? 'drop';
+        const inputs = previous.get(file)?.union(modules);
+        return inputs === undefined ? 'drop' : { inputs, failed: true };
       }
-      return result.passed > 0 && (allowSkipped || result.skipped === 0) ? modules : 'drop';
+      return result.passed > 0 && (allowSkipped || result.skipped === 0)
+        ? { inputs: modules, failed: false }
+        : 'drop';
     };
     candidates.forEach((file) => states.set(file, update(file)));
     return true;
@@ -97,10 +100,11 @@ async function changedAfterRun(root: string, comparison: string) {
 export function selectBunQuality(
   ctx: TestContext,
   previous: Map<string, Set<string>>,
-  fullRunReason?: string,
+  { fullRunReason, failing = new Set() }: { fullRunReason?: string; failing?: Set<string> } = {},
 ) {
   return selectQuality(ctx, {
     fullRunReason,
+    failing,
     async reach(changes) {
       // selectQualityは直接の対応先も選ぶ。記録も直接の対応もないテストだけを常に選ぶ。
       const mapped = new Set(changes.flatMap(({ targets }) => targets));
@@ -110,10 +114,12 @@ export function selectBunQuality(
           reached.get(path)?.push(file);
         }
       }
+      // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
+      const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
       return {
         reached,
-        // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
-        unrecorded: ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file)),
+        unrecorded,
+        always: [...unrecorded, ...ctx.quality.filter((file) => failing.has(file))],
       };
     },
   });
@@ -130,8 +136,8 @@ export async function runBunTests(ctx: TestContext) {
     },
     quality,
   );
-  const { previous, stale } = records;
-  const selected = await selectBunQuality(ctx, previous, records.fullRunReason);
+  const { previous, failing, stale, fullRunReason } = records;
+  const selected = await selectBunQuality(ctx, previous, { fullRunReason, failing });
   return runSelection(selected, async (ready) => {
     if (ready.kind === 'some' && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
