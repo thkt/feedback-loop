@@ -2,7 +2,7 @@ import { installedDirectory } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AffectedChanges } from './changes.ts';
+import { fullVariable, type AffectedChanges } from './changes.ts';
 import type { Run } from './command.ts';
 import { matchesAny, isAssurance, mappedTests, mutantsRecordFile } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
@@ -15,6 +15,8 @@ export type TestContext = {
   changes: AffectedChanges;
   run: Run;
   verified: Set<string>;
+  // 実行時に全qualityの実行を指定したか。指定は、変更とBunの依存記録の有無によらず全件にする。
+  full: boolean;
 };
 
 type Change = { path: string; targets: string[] };
@@ -62,6 +64,24 @@ function classifyInputs({ root, quality, changes, config, verified }: TestContex
 
 export async function selectQuality(ctx: TestContext, source: Source) {
   const { config, quality, changes: affected, verified } = ctx;
+  if (ctx.full) {
+    const reasons = {
+      inputs: new Array<string>(),
+      deleted: new Array<string>(),
+      unreached: new Array<string>(),
+      untracked: new Array<string>(),
+      record: `${fullVariable}の指定`,
+      reachConfirmed: false,
+    };
+    return {
+      kind: 'all' as const,
+      reasons,
+      files: quality,
+      assuranceReach: new Array<string>(),
+      verified: new Array<string>(),
+      ignoredButUsed: new Array<string>(),
+    };
+  }
   const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
   // qualityに届かなかった変更に、宣言された変更、assuranceのテストファイル、assuranceにしか届かない変更があったか。
   // qualityに届いた変更は、宣言やassuranceであっても選択に使います。

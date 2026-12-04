@@ -1,14 +1,19 @@
 import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
+import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  cliConfig,
+  cliFiles,
   config,
   files,
   fixture,
   header,
   installed,
   installedFixture,
+  recordFile,
   run,
 } from './support/rein-batch.ts';
 
@@ -412,3 +417,109 @@ test('作業用ディレクトリの変更も未知入力として全qualityを�
     expect(result.output).toContain(passedLine('b'));
   });
 });
+
+const fullReason = 'quality全件の理由: REIN_FULLの指定';
+
+function lineStartingWith(output: string, prefix: string) {
+  return output.split('\n').find((line) => line.startsWith(prefix));
+}
+
+function fullReasonLine(output: string) {
+  return lineStartingWith(output, 'quality全件の理由:');
+}
+
+test('REIN_FULL=1なら、依存記録が無くpackage.jsonを変えていても、全件の理由をREIN_FULLの指定だけにして全qualityを実行し、テストへ変数を渡さない', async () => {
+  await installedFixture(
+    {
+      ...selection,
+      'test/env.test.ts': `${header}test('env', () => console.log('REIN_FULL_IN_TEST=' + String(process.env.REIN_FULL)));\n`,
+    },
+    async (f) => {
+      await appendFile(join(f.repo, 'package.json'), '\n');
+      expect(existsSync(recordFile(f.repo))).toBe(false);
+      const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
+      expect(fullReasonLine(result.output)).toBe(fullReason);
+      expectOutputToContain(
+        result,
+        'IMPORT_RAN',
+        'FILE_RAN',
+        'UNRELATED_RAN',
+        'REIN_FULL_IN_TEST=undefined',
+        'quality選択: 4件',
+      );
+      expect(lineStartingWith(result.output, '実行: ')).toContain(
+        '再実行: REIN_FULL=1 bun run check:affected',
+      );
+
+      const based = expectSuccess(
+        run(f, ['run', 'check:affected'], { REIN_FULL: '1', REIN_BASE: 'HEAD' }),
+      );
+      expect(fullReasonLine(based.output)).toBe(fullReason);
+      expect(lineStartingWith(based.output, '実行: ')).toContain(
+        '再実行: REIN_FULL=1 REIN_BASE=HEAD bun run check:affected',
+      );
+    },
+  );
+}, 60000);
+
+const exemptFiles = {
+  ...cliFiles,
+  '.rein.json': JSON.stringify({ ...cliConfig, ignoredChanges: ['docs/**'] }),
+};
+
+for (const { name, change } of [
+  { name: '変更が無い', change: async () => {} },
+  {
+    name: 'ignoredChangesに当たる変更だけの',
+    change: async (repo: string) => {
+      await mkdir(join(repo, 'docs'));
+      await writeFile(join(repo, 'docs/note.md'), 'memo\n');
+    },
+  },
+  {
+    name: '壊し方の記録ファイルだけの',
+    change: (repo: string) =>
+      writeFile(
+        join(repo, 'mutator.accepted.json'),
+        JSON.stringify({ k1x2y3: { reason: '理由' } }),
+      ),
+  },
+  {
+    name: 'assuranceのテストファイルだけの',
+    change: (repo: string) => appendFile(join(repo, 'test/assurance.test.ts'), '\n'),
+  },
+]) {
+  test(`${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
+    await installedFixture(exemptFiles, async (f) => {
+      await change(f.repo);
+      const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
+      expect(fullReasonLine(result.output)).toBe(fullReason);
+      expectOutputToContain(result, 'QUALITY_A', 'QUALITY_B', 'quality選択: 2件');
+      expect(result.output).not.toContain('ASSURANCE_RAN');
+    });
+  }, 60000);
+}
+
+for (const value of ['true', '0', 'yes']) {
+  test(`REIN_FULLが「${value}」なら、診断を表示してテストを走らせずに止まる`, async () => {
+    await installedFixture(selection, async (f) => {
+      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+      const result = expectFailure(run(f, ['run', 'check:affected'], { REIN_FULL: value }));
+      expect(result.output).toContain(`REIN_FULLに指定できる値は1だけです: ${value}`);
+      expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
+    });
+  }, 60000);
+}
+
+for (const value of ['', '  ']) {
+  test(`REIN_FULLが${JSON.stringify(value)}なら、指定なしと同じく変更に関わるqualityだけを実行する`, async () => {
+    await installedFixture(selection, async (f) => {
+      await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt');
+      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+      const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: value }));
+      expect(result.output).toContain('IMPORT_RAN');
+      expect(result.output).toContain('quality選択: 1');
+      expectNoUnrelated(result.output);
+    });
+  }, 60000);
+}
