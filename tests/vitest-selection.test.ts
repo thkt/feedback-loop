@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { mutatorVersion, skillSetup } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
@@ -1024,3 +1024,66 @@ test('Vitestはpackage.jsonを変えた全件の実行が失敗したら、同�
     expect(second.output.split('\n')).toContain(packageReason);
   });
 }, 120000);
+
+const fullReason = 'quality全件の理由: REIN_FULLの指定';
+
+function fullReasonLine(output: string) {
+  return output.split('\n').find((line) => line.startsWith('quality全件の理由:'));
+}
+
+function fullEnv(f: Fixture) {
+  return { ...baseEnv(f), REIN_FULL: '1' };
+}
+
+test('VitestはREIN_FULL=1なら、package.jsonを変えていても、全件の理由をREIN_FULLの指定だけにして全qualityを実行し、テストへ変数を渡さない', async () => {
+  await configuredFixture(
+    {
+      ...files,
+      'test/env.test.ts': `import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'vitest';
+test('env', () => {
+  writeFileSync(join(process.env.RAN_DIR, 'env-' + String(process.env.REIN_FULL)), '');
+});
+`,
+    },
+    async (f) => {
+      await appendFile(join(f.repo, 'package.json'), '\n');
+      const result = expectSuccess(await runAffected(f, fullEnv(f)));
+      expect(fullReasonLine(result.output)).toBe(fullReason);
+      expect(result.ran, result.output).toEqual([...allQuality, 'env-undefined'].toSorted());
+    },
+  );
+}, 120000);
+
+for (const { name, change } of [
+  { name: '変更が無い', change: async () => {} },
+  {
+    name: 'ignoredChangesに当たる変更だけの',
+    change: async (repo: string) => {
+      await mkdir(join(repo, 'docs'));
+      await writeFile(join(repo, 'docs/note.md'), 'memo\n');
+    },
+  },
+  {
+    name: '壊し方の記録ファイルだけの',
+    change: (repo: string) =>
+      writeFile(
+        join(repo, 'mutator.accepted.json'),
+        JSON.stringify({ k1x2y3: { reason: '理由' } }),
+      ),
+  },
+  {
+    name: 'assuranceのテストファイルだけの',
+    change: (repo: string) => appendFile(join(repo, 'test/assurance.test.ts'), '\n'),
+  },
+]) {
+  test(`Vitestは${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
+    await configuredFixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
+      await change(f.repo);
+      const result = expectSuccess(await runAffected(f, fullEnv(f)));
+      expect(fullReasonLine(result.output)).toBe(fullReason);
+      expect(result.ran, result.output).toEqual(allQuality);
+    });
+  }, 120000);
+}

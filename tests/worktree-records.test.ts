@@ -111,6 +111,18 @@ test('テストの読んだファイルの中身が2つのworktreeで違い、�
   });
 }, 60000);
 
+test('変更の無いcheckoutでREIN_FULL=1の実行が成功した後、足したworktreeの最初の実行は、変更が届くqualityだけを選ぶ', async () => {
+  await installedFixture(worktreeFiles, async (f) => {
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    const seeded = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
+    expect(seeded.output).toContain('quality選択: 3件');
+
+    const second = addWorktree(f);
+    await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
+    expectOnlyA(affected(second));
+  });
+}, 60000);
+
 async function submoduleFixture(body: (sub: Fixture, second: Fixture) => Promise<void>) {
   await installedFixture(worktreeFiles, async (f) => {
     const root = dirname(f.repo);

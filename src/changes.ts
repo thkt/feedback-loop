@@ -52,6 +52,23 @@ export function runtimeBase(option: string | undefined): RuntimeBase | undefined
   return { ref, from: 'environment' };
 }
 
+/** 変更によらず全qualityを実行する指定の環境変数。REIN_BASEと同じく、package managerによらず届く。 */
+export const fullVariable = 'REIN_FULL';
+
+/**
+ * 環境変数から、変更によらず全qualityを実行する指定を読む。起動するコマンドへ引き継がないよう、読んだら消す。
+ * 空と空白だけの値は指定なしとし、1以外の値は書き損じとして止める。
+ */
+export function runtimeFull(): boolean {
+  const value = process.env[fullVariable]?.trim();
+  delete process.env[fullVariable];
+  if (!value) {
+    return false;
+  }
+  assert(value === '1', `${fullVariable}に指定できる値は1だけです: ${value}`);
+  return true;
+}
+
 // subjectは診断に書く参照の出どころ、runtimeは表示に添える出どころである。
 const runtimeSources = {
   option: { subject: '--baseに指定した参照', runtime: '実行時の指定' },

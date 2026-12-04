@@ -54,7 +54,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 3. 設定変更後の全qualityを成功させる。次にqualityが読み込み、`globalChanges`に当たらないソースを1つだけ、テストが通る範囲で変更する。`check:affected`で関連するqualityだけが選ばれることを確認する。Bunで記録がなく全件になった場合は、成功後に同じブランチ・同じ差分で再実行する。比較元の参照は動かさず、確認用の変更を元に戻す。
 4. 導入先で普段使う環境で、採用した検査に小さな既知の違反を入れる。エージェントが診断を読んで直し、`check:feedback`を全段通せることを確認する。Codexでは普段使うサンドボックスで行い、外部接続などで止まった段は未完了として報告する。
 
-commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`REIN_BASE=HEAD npm run check:feedback`を使う。
+commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`REIN_BASE=HEAD npm run check:feedback`を使う。変更によらず全qualityを実行するには`REIN_FULL=1 npm run check:affected`を使う。変更が無いときも全qualityを実行する。受け付ける値は`1`だけで、ほかの値では診断を表示してテストの前に止まる。`REIN_FULL=1 REIN_BASE=HEAD npm run check:affected`のように、`REIN_BASE`と一緒に指定できる。
 
 ## エージェントへの指示と引き継ぎ
 

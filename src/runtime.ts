@@ -4,7 +4,14 @@ import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { affectedChanges, baseVariable, comparisonBase, runtimeBase } from './changes.ts';
+import {
+  affectedChanges,
+  baseVariable,
+  comparisonBase,
+  fullVariable,
+  runtimeBase,
+  runtimeFull,
+} from './changes.ts';
 import type { ComparisonBase, RuntimeBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
@@ -186,10 +193,15 @@ function* batches(files: string[]) {
 }
 
 // 引数を検証してから環境の比較元を消費する。再実行の案内とGitには同じ指定を使う。
-function comparisonRun(root: string, operation: 'changed' | 'affected', option?: string) {
+function comparisonRun(
+  root: string,
+  operation: 'changed' | 'affected',
+  option?: string,
+  full = false,
+) {
   const specified = runtimeBase(option);
   const options = operation === 'affected' && option !== undefined ? ['--base', option] : [];
-  const run = runnerFor(root, operation, options, specified);
+  const run = runnerFor(root, operation, options, specified, full);
   const config = readConfig(root);
   return { run, config, base: comparisonBase(root, config, specified) };
 }
@@ -240,7 +252,9 @@ function settledValue<T>(result: PromiseSettledResult<T>) {
 }
 
 async function affected(root: string, args: string[]) {
-  const { run, config, base } = comparisonRun(root, 'affected', baseOverride(args));
+  const option = baseOverride(args);
+  const full = runtimeFull();
+  const { run, config, base } = comparisonRun(root, 'affected', option, full);
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, targetPackageManager),
@@ -253,7 +267,7 @@ async function affected(root: string, args: string[]) {
   console.log(`quality候補: ${quality.length}件（全体checkではありません）`);
   // Vitestは外の変更からもテストへ届くため、届くかどうかを選択の後に判定します。
   assert(
-    changed.length > 0 || (config.runner === 'vitest' && outside.length > 0),
+    full || changed.length > 0 || (config.runner === 'vitest' && outside.length > 0),
     '変更なし: テストを実行しません',
   );
   assert(quality.length > 0, '候補0件: qualityがありません');
@@ -275,6 +289,7 @@ async function affected(root: string, args: string[]) {
     changes,
     run,
     verified: verified.unchanged,
+    full,
   });
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
@@ -337,11 +352,18 @@ function reportMutation(report: MutationReport | KeyReport) {
   }
 }
 
-// 再実行の案内を添えて、コマンドの実行部を作る。optionsとspecifiedは実行時の指定で、同じ指定で再実行できる形で足す。
-function runnerFor(root: string, operation: Operation, options: string[], specified?: RuntimeBase) {
-  // 環境変数で指定した比較元は、再実行の案内の先頭に同じ指定を付ける。
+// 再実行の案内を添えて、コマンドの実行部を作る。options、specified、fullは実行時の指定で、同じ指定で再実行できる形で足す。
+function runnerFor(
+  root: string,
+  operation: Operation,
+  options: string[],
+  specified?: RuntimeBase,
+  full = false,
+) {
+  // 環境変数で指定した全件の実行と比較元は、再実行の案内の先頭に同じ指定を付ける。
   const assignment =
-    specified?.from === 'environment' ? `${baseVariable}=${shellQuote(specified.ref)} ` : '';
+    (full ? `${fullVariable}=1 ` : '') +
+    (specified?.from === 'environment' ? `${baseVariable}=${shellQuote(specified.ref)} ` : '');
   return commandRunner(
     fileURLToPath(import.meta.url),
     assignment + retryCommand(root, operation, options),

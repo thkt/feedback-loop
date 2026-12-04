@@ -297,6 +297,16 @@ function runtimeBase(option) {
   assert3(ref !== "", `${baseVariable}には参照を指定してください`);
   return { ref, from: "environment" };
 }
+var fullVariable = "REIN_FULL";
+function runtimeFull() {
+  const value = process.env[fullVariable]?.trim();
+  delete process.env[fullVariable];
+  if (!value) {
+    return false;
+  }
+  assert3(value === "1", `${fullVariable}に指定できる値は1だけです: ${value}`);
+  return true;
+}
 var runtimeSources = {
   option: { subject: "--baseに指定した参照", runtime: "実行時の指定" },
   environment: { subject: `${baseVariable}に指定した参照`, runtime: `${baseVariable}の指定` }
@@ -597,6 +607,24 @@ function classifyInputs({ root, quality, changes, config, verified }) {
 }
 async function selectQuality(ctx, source) {
   const { config, quality, changes: affected, verified } = ctx;
+  if (ctx.full) {
+    const reasons = {
+      inputs: new Array,
+      deleted: new Array,
+      unreached: new Array,
+      untracked: new Array,
+      record: `${fullVariable}の指定`,
+      reachConfirmed: false
+    };
+    return {
+      kind: "all",
+      reasons,
+      files: quality,
+      assuranceReach: new Array,
+      verified: new Array,
+      ignoredButUsed: new Array
+    };
+  }
   const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
   const exempt = {
     ignored: new Array,
@@ -2111,10 +2139,10 @@ function* batches(files) {
     yield batch;
   }
 }
-function comparisonRun(root, operation, option) {
+function comparisonRun(root, operation, option, full = false) {
   const specified = runtimeBase(option);
   const options = operation === "affected" && option !== undefined ? ["--base", option] : [];
-  const run = runnerFor(root, operation, options, specified);
+  const run = runnerFor(root, operation, options, specified, full);
   const config = readConfig(root);
   return { run, config, base: comparisonBase(root, config, specified) };
 }
@@ -2144,7 +2172,9 @@ function settledValue(result) {
   return result.value;
 }
 async function affected(root, args) {
-  const { run, config, base } = comparisonRun(root, "affected", baseOverride(args));
+  const option = baseOverride(args);
+  const full = runtimeFull();
+  const { run, config, base } = comparisonRun(root, "affected", option, full);
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, "__REIN_TARGET_PACKAGE_MANAGER__")
@@ -2154,7 +2184,7 @@ async function affected(root, args) {
   const { changed, outside } = changes;
   showBase(base);
   console.log(`quality候補: ${quality.length}件（全体checkではありません）`);
-  assert13(changed.length > 0 || config.runner === "vitest" && outside.length > 0, "変更なし: テストを実行しません");
+  assert13(full || changed.length > 0 || config.runner === "vitest" && outside.length > 0, "変更なし: テストを実行しません");
   assert13(quality.length > 0, "候補0件: qualityがありません");
   if (config.prepare.length > 0) {
     await run(config.prepare);
@@ -2171,7 +2201,8 @@ async function affected(root, args) {
     quality,
     changes,
     run,
-    verified: verified.unchanged
+    verified: verified.unchanged,
+    full
   });
   assert13(outcome.kind !== "none", "変更なし: テストを実行しません");
   if (outcome.kind === "ran") {
@@ -2220,8 +2251,8 @@ function reportMutation(report) {
     console.error(`テストをすり抜けた壊し方は0件です（時間切れ${report.timedOut.length}件）`);
   }
 }
-function runnerFor(root, operation, options, specified) {
-  const assignment = specified?.from === "environment" ? `${baseVariable}=${shellQuote(specified.ref)} ` : "";
+function runnerFor(root, operation, options, specified, full = false) {
+  const assignment = (full ? `${fullVariable}=1 ` : "") + (specified?.from === "environment" ? `${baseVariable}=${shellQuote(specified.ref)} ` : "");
   return commandRunner(fileURLToPath2(import.meta.url), assignment + retryCommand(root, operation, options));
 }
 var operations = {

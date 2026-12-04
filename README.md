@@ -84,6 +84,22 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 | `check:affected` | Git の変更と依存関係（Bun では依存記録、Vitest では import のつながり）から、影響を受ける quality テストだけを実行する。影響範囲を特定できない変更では全 quality を実行し、理由を表示する |
 | `check:classification` | テストの収集範囲と assurance の指定を検査する。`check:affected`の実行前にも同じ検査を行う |
 
+### worktree を足して作業する Bun テストの repo
+
+新しい worktree の`check:affected`は同じ repo のほかの checkout にある依存記録を使い、変更が届く quality だけを実行します。どの checkout にも依存記録が無いと、worktree の最初の`check:affected`は全 quality を実行します。
+
+依存記録は main checkout で次のコマンドを実行すると作れます。`REIN_FULL=1`を付けた`check:affected`は、変更が無くても全 quality を実行し、成功すると依存記録を保存します。npm や pnpm の repo では、`bun run`をその package manager の`run`に置き換えます。
+
+```sh
+REIN_FULL=1 bun run check:affected
+```
+
+次のどれかに当たったら、main checkout で同じコマンドを流し直します。依存記録は自動では作り直されません。
+
+- `package.json`、`.rein.json`、`bunfig.toml`、lockfile、`scripts/rein/`のどれかを変えた
+- Bun か Node の版を変えた
+- worktree で全 quality の実行が続く
+
 ### `check:feedback`の実行が漏れるとき
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
