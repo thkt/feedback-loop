@@ -45,6 +45,8 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 
 手で変更した生成物を確認し、Gitで戻せない未追跡の内容を先に保存する。`apply --update --repo /absolute/project`を実行し、表示されたpackage scriptsの差分を確認する。新たにmutationを接続する場合は現在の`check:feedback`を`--feedback-command`に渡して`apply`を実行する。
 
+プラグインの更新で同梱のhookが変わると、Codexはそのhookの承認を求める。求められたら`/hooks`で承認し直すよう利用者に伝える。承認し直すまでhookは動かず、commitは検査されない。
+
 旧名`test:affected`を移す場合は、環境変数のラッパーごと値を`check:affected`に移し、旧名を消す。pre・postのscript、ほかのscriptsとCIからの呼び出し、globで一括実行する箇所も確認する。
 
 ## 導入したブランチで動作を確かめる

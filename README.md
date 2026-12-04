@@ -28,6 +28,8 @@ codex plugin marketplace add thkt/rein
 codex plugin add setup-rein@rein
 ```
 
+プラグインを入れたら、同梱の hook を Codex で承認します。CLI では`/hooks`を開きます。デスクトップアプリでは入力欄の「Review hooks」を選ぶか、「Settings > Hooks」を開きます。承認するまで hook は動かないので、エージェントの commit は`check:feedback`で検査されません。
+
 導入後は、対象 repo の Codex で`$setup-rein`を呼びます。動作確認は[導入手順](plugins/setup-rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)に従います。
 
 `improve-tests`スキルも、対象 repo の Codex で`$improve-tests`として呼べます。
@@ -55,6 +57,8 @@ codex plugin marketplace upgrade rein
 ```bash
 codex plugin add setup-rein@rein
 ```
+
+更新で hook の定義か同梱のスクリプトが変わると、Codex はその hook の承認を求めます。起動時に`/hooks`を開くよう警告が出たら、導入のときと同じ操作で承認し直します。承認し直すまで、hook は動きません。
 
 プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
 
@@ -120,11 +124,11 @@ REIN_FULL=1 bun run check:affected
 
 質問に答えるだけの応答や、commit を含まないコマンドでは、`check:feedback`は実行されません。
 
-`Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるもので、Claude Code 2.1.295 以降が必要です。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+`Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるものです。Claude Code では 2.1.295 以降が必要です。Codex でも`Bash`の前の hook が時間切れになるか異常終了すると、`Bash`は止まります。これは codex-cli 0.173.0 で実行して確かめた結果です。Codex の文書は`onFailure`を説明していません。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
 
 以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
 
-hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。Codex では`/hooks`で hook を承認します。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
+hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
 ## 開発
 
