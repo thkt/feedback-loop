@@ -173,7 +173,13 @@ function worktreeEntries(root: string, top: string): Map<string, Entry>[] {
     .split('\n')
     .filter((line) => line.startsWith('worktree '))
     .map((line) => line.slice('worktree '.length));
-  const candidates = [...(common === undefined ? [] : [dirname(common)]), ...listed];
+  const submoduleTop =
+    common === undefined ? undefined : gitOutput(common, ['rev-parse', '--show-toplevel']);
+  const candidates = [
+    ...(common === undefined ? [] : [dirname(common)]),
+    ...(submoduleTop === undefined ? [] : [submoduleTop]),
+    ...listed,
+  ];
   const resolved = candidates.map((candidate) => tryRead(() => realpathSync(candidate)));
   const others = new Set(resolved.filter((path) => path !== undefined));
   others.delete(top);

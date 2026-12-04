@@ -2,8 +2,8 @@ import { recordEveryQuality } from './support/quality-records.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { files, fixture, header, installed, installedFixture, run } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
@@ -108,6 +108,37 @@ test('テストの読んだファイルの中身が2つのworktreeで違い、�
     expect(result.output).toContain('C_RAN');
     expect(result.output).not.toContain('B_RAN');
     expect(result.output).toContain('quality選択: 2件');
+  });
+}, 60000);
+
+async function submoduleFixture(body: (sub: Fixture, second: Fixture) => Promise<void>) {
+  await installedFixture(worktreeFiles, async (f) => {
+    const root = dirname(f.repo);
+    const parent = join(root, 'parent');
+    await mkdir(parent);
+    git(parent, 'init', '-b', 'main');
+    git(parent, '-c', 'protocol.file.allow=always', 'submodule', 'add', f.repo, 'sub');
+    const sub = { ...f, repo: join(parent, 'sub') };
+    const second = { ...f, repo: join(root, 'second') };
+    git(sub.repo, 'worktree', 'add', '-b', 'second', second.repo);
+    await body(sub, second);
+  });
+}
+
+test('submoduleのmain checkoutで記録を作った後、submoduleに足したworktreeの最初の実行は、変更が届くqualityだけを選ぶ', async () => {
+  await submoduleFixture(async (sub, second) => {
+    await recordEveryQuality(sub, 'quality選択: 3件');
+    await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
+    expectOnlyA(affected(second));
+  });
+}, 60000);
+
+test('submoduleに足したworktreeで記録を作った後、記録を持たないsubmoduleのmain checkoutの実行は、変更が届くqualityだけを選ぶ', async () => {
+  await submoduleFixture(async (sub, second) => {
+    await recordEveryQuality(second, 'quality選択: 3件');
+    expect(existsSync(recordFile(sub.repo))).toBe(false);
+    await writeFile(join(sub.repo, 'src/input.ts'), 'export const value = 2;\n');
+    expectOnlyA(affected(sub));
   });
 }, 60000);
 
