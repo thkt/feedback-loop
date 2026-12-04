@@ -116,11 +116,7 @@ export function selectBunQuality(
       }
       // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
       const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
-      return {
-        reached,
-        unrecorded,
-        always: [...unrecorded, ...ctx.quality.filter((file) => failing.has(file))],
-      };
+      return { reached, unrecorded };
     },
   });
 }

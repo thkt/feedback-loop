@@ -85,12 +85,12 @@ assurance は、`setup-rein`スキルを実行したエージェントが内容�
 | コマンド | 役割 |
 | --- | --- |
 | `check:feedback` | 導入時に選んだ静的検査と`check:affected`をまとめた診断用コマンド。失敗時は非ゼロで終了する |
-| `check:affected` | Git の変更と依存関係（Bun では依存記録、Vitest では import のつながり）から、影響を受ける quality テストだけを実行する。影響範囲を特定できない変更では全 quality を実行し、理由を表示する |
+| `check:affected` | Git の変更と依存関係（Bun では依存記録、Vitest では import のつながり）から、影響を受ける quality テストを選んで実行する。Bun では前の実行で落ちた quality テストも通るまで毎回実行する。影響範囲を特定できない変更では全 quality を実行し、理由を表示する |
 | `check:classification` | テストの収集範囲と assurance の指定を検査する。`check:affected`の実行前にも同じ検査を行う |
 
 ### worktree を足して作業する Bun テストの repo
 
-新しい worktree の`check:affected`は同じ repo のほかの checkout にある依存記録を使い、変更が届く quality だけを実行します。どの checkout にも依存記録が無いと、worktree の最初の`check:affected`は全 quality を実行します。
+新しい worktree の`check:affected`は同じ repo のほかの checkout にある依存記録を使い、変更が届く quality と前の実行で落ちた quality を実行します。どの checkout にも依存記録が無いと、worktree の最初の`check:affected`は全 quality を実行します。
 
 依存記録は main checkout で次のコマンドを実行すると作れます。`REIN_FULL=1`を付けた`check:affected`は、変更が無くても全 quality を実行し、成功すると依存記録を保存します。npm や pnpm の repo では、`bun run`をその package manager の`run`に置き換えます。
 

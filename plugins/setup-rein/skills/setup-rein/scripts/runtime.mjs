@@ -640,7 +640,7 @@ async function selectQuality(ctx, source) {
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
   const { unrecorded = [], always = unrecorded, reached, reachesAssurance } = reachability ?? {};
-  const selected = new Set(always);
+  const selected = new Set([...always, ...source.failing ?? []]);
   const runnerTargets = (path) => reached?.get(path) ?? [];
   const record = source.fullRunReason;
   const reasons = {
@@ -1165,11 +1165,7 @@ function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = 
         }
       }
       const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
-      return {
-        reached,
-        unrecorded,
-        always: [...unrecorded, ...ctx.quality.filter((file) => failing.has(file))]
-      };
+      return { reached, unrecorded };
     }
   });
 }

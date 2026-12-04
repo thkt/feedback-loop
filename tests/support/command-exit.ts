@@ -8,6 +8,6 @@ export function expectSuccess<T extends CommandResult>(result: T): T {
 }
 
 export function expectFailure<T extends CommandResult>(result: T): T {
-  expect(result.code, result.output).not.toBe(0);
+  expect(result.code, result.output).toBe(1);
   return result;
 }
