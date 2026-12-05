@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { mutatorVersion } from './support/rein-skill.ts';
 import { commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
-import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { expectSuccess } from './support/command-exit.ts';
 
 function run(f: Fixture, args: string[]) {
   return runFeedback(
@@ -31,7 +31,16 @@ const source =
   "import type { Generated } from '../generated/value.ts';\nexport type Value = number;\nexport const value: Generated = 1;\n";
 const generated = 'export type Generated = number;\n';
 
-for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, feedback } of [
+for (const {
+  origin,
+  prefix,
+  failureTrace,
+  successTrace,
+  checkPrefix,
+  prepare,
+  feedback,
+  legacyExit,
+} of [
   {
     origin: 'package script',
     prefix: ['typecheck', 'legacy'],
@@ -40,6 +49,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
     checkPrefix: 'bun run typecheck && bun run check:legacy',
     prepare: [],
     feedback: 'bun run typecheck && bun run check:legacy && bun run check:affected',
+    legacyExit: 7,
   },
   {
     origin: '既存prepare',
@@ -49,6 +59,7 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
     checkPrefix: 'bun run prepare:tests',
     prepare: [process.execPath, 'run', 'prepare:tests'],
     feedback: 'bun run check:affected',
+    legacyExit: 1,
   },
 ]) {
   test(`Bunの型検査を${origin}から接続し、検査範囲と修正後の復帰を保つ`, async () => {
@@ -174,7 +185,8 @@ for (const { origin, prefix, failureTrace, successTrace, checkPrefix, prepare, f
 
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":false}\n');
         await writeFile(trace, '');
-        const legacyFailed = expectFailure(run(f, ['run', 'check:feedback']));
+        const legacyFailed = run(f, ['run', 'check:feedback']);
+        expect(legacyFailed.code, legacyFailed.output).toBe(legacyExit);
         expect(legacyFailed.output).toContain('LEGACY_PREPARE_DIAGNOSTIC');
         expect(await observations(f)).toEqual(prefix);
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":true}\n');

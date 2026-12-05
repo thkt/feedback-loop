@@ -219,6 +219,25 @@ test('落ちたqualityを壊した変更が比較元に入った後、壊し方�
   });
 });
 
+test('落ちたqualityを壊した変更が比較元に入った後、ignoredChangesに当たる変更だけでも落ちたqualityを選んで失敗する', async () => {
+  await seededFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }),
+      'docs/note.md': '# note\n',
+    },
+    async (f) => {
+      const result = expectFailure(
+        await commitBreakingChange(f, {}, ['docs/note.md', '# note\n\nchanged\n']),
+      );
+      expect(result.output).toContain(failedLine('a'));
+      expect(result.output).not.toContain(
+        '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません',
+      );
+    },
+  );
+});
+
 test('落ちたqualityが通ると、次からは届く変更があるときだけ選ぶ', async () => {
   await seededFixture(files, async (f) => {
     await commitBreakingChange(f);
@@ -247,6 +266,30 @@ test('--changedの実行で読み込み中に落ちたqualityは、壊した変�
       const result = expectFailure(await commitBreakingChange(f, { FAIL_D: '1' }));
       expectOutputToContain(result, 'LOAD_BROKEN', passedLine('d'));
       expect(result.output).not.toContain('選択したqualityが成功しました');
+    },
+  );
+});
+
+test('--changedの実行で読み込み中に落ちたqualityは記録を残し、変更を戻さない次の実行は届かないqualityを選ばずに失敗する', async () => {
+  await seededFixture(
+    {
+      ...files,
+      'src/other.ts': 'export const other = 1;\n',
+      'test/a.test.ts':
+        header +
+        "import { value } from '../src/input.ts'; if (value <= 0) throw new Error('LOAD_BROKEN'); test('a', () => expect(value).toBeGreaterThan(0));\n",
+      'test/d.test.ts':
+        header +
+        "import { other } from '../src/other.ts'; test('d', () => expect(process.env.FAIL_D ?? other).not.toBe('1'));\n",
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      const failed = expectFailure(run(f, ['run', 'check:affected'], { FAIL_D: '1' }));
+      expectOutputToContain(failed, 'LOAD_BROKEN', failedLine('d'));
+      const retried = expectFailure(run(f, ['run', 'check:affected']));
+      expectOutputToContain(retried, 'LOAD_BROKEN', passedLine('d'));
+      expectOutputNotToContain(retried, 'quality全件の理由:', passedLine('b'));
     },
   );
 });

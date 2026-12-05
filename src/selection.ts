@@ -100,7 +100,7 @@ export async function selectQuality(ctx: TestContext, source: Source) {
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
   const { unrecorded = [], always = unrecorded, reached, reachesAssurance } = reachability ?? {};
-  const selected = new Set(always);
+  const selected = new Set([...always, ...(source.failing ?? [])]);
   const runnerTargets = (path: string) => reached?.get(path) ?? [];
   // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
   const record = source.fullRunReason;
