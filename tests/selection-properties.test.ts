@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import fc from 'fast-check';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,13 +33,6 @@ const existing = new Set([
   'config/shared.json',
   mutantsRecord,
 ]);
-
-const root = mkdtempSync(join(tmpdir(), 'rein-selection-properties-'));
-for (const path of existing) {
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), '');
-}
-afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const defaults = readConfig(join(import.meta.dir, '..'));
 const qualitySubset = fc.subarray(quality);
@@ -138,73 +131,84 @@ function expectedOf(generated: Input) {
 }
 
 test('変更が届くqualityはすべて選ばれ、届く先の分からない変更があれば全件が選ばれる', async () => {
-  await fc.assert(
-    fc.asyncProperty(input, async (generated) => {
-      let reachCalls = 0;
-      const selected = await selectQuality(
-        {
-          root,
-          config: {
-            ...defaults,
-            runner: generated.runner,
-            assurance,
-            globalChanges: ['config/**'],
-            ignoredChanges: ['docs/**'],
-            dependencies: generated.dependencies,
+  const root = mkdtempSync(join(tmpdir(), 'rein-selection-properties-'));
+  try {
+    for (const path of existing) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), '');
+    }
+    await fc.assert(
+      fc.asyncProperty(input, async (generated) => {
+        let reachCalls = 0;
+        const selected = await selectQuality(
+          {
+            root,
+            config: {
+              ...defaults,
+              runner: generated.runner,
+              assurance,
+              globalChanges: ['config/**'],
+              ignoredChanges: ['docs/**'],
+              dependencies: generated.dependencies,
+            },
+            quality,
+            changes: {
+              comparison: 'base',
+              changed: generated.changed,
+              outside: generated.outside,
+              untracked: generated.untracked,
+              lockfileChanges: generated.changed.includes(ancestorLockfile)
+                ? [ancestorLockfile]
+                : [],
+              ancestorLockfiles: [ancestorLockfile],
+            },
+            run: commandRunner('', ''),
+            verified: new Set(generated.verified),
+            full: false,
           },
-          quality,
-          changes: {
-            comparison: 'base',
-            changed: generated.changed,
-            outside: generated.outside,
-            untracked: generated.untracked,
-            lockfileChanges: generated.changed.includes(ancestorLockfile) ? [ancestorLockfile] : [],
-            ancestorLockfiles: [ancestorLockfile],
+          {
+            ...(generated.fullRunReason === undefined
+              ? {}
+              : { fullRunReason: generated.fullRunReason }),
+            ...(generated.failing === undefined ? {} : { failing: new Set(generated.failing) }),
+            reach(_changes, fullRunKnown) {
+              reachCalls += 1;
+              return Promise.resolve(
+                fullRunKnown && generated.reach.omittedWhenFullRunKnown
+                  ? undefined
+                  : reachability(generated.reach),
+              );
+            },
           },
-          run: commandRunner('', ''),
-          verified: new Set(generated.verified),
-          full: false,
-        },
-        {
-          ...(generated.fullRunReason === undefined
-            ? {}
-            : { fullRunReason: generated.fullRunReason }),
-          ...(generated.failing === undefined ? {} : { failing: new Set(generated.failing) }),
-          reach(_changes, fullRunKnown) {
-            reachCalls += 1;
-            return Promise.resolve(
-              fullRunKnown && generated.reach.omittedWhenFullRunKnown
-                ? undefined
-                : reachability(generated.reach),
-            );
-          },
-        },
-      );
-      const expected = expectedOf(generated);
-      if (expected.onlyMutantsRecord) {
-        expect(selected, '記録ファイルだけの変更は例外になる').toEqual({
-          kind: 'exempt',
-          ignored: [],
-          mutantsRecord: [mutantsRecord],
-          assurance: [],
-          assuranceReach: [],
-          verified: [],
-        });
-        expect(reachCalls, '記録ファイルだけの変更では届く先を照会しない').toBe(0);
-        return;
-      }
-      const files = 'files' in selected ? selected.files : [];
-      if (selected.kind === 'all') {
-        expect(files, '全件の結果はqualityの全部を選ぶ').toEqual(quality);
-      } else {
-        expect(files, '一部の結果は届いたqualityだけを選ぶ').toEqual(expected.allowed);
-        expect(expected.mustRunAll, '全件の理由があれば全件を選ぶ').toBe(false);
-        expect(
-          expected.unreachedNotExempt,
-          '全件でない結果では、qualityに届かない変更がどれも例外に当たる',
-        ).toEqual([]);
-      }
-    }),
-    { numRuns: 20_000 },
-  );
+        );
+        const expected = expectedOf(generated);
+        if (expected.onlyMutantsRecord) {
+          expect(selected, '記録ファイルだけの変更は例外になる').toEqual({
+            kind: 'exempt',
+            ignored: [],
+            mutantsRecord: [mutantsRecord],
+            assurance: [],
+            assuranceReach: [],
+            verified: [],
+          });
+          expect(reachCalls, '記録ファイルだけの変更では届く先を照会しない').toBe(0);
+          return;
+        }
+        const files = 'files' in selected ? selected.files : [];
+        if (selected.kind === 'all') {
+          expect(files, '全件の結果はqualityの全部を選ぶ').toEqual(quality);
+        } else {
+          expect(files, '一部の結果は届いたqualityだけを選ぶ').toEqual(expected.allowed);
+          expect(expected.mustRunAll, '全件の理由があれば全件を選ぶ').toBe(false);
+          expect(
+            expected.unreachedNotExempt,
+            '全件でない結果では、qualityに届かない変更がどれも例外に当たる',
+          ).toEqual([]);
+        }
+      }),
+      { numRuns: 20_000 },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
