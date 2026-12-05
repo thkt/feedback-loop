@@ -6,4 +6,4 @@
 
 テストのタイムアウトの値は、`package.json`の`test:file`と`.rein.json`の`testArgs`の 2 か所にある。変えるときは両方を変える。
 
-`scripts/rein/`は、プラグインの`apply`がこの repo へ配置した導入版であり、直接編集しない。`src/`または導入スキルの`references/improve-tests.md`を変更したら`bun run build:rein`で再生成する。このコマンドは、同梱先の生成物と導入版の両方を書く。生成物は先頭にプラグインのバージョンを持つので、`plugin.json`の`version`を変えたときも同じ手順を踏む。導入版が生成物と食い違うと`check:generated`が失敗する。
+`scripts/rein/`は、プラグインの`apply`がこの repo へ配置した導入版であり、直接編集しない。`src/`または導入スキルの`references/improve-tests.md`、`references/improve-lint.md`を変更したら`bun run build:rein`で再生成する。このコマンドは、同梱先の生成物と導入版の両方を書く。生成物は先頭にプラグインのバージョンを持つので、`plugin.json`の`version`を変えたときも同じ手順を踏む。導入版が生成物と食い違うと`check:generated`が失敗する。

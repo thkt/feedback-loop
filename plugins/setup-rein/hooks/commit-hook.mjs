@@ -72,6 +72,7 @@ var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
+var improveLintPath = `${installedDirectory}/improve-lint.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 import { existsSync as existsSync2 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";

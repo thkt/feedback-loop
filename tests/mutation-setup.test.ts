@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { improveLintPath } from '../src/installed.ts';
 import {
   applyFeedback,
   cliConfig,
@@ -46,7 +47,9 @@ async function packageJson(f: Fixture) {
 const improveTestsPath = 'scripts/rein/improve-tests.md';
 let generatedProcedure: string;
 let generatedPreload: string;
+let generatedLintProcedure: string;
 beforeAll(async () => {
+  generatedLintProcedure = await readFile(join(setup, '../../references/improve-lint.md'), 'utf8');
   generatedProcedure = await readFile(join(setup, '../../references/improve-tests.md'), 'utf8');
   generatedPreload = await readFile(join(setup, '../mutation-preload.ts'), 'utf8');
 });
@@ -173,17 +176,21 @@ for (const [runner, runnerConfig] of runnerConfigs) {
   });
 }
 
-test('改善の手順とpreloadを置いていない導入済みのrepoで、apply --updateが両方を生成した写しのまま置く', async () => {
+test('mutationを接続するrepoで、applyがlintの手順を置き、改善の手順とpreloadとlintの手順を消した後のapply --updateが3つを生成した写しのまま置く', async () => {
   await fixture(cliFiles, async (f) => {
     expectSuccess(applyFeedback(f, 'bun run check:affected', run));
+    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
     await unlink(join(f.repo, improveTestsPath));
     await unlink(join(f.repo, preloadPath));
+    await unlink(join(f.repo, improveLintPath));
     commitFixture(f.repo, 'installed before the procedure');
     const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
     expect(updated.output).toContain(`配置: ${improveTestsPath}`);
     expect(updated.output).toContain(`配置: ${preloadPath}`);
+    expect(updated.output).toContain(`配置: ${improveLintPath}`);
     expect(await placedProcedure(f)).toBe(generatedProcedure);
     expect(await placedPreload(f)).toBe(generatedPreload);
+    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
   });
 });
 

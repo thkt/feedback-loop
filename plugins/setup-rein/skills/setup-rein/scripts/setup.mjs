@@ -317,7 +317,7 @@ function defaultBase(root) {
 }
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join4 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, improveLintPath = `${installedDirectory}/improve-lint.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
   return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
 `, 2)[1] ?? "")?.[1];
@@ -327,7 +327,8 @@ function installedFiles(readSkillFile, packageManager, runner, mutation) {
   for (const [target, source, enabled] of [
     [recorderPath, "scripts/record-modules.ts", bun],
     [mutationPreloadPath, "scripts/mutation-preload.ts", bun && mutation],
-    [improveTestsPath, "references/improve-tests.md", mutation]
+    [improveTestsPath, "references/improve-tests.md", mutation],
+    [improveLintPath, "references/improve-lint.md", !0]
   ])
     if (enabled)
       files.set(target, readSkillFile(source));

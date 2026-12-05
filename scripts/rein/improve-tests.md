@@ -35,13 +35,13 @@ package managerは、`package.json`の`packageManager`か、lockfile（`package-
 
 2から4のうち1つでも満たさなければ、何も変えずに非ゼロで終わる。
 
-次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`で始まるPRである。
+次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`か`rein/improve-lint-`で始まるPRである。
 
 ```sh
-gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.headRefName | startswith("rein/improve-tests-"))] | length'
+gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.headRefName | startswith("rein/improve-tests-") or startswith("rein/improve-lint-"))] | length'
 ```
 
-結果が1以上なら、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。
+結果が1以上なら、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
 
 ## モジュールごとの実行
 

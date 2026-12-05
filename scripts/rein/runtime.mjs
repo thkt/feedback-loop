@@ -241,6 +241,7 @@ var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var improveTestsPath = `${installedDirectory}/improve-tests.md`;
+var improveLintPath = `${installedDirectory}/improve-lint.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 function writePlaced(target, body) {
   mkdirSync(dirname2(target), { recursive: true });
