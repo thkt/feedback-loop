@@ -80,11 +80,13 @@ export function failedLine(name: string) {
 export async function fixture(
   files: Record<string, string>,
   run: (fixture: Fixture) => Promise<void>,
+  remove: (root: string) => Promise<void> = (root) => rm(root, { recursive: true, force: true }),
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'runner-affected-')));
   const repo = join(root, 'repo');
   const reports = join(root, 'reports');
   const signals = join(root, 'signals');
+  let failure: { error: unknown } | undefined;
   try {
     await mkdir(repo);
     await mkdir(reports);
@@ -99,11 +101,18 @@ export async function fixture(
     git(repo, 'add', '-A');
     git(repo, 'commit', '-m', 'base');
     await run({ repo, reports, signals });
-  } finally {
-    await rm(root, { recursive: true, force: true });
+  } catch (error) {
+    failure = { error };
   }
+  await remove(root);
   if (existsSync(root)) {
-    throw new Error(`fixtureの一時ディレクトリを消し切れませんでした: ${root}`);
+    throw new Error(
+      `fixtureの一時ディレクトリを消し切れませんでした: ${root}`,
+      failure === undefined ? undefined : { cause: failure.error },
+    );
+  }
+  if (failure !== undefined) {
+    throw failure.error;
   }
 }
 

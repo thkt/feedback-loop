@@ -28,6 +28,16 @@
     {
       "inputs": ["plugins/setup-rein/.claude-plugin/plugin.json"],
       "tests": ["tests/update.test.ts"]
+    },
+    {
+      "inputs": [
+        "tests/support/rein-skill.ts",
+        "tests/commit-hook.test.ts",
+        "tests/config.test.ts",
+        "tests/mutation-setup.test.ts",
+        "tests/selection-properties.test.ts"
+      ],
+      "tests": ["tests/temp-dirs.test.ts"]
     }
   ]
 }
