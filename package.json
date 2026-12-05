@@ -22,6 +22,7 @@
     "mutation": "bun scripts/rein/runtime.mjs mutation"
   },
   "devDependencies": {
+    "@informalsystems/quint": "0.35.0",
     "@mizchi/mutator": "0.5.5",
     "@types/bun": "1.4.5",
     "fallow": "3.42.0",
