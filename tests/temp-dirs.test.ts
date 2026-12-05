@@ -194,3 +194,20 @@ test('fixtureの後片付けが一時ディレクトリを残すと、本体が�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('fixtureの後片付けが一時ディレクトリを消すと、本体が投げた例外をそのまま投げる', async () => {
+  let root = '';
+  const failure = new Error('本体の例外');
+  try {
+    const thrown = await rejectionOf(
+      fixture({ 'a.txt': '' }, ({ repo }) => {
+        root = dirname(repo);
+        return Promise.reject(failure);
+      }),
+    );
+    expect(thrown).toBe(failure);
+    expect(existsSync(root)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
