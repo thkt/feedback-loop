@@ -21,6 +21,9 @@ import type { Fixture } from './support/rein-batch.ts';
 import { assertObject } from '../src/values.ts';
 import { baseEnv, commitFixture, failedLine, git, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
   await seededFixture(

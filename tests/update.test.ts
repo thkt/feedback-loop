@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { writeConfig, setup, snapshot } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
-import { mutatorVersion, pluginManifest } from './support/rein-skill.ts';
+import { mutatorVersion, pluginManifest, useGeneratedSkill } from './support/rein-skill.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 const runtimePath = 'scripts/rein/runtime.mjs';
 const recorderPath = 'scripts/rein/record-modules.ts';

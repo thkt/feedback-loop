@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -93,11 +94,16 @@ export async function fixture(
       await writeFile(join(repo, name), body);
     }
     git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'maintenance.auto', 'false');
+    git(repo, 'config', 'gc.auto', '0');
     git(repo, 'add', '-A');
     git(repo, 'commit', '-m', 'base');
     await run({ repo, reports, signals });
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+  if (existsSync(root)) {
+    throw new Error(`fixtureの一時ディレクトリを消し切れませんでした: ${root}`);
   }
 }
 

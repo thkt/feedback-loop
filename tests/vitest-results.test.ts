@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { config, files, run, installedFixtureWithModules } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { verifiedPath } from '../src/records.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 // DROP_Bを設定すると、Vitestの設定がtest/b.test.tsを除外する。収集のコマンドはbを一覧に含めたままである。
 const vitestFiles = {

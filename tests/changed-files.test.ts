@@ -13,10 +13,12 @@ import {
   run,
   type Fixture,
 } from './support/rein-batch.ts';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isStringArray } from './support/json.ts';
 import { commitFixture, git } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 // 受け取った引数を1行で表示し、RECORD_EXITの値で終了する。lintやformatterの代わりである。
 const recorder =

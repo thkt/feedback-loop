@@ -17,12 +17,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { verifiedPath } from '../src/records.ts';
 import { baseEnv, fixture, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 function object(text: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(text);

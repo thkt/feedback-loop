@@ -10,10 +10,12 @@ import {
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 function run(f: Fixture, args: string[]) {
   return runFeedback(

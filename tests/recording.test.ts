@@ -13,6 +13,9 @@ import {
   run,
 } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const base = {
   'package.json': files['package.json'],

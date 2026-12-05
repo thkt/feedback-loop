@@ -8,11 +8,18 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { improveTestsPath } from '../src/installed.ts';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
-import { mutatorVersion, pluginManifest, skillSetup } from './support/rein-skill.ts';
+import {
+  mutatorVersion,
+  pluginManifest,
+  skillSetup as setup,
+  useGeneratedSkill,
+} from './support/rein-skill.ts';
 import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
 import { cleanRecorderEnv, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 const repoRoot = resolve(import.meta.dir, '..');
 
@@ -148,7 +155,7 @@ test('手順書・SKILL.md・READMEのリンクは、実在するファイルと
 });
 
 async function bundledReference(name: string) {
-  return readFile(join(await skillSetup(), '../../references', name), 'utf8');
+  return readFile(join(setup, '../../references', name), 'utf8');
 }
 
 async function improveTestsProcedure() {
@@ -156,15 +163,11 @@ async function improveTestsProcedure() {
 }
 
 async function mutationUsageForms() {
-  const usage = spawnSync(
-    process.execPath,
-    [join(await skillSetup(), '../runtime.mjs'), 'mutation'],
-    {
-      cwd: tmpdir(),
-      encoding: 'utf8',
-      env: cleanRecorderEnv(),
-    },
-  );
+  const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
+    cwd: tmpdir(),
+    encoding: 'utf8',
+    env: cleanRecorderEnv(),
+  });
   expect(usage.status).toBe(1);
   const forms = [...usage.stderr.matchAll(/「(mutation [^」]+)」/g)].map((match) =>
     String(match[1]),
@@ -283,7 +286,6 @@ for (const { version, expected } of [
 }
 
 test('Node.jsで起動すると、必要なバージョンと現在のバージョンを示してrepoを変更しない', async () => {
-  const setup = await skillSetup();
   await fixture(files, async (f) => {
     const result = spawnSync(
       'node',
@@ -299,7 +301,6 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
 
 for (const args of [['--help'], ['-h'], ['apply', '--help']]) {
   test(`「${args.join(' ')}」は操作と引数の一覧を表示して終了0になり、repoを要求しない`, async () => {
-    const setup = await skillSetup();
     const result = spawnSync(process.execPath, [setup, ...args], { encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toStartWith('使い方: bun setup.mjs <操作> --repo ');
@@ -315,7 +316,6 @@ for (const args of [['--help'], ['-h'], ['apply', '--help']]) {
 }
 
 test('inspectは比較元の候補を既定ブランチから示し、決められなければnullと、決められない理由を返す', async () => {
-  const setup = await skillSetup();
   await fixture(files, async (f) => {
     const inspect = (): unknown => {
       const result = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
@@ -414,7 +414,6 @@ test('collectを省略すると、4つの名前と8つの拡張子のテスト�
   const paths = ['a.spec', 'a.test', 'a_spec', 'a_test'].flatMap((name) =>
     extensions.map((extension) => `test/${name}.${extension}`),
   );
-  const setup = await skillSetup();
   await fixture(
     {
       'package.json': builtinFiles['package.json'],
@@ -457,7 +456,7 @@ test('collectを省略すると、testGlobsに合わない名前のテストも�
   });
 });
 
-function compareTests(f: Fixture, setup: string, paths: string[]) {
+function compareTests(f: Fixture, paths: string[]) {
   return run(f, [setup, 'compare-tests', '--repo', f.repo, '--', 'bun', 'test', ...paths]);
 }
 
@@ -489,9 +488,8 @@ for (const { scenario, paths, missing, extra, code, additions } of [
   },
 ]) {
   test(`compare-testsは通常checkの実行ファイルと一覧を照合する: ${scenario}`, async () => {
-    const setup = await skillSetup();
     await fixture({ ...builtinFiles, ...additions }, async (f) => {
-      const result = compareTests(f, setup, paths);
+      const result = compareTests(f, paths);
       expect(result.code, result.output).toBe(code);
       expect(JSON.parse(result.stdout)).toEqual({ missing, extra });
     });
@@ -499,18 +497,16 @@ for (const { scenario, paths, missing, extra, code, additions } of [
 }
 
 test('compare-testsはテストが失敗しても、実行したファイルと一覧を照合し、失敗の出力を表示する', async () => {
-  const setup = await skillSetup();
   const failing =
     "import { test } from 'bun:test'; test('failed', () => { throw new Error('EXPECTED_FAILURE'); });\n";
   await fixture({ ...builtinFiles, 'test/a.test.ts': failing }, async (f) => {
-    const result = expectSuccess(compareTests(f, setup, ['./test']));
+    const result = expectSuccess(compareTests(f, ['./test']));
     expect(JSON.parse(result.stdout)).toEqual({ missing: [], extra: [] });
     expect(result.stderr).toContain('EXPECTED_FAILURE');
   });
 });
 
 test('compare-testsはJUnitが出ない実行失敗を照合成功にしない', async () => {
-  const setup = await skillSetup();
   await fixture(builtinFiles, async (f) => {
     const result = run(f, [
       setup,
@@ -532,11 +528,10 @@ test('compare-testsはJUnitが出ない実行失敗を照合成功にしない',
 });
 
 test('compare-testsは、比較のコマンドがシグナルで終わってJUnitが無いと、シグナルを示して非ゼロで終わる', async () => {
-  const setup = await skillSetup();
   const killing =
     "import { test } from 'bun:test'; test('killed', () => { process.kill(process.pid, 'SIGKILL'); });\n";
   await fixture({ ...builtinFiles, 'test/a.test.ts': killing }, async (f) => {
-    const result = compareTests(f, setup, ['./test/a.test.ts']);
+    const result = compareTests(f, ['./test/a.test.ts']);
     expect(result.code, result.output).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('コマンドがSIGKILLで終わりました\n');

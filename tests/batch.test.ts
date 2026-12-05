@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   writeConfig,
@@ -22,6 +22,8 @@ import {
   type Fixture,
 } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 const names = ['a', 'b', 'c', 'd', 'e'];
 

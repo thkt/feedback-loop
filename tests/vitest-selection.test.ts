@@ -2,14 +2,15 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { mutatorVersion, skillSetup } from './support/rein-skill.ts';
+import { mutatorVersion, skillSetup as setup, useGeneratedSkill } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { assertObject } from '../src/values.ts';
 
+useGeneratedSkill();
+
 // 偽のVitestでは依存グラフの到達先を確かめられないため、固定バージョンのVitestを実行する。
-const setup = await skillSetup();
 const installed = resolve(import.meta.dir, '../node_modules');
 
 function quality(name: string, imports = '') {

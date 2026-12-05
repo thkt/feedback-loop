@@ -30,6 +30,9 @@ import {
   withoutKeys,
 } from './support/mutator.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const rulesSource = `export function label(value: unknown): string {
   if (typeof value !== 'string') {

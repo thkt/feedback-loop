@@ -6,6 +6,9 @@ import { isRecord } from './support/json.ts';
 import expected from './fixtures/distribution-0.6.0.json';
 import { files, header, installedFixture, run } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const runtime = 'scripts/rein/runtime.mjs';
 
