@@ -40,3 +40,21 @@ exit "${code:-1}"
 ```
 
 `--permission-mode bypassPermissions`と`--sandbox danger-full-access`は、確認なしにコマンドを実行します。使い捨てのCIのrunnerか、改善のためだけのcheckoutで使います。
+
+## lintの規則の提案の手順の呼び出し
+
+CIやスケジュールから、導入先の`scripts/rein/improve-lint.md`をエージェントに渡します。`apply`は、`mutation`の値によらずこの手順を置きます。
+
+呼び出す側が用意するもののうち、checkout、`gh`、ネットワークとGitへの書き込み、CIの認証は、テストの改善の手順と同じです。モジュールの一覧は渡しません。手順はrevertのcommitを`git log`で読むため、CIでは履歴を省かずにcheckoutします。
+
+エージェントは終わり方を最後の行に`improve-lint: exit <0か1>`の形で書きます。テストの改善の手順と同じく、呼び出す側がこの行を終了コードにし、この行がなければ非ゼロとして扱います。
+
+```sh
+set -eu
+git fetch origin
+git checkout --detach "origin/$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)"
+log=$(mktemp)
+claude -p --permission-mode bypassPermissions "scripts/rein/improve-lint.mdの手順に従ってください。" | tee "$log"
+code=$(sed -n 's/^improve-lint: exit \([01]\)$/\1/p' "$log" | tail -n 1)
+exit "${code:-1}"
+```

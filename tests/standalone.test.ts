@@ -219,6 +219,36 @@ test('導入先に置く改善の手順は、ほかの手順書へのリンク�
   }
 });
 
+test('導入先に置くlintの手順は、見出しを持ち、ほかの手順書へのリンクを持たない', async () => {
+  const procedure = await bundledReference('improve-lint.md');
+  expect(procedure).toContain('# lintの規則の提案の手順');
+  expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
+});
+
+test('改善の手順とlintの手順は、開いているPRを両方の接頭辞で数える同じgh pr listの行を持ち、branchを自分の接頭辞で作る', async () => {
+  const prefixes = [
+    ['improve-tests.md', 'rein/improve-tests-'],
+    ['improve-lint.md', 'rein/improve-lint-'],
+  ] as const;
+  const openPrLines = new Set<string>();
+  for (const [name, prefix] of prefixes) {
+    const procedure = await bundledReference(name);
+    const lines = procedure
+      .split('\n')
+      .filter((line) => line.startsWith('gh pr list --state open'));
+    expect(lines, name).toHaveLength(1);
+    openPrLines.add(String(lines[0]));
+    expect(procedure, name).toContain(
+      `\`${prefix}\`に、UTCの日時（\`YYYYMMDDHHMMSS\`）を続けた名前のbranchを作る`,
+    );
+  }
+  expect(openPrLines.size).toBe(1);
+  const [line = ''] = openPrLines;
+  for (const [, prefix] of prefixes) {
+    expect(line).toContain(`startswith("${prefix}")`);
+  }
+});
+
 test('ツール選定手順のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
   const guide = await bundledReference('tools.md');
   const paragraph = guide

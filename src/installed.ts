@@ -16,6 +16,8 @@ export const recorderPath = `${installedDirectory}/record-modules.ts`;
 
 export const improveTestsPath = `${installedDirectory}/improve-tests.md`;
 
+export const improveLintPath = `${installedDirectory}/improve-lint.md`;
+
 export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 
 // 生成したruntime.mjsで、導入時にpackage managerへ置き換える文字列です。
@@ -51,6 +53,7 @@ export function installedFiles(
     [recorderPath, 'scripts/record-modules.ts', bun],
     [mutationPreloadPath, 'scripts/mutation-preload.ts', bun && mutation],
     [improveTestsPath, 'references/improve-tests.md', mutation],
+    [improveLintPath, 'references/improve-lint.md', true],
   ] as const) {
     if (enabled) {
       files.set(target, readSkillFile(source));
