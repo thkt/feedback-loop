@@ -45,7 +45,7 @@ exit "${code:-1}"
 
 ## lintの規則の提案の手順の呼び出し
 
-CIやスケジュールから、導入先の`scripts/rein/improve-lint.md`をエージェントに渡します。`apply`は、`mutation`の値によらずこの手順を置きます。
+`apply`は、`mutation`の値によらずこの手順を置きます。
 
 呼び出す側が用意するもののうち、checkout、`gh`、ネットワークとGitへの書き込み、CIの認証は、テストの改善の手順と同じです。モジュールの一覧は渡しません。手順はrevertのcommitを`git log`で読むため、CIでは履歴を省かずにcheckoutします。
 

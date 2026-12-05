@@ -2,7 +2,7 @@
   "plugins/setup-rein/hooks/commit-hook.mjs": "dd0dde5ca1db27c69664214150ca48808d9192998d3cf7de41654a71fef3926d",
   "plugins/setup-rein/skills/setup-rein/references/improve-lint.md": "d22d8b73d0afdffd98464af88034b77f8cb94aabd0a738b7b5420ae08396737c",
   "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "f9b9eac079c1570d89fe69d7392eeeec42acf20467c953b81ae2e3d6b73afbc9",
-  "plugins/setup-rein/skills/setup-rein/references/mutation.md": "eb27372b189d578eab36b2e037c35c07a6b74ce273ece82ca5fcfb301aa51772",
+  "plugins/setup-rein/skills/setup-rein/references/mutation.md": "ff1f4307ce9de9eb9da2fb2224453077e8ac15b25d8ded82e7d8bce3e811bb1e",
   "plugins/setup-rein/skills/setup-rein/references/runners.md": "8bb03275ced5c8c5864209f7c0fc7138263e3a40ed357126ea5cbd8538b45b1c",
   "plugins/setup-rein/skills/setup-rein/references/tools.md": "c1904b81ca1bcac3f033f1ab1a587ad4017d2b339e3b730e0c71ecb965702b48",
   "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "ef8e54376113c1e987ee087031bc81464dd7fc9b2b45566c085f809b2bc6e82a",
