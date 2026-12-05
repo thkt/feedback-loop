@@ -132,12 +132,13 @@ hook を切るには、`.rein.json`に`"commitHook": false`を書きます。rep
 
 ## 開発
 
-CIは `proofs/*.lean` のモデルを検証します。モデルとTypeScript実装の対応は手作業で確認します。
+CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
 
 | 置き場所 | 内容 |
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
 | [導入スキルのreferences](plugins/setup-rein/skills/setup-rein/references) | 手順書の正本 |
+| `models/` | Quint のモデル。依存記録の規則を、`check:affected`の複数回の実行と、その間の編集と commit で試す |
 | `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.rein.json`に登録する |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
 | `plugins/setup-rein/` | プラグイン。スキルの`scripts/`は生成物 |
