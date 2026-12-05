@@ -6,6 +6,8 @@ CIやスケジュールから、導入先の`scripts/rein/improve-tests.md`と`s
 
 ## テストの改善の手順の呼び出し
 
+`apply`は、`mutation`が`true`のときだけ`scripts/rein/improve-tests.md`を置きます。
+
 呼び出す側は、次のことを用意します。
 
 | 用意すること | 内容 |
