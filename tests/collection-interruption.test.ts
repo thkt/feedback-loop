@@ -13,6 +13,9 @@ import {
   cancelWithoutLeftovers,
   nodeRuntime,
 } from './support/rein-cancellation.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const vitestConfig = createVitestConfig(config);
 const vitestFiles = {

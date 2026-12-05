@@ -14,6 +14,9 @@ import {
 import type { Fixture } from './support/rein-batch.ts';
 import { commitFixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const base = {
   'package.json': files['package.json'],

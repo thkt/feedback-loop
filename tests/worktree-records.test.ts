@@ -8,6 +8,9 @@ import { files, fixture, header, installed, installedFixture, run } from './supp
 import type { Fixture } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const worktreeFiles = {
   ...files,

@@ -25,6 +25,9 @@ import {
 } from './support/rein-cancellation.ts';
 import { baseEnv, cleanRecorderEnv } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 // prepareは、CANCEL_TRACEがあれば、自分と親のPIDを書いて待ち続ける。親は監視プロセスである。
 const prepareFiles = {

@@ -9,7 +9,7 @@ import { mutatorVersion, skillSetup } from './rein-skill.ts';
 
 export { baseEnv, fixture, header, recordFile };
 export type { Fixture };
-export const setup = await skillSetup();
+export const setup = skillSetup;
 // 導入がこのconfigから生成するcheck:affectedのうち、bunへ渡す引数。
 export const affectedArgs = ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'];
 

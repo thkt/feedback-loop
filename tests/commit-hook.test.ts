@@ -1,4 +1,5 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -19,9 +20,13 @@ import { baseEnv, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { isRecord } from './support/json.ts';
 
-const hookRoot = mkdtempSync(join(tmpdir(), 'commit-hook-'));
+const hookRoot = join(tmpdir(), `commit-hook-${randomUUID()}`);
 const hookScript = join(hookRoot, 'commit-hook.mjs');
-writeFileSync(hookScript, await generateCommitHook());
+
+beforeAll(async () => {
+  mkdirSync(hookRoot);
+  writeFileSync(hookScript, await generateCommitHook());
+});
 
 afterAll(() => {
   rmSync(hookRoot, { recursive: true, force: true });

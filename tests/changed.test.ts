@@ -19,6 +19,9 @@ import {
 
 import { commitFixture, git, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const environment = { CLAUDECODE: '1' };
 

@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import {
   cliClassification,
@@ -22,6 +22,8 @@ import type { Fixture } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader, vitestModules } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 // Gitのルートにはscriptsのないpackage.jsonだけがあり、導入先のpackageはworkspace/にある。
 function nested(files: Record<string, string>, directory = 'workspace') {

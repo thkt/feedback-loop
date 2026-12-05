@@ -16,6 +16,9 @@ import {
 import { assertObject } from '../src/values.ts';
 import { failedLine, passedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 // 実Bunが終了した直後のレポート境界に不正を注入し、欠損の種類を個別に確認する。
 const reportFault = `const cp = require('node:child_process');

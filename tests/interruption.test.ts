@@ -13,6 +13,9 @@ import {
   seededFixture,
   run,
 } from './support/rein-batch.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 // BATCH_SIGNALSがあれば、自分のPIDを書いて終わらないテスト。
 function hanging(name: string) {

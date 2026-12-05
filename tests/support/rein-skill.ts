@@ -1,6 +1,8 @@
+import { afterAll, beforeAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
@@ -33,22 +35,14 @@ function readMutatorVersion() {
 
 export const mutatorVersion = readMutatorVersion();
 
-let built: Promise<string> | undefined;
-const roots: string[] = [];
-process.on('exit', () => {
-  for (const root of roots) {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+const root = join(tmpdir(), `rein-skill-${randomUUID()}`);
+let generated: ReturnType<typeof generate> | undefined;
 
-/**
- * 正本から生成したスキルを、このrepoのcheckout外の一時ディレクトリへ置く。
- * 返すのはそのスキルディレクトリの絶対パスで、CLIは`scripts/setup.mjs`にある。
- */
-function skillDir() {
-  built ??= (async () => {
-    const root = mkdtempSync(join(tmpdir(), 'rein-skill-'));
-    roots.push(root);
+export const skillSetup = join(root, 'scripts/setup.mjs');
+
+export function useGeneratedSkill() {
+  beforeAll(async () => {
+    mkdirSync(root);
     // checkoutの中に置くと、スキルがこのrepoのgitとnode_modulesに頼っていても、テストが通ってしまう。
     assert(
       spawnSync('git', ['rev-parse', '--git-dir'], { cwd: root }).status !== 0,
@@ -59,15 +53,13 @@ function skillDir() {
       join(root, 'references'),
       { recursive: true },
     );
-    for (const [path, body] of await generate()) {
+    generated ??= generate();
+    for (const [path, body] of await generated) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), body);
     }
-    return root;
-  })();
-  return built;
-}
-
-export async function skillSetup() {
-  return join(await skillDir(), 'scripts/setup.mjs');
+  });
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
 }

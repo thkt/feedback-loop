@@ -4,7 +4,7 @@ import {
   vitestModules,
   vitestHeader,
 } from './support/vitest.ts';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import {
   applyFeedback,
   applyWithProbe as apply,
@@ -20,6 +20,8 @@ import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import { verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 for (const [manager, runner] of [
   ['bun', 'bun'],

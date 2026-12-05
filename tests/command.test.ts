@@ -7,6 +7,9 @@ import { ReportedFailure, commandRunner, graceMs } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { alive } from './support/rein-cancellation.ts';
 import { cleanRecorderEnv } from './support/runner-affected.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 // 監視プロセスは、正本のruntimeをBunで直接起動する。
 const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command.test.ts');

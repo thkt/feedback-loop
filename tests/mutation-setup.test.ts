@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -15,11 +15,13 @@ import {
   snapshot,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { mutatorVersion } from './support/rein-skill.ts';
+import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { commitFixture, fixture } from './support/runner-affected.ts';
 import { vitestConfig } from './support/vitest.ts';
 import { expectSuccess } from './support/command-exit.ts';
+
+useGeneratedSkill();
 
 function npmRepo(config: Record<string, unknown>, dependencies: Record<string, unknown> = {}) {
   return {
@@ -42,15 +44,18 @@ async function packageJson(f: Fixture) {
 }
 
 const improveTestsPath = 'scripts/rein/improve-tests.md';
-const generatedProcedure = await readFile(join(setup, '../../references/improve-tests.md'), 'utf8');
+let generatedProcedure: string;
+let generatedPreload: string;
+beforeAll(async () => {
+  generatedProcedure = await readFile(join(setup, '../../references/improve-tests.md'), 'utf8');
+  generatedPreload = await readFile(join(setup, '../mutation-preload.ts'), 'utf8');
+});
 
 async function placedProcedure(f: Fixture) {
   return readFile(join(f.repo, improveTestsPath), 'utf8');
 }
 
 const preloadPath = 'scripts/rein/mutation-preload.ts';
-const generatedPreload = await readFile(join(setup, '../mutation-preload.ts'), 'utf8');
-
 async function placedPreload(f: Fixture) {
   return readFile(join(f.repo, preloadPath), 'utf8');
 }

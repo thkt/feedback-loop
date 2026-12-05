@@ -8,6 +8,9 @@ import type { Fixture } from './support/rein-batch.ts';
 import { mutatorFiles } from './support/mutator.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const beating = `${header}import { appendFileSync } from 'node:fs';
 test('beat', async () => {

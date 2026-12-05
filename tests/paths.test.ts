@@ -4,6 +4,9 @@ import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { files, fixture, header, installed, run } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
+
+useGeneratedSkill();
 
 const dynamicFiles = {
   ...files,
