@@ -2,7 +2,7 @@
 
 CIやスケジュールから、導入先の`scripts/rein/improve-tests.md`と`scripts/rein/improve-lint.md`を、それぞれエージェントに渡します。
 
-2つの手順の例が使う`--permission-mode bypassPermissions`と`--sandbox danger-full-access`は、確認なしにコマンドを実行します。使い捨てのCIのrunnerか、改善のためだけのcheckoutで使います。
+Claude Codeの例が使う`--permission-mode bypassPermissions`と、Codexの例が使う`--sandbox danger-full-access`は、確認なしにコマンドを実行します。使い捨てのCIのrunnerか、改善のためだけのcheckoutで使います。
 
 ## テストの改善の手順の呼び出し
 

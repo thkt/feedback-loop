@@ -123,7 +123,7 @@ revertは戻したcommitを持ち込んだPRへの指摘として数える。戻
 
 どちらの強さでも、当たった件数をPRに書く。
 
-linterによっては、警告でも非ゼロで終わる。たとえば、`--deny-warnings`を付けたOxlintである。そのため、既存のlinterの規則を警告の強さで足したら、`check:feedback`を実行する。警告で失敗するかはlinterの名前で決めず、この実行の結果で決める。足した規則の警告で`check:feedback`が失敗したら、その規則を既存のlinterの設定から戻し、ast-grepの規則として`severity: warning`で足す。ast-grepでも表せなければ、規則を作らない。その指摘と、表せなかった理由を報告する。
+linterによっては、警告でも非ゼロで終わる。たとえば、`--deny-warnings`を付けたOxlintである。そのため、既存のlinterの規則を警告の強さで足したら、`check:feedback`を実行する。警告で失敗するかはlinterの名前で決めず、この`check:feedback`の結果で決める。足した規則の警告で`check:feedback`が失敗したら、その規則を既存のlinterの設定から戻し、ast-grepの規則として`severity: warning`で足す。ast-grepでも表せなければ、規則を作らない。その指摘と、表せなかった理由を報告する。
 
 違反の例を報告しない規則と、許容の例を報告する規則は、足した変更を戻し、試した例と結果を報告する。足せた規則が1件も無ければ、PRを作らずに終了0で終わる。
 
