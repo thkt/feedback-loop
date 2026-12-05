@@ -1,6 +1,10 @@
-# テスト改善を定期実行する
+# 改善の手順を定期実行する
 
-CIやスケジュールから、導入先の `scripts/rein/improve-tests.md` をエージェントに渡す。
+CIやスケジュールから、導入先の`scripts/rein/improve-tests.md`と`scripts/rein/improve-lint.md`を、それぞれエージェントに渡します。
+
+2つの手順の例が使う`--permission-mode bypassPermissions`と`--sandbox danger-full-access`は、確認なしにコマンドを実行します。使い捨てのCIのrunnerか、改善のためだけのcheckoutで使います。
+
+## テストの改善の手順の呼び出し
 
 呼び出す側は、次のことを用意します。
 
@@ -38,8 +42,6 @@ codex exec --sandbox danger-full-access -o "$last" "scripts/rein/improve-tests.m
 code=$(sed -n 's/^improve-tests: exit \([01]\)$/\1/p' "$last" | tail -n 1)
 exit "${code:-1}"
 ```
-
-`--permission-mode bypassPermissions`と`--sandbox danger-full-access`は、確認なしにコマンドを実行します。使い捨てのCIのrunnerか、改善のためだけのcheckoutで使います。
 
 ## lintの規則の提案の手順の呼び出し
 
